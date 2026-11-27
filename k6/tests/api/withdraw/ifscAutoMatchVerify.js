@@ -11,12 +11,16 @@
  *       (state=0) → 这三种情况统一按前端/管理端提交的值原样保存，不做任何
  *       自动纠正。
  *
- * 这套规则至少有3个入口都会触发，本脚本逐一验证：
+ * 这套规则目前有2个入口会真正触发（第3个入口目前后端还没实现）：
  *   1) 会员前台首次绑卡 /api/Withdraw/AddUserWithdrawWallet
- *   2) 会员自助工单「修改IFSC自动化」/api/WorkOrder/Submit
- *      formId=200010, workOrderTypeId=11（对已绑钱包改IFSC，提交即秒批生效）
- *   3) 后台直接编辑 /api/Users/UpdateUserWallet（本脚本新增验证点，之前
- *      从未测过是否也套用同一规则）
+ *   2) 后台直接编辑 /api/Users/UpdateUserWallet（本脚本新增验证点，之前
+ *      从未测过是否也套用同一规则——实测会）
+ *   3) 会员自助工单「修改IFSC自动化」/api/WorkOrder/Submit
+ *      formId=200010, workOrderTypeId=11——2026-11-27 用户确认：这是后端
+ *      尚未实现的功能，不是运行时bug。工单提交返回成功、也不会卡在待处理
+ *      队列里（已用 pendingHelper.js 的 getPendingOrders/getProcessingOrders
+ *      核实过全站当天待处理/处理中工单数=0），但对应的业务处理代码还没写，
+ *      所以钱包的ifscCode字段实际不会变。见 TC5，按"已知未实现"记录，不算失败。
  * 另外还验证会员工单「修改银行名称自动化」formId=200405, workOrderTypeId=12
  * 与本规则冲突时的"静默纠正"现象——用户反复强调的"工单冲突"场景：如果会员
  * 提交工单把银行名从X手动改成Y，但卡的IFSC明确对应银行X，规则重新计算后
@@ -31,7 +35,7 @@
  *   TC2 IFSC前缀完全无命中   → 应按提交的bankCode原样保存
  *   TC3 IFSC前缀命中多条     → 应按提交的bankCode原样保存
  *   TC4 唯一命中但银行被禁用 → 应按提交的bankCode原样保存（测完恢复银行状态）
- *   TC5 工单改IFSC(typeId=11) 是否和首次绑卡走同一套规则
+ *   TC5 工单改IFSC(typeId=11)——后端尚未实现，预期是"提交成功但IFSC不生效"
  *   TC6 后台 UpdateUserWallet 是否也套用同一规则（无预设对错，如实记录）
  *   TC7 工单改银行名(typeId=12) 与本规则冲突时是否出现"静默纠正打回原银行"
  *
@@ -326,11 +330,15 @@ function runTC4(adminToken, adminData, tc1Result, results) {
 }
 
 // ============================================================
-// TC5 工单改IFSC(typeId=11, formId=200010) 是否和首次绑卡走同一套规则
+// TC5（已知后端未实现，不算失败）工单改IFSC(typeId=11, formId=200010)
+// 2026-11-27 用户确认：这个工单类型的实际业务处理后端还没做，提交会返回成功
+// 且不会卡在待处理/处理中队列里（已用 getPendingOrders/getProcessingOrders
+// 核实全站当天挂起工单数=0），但钱包的ifscCode实际不会被更新。这里按"记录
+// 现象，不预设对错"处理，等后端排期实现后再把这条改回有明确预期的断言。
 // ============================================================
 function runTC5(adminToken, adminData, tc1Result, results) {
     const tag = 'TC5';
-    console.log(`\n========== [${tag}] 工单改IFSC(typeId=11) 复用同一规则 ==========`);
+    console.log(`\n========== [${tag}](已知后端未实现，非bug) 工单改IFSC(typeId=11) ==========`);
     if (!tc1Result) {
         console.warn(`[${tag}] ⏭️ 依赖TC1选中的唯一命中银行，跳过`);
         results.push({ case: tag, pass: null, detail: '依赖TC1但TC1未成功' });
@@ -377,12 +385,9 @@ function runTC5(adminToken, adminData, tc1Result, results) {
     const actualBankName = walletAfter && walletAfter.bankName;
     const actualIfsc = walletAfter && walletAfter.ifscCode;
     const ifscPersisted = actualIfsc === newIfsc;
-    const pass = check(null, {
-        [`${tag}: 工单提交IFSC前缀${prefix}后，bankName应被强制纠正为"${expectedBankName}"`]: () => actualBankName === expectedBankName
-    });
-    const detail = `工单提交新IFSC=${newIfsc} → 回查ifscCode="${actualIfsc}"(${ifscPersisted ? '已持久化' : '⚠️未更新，疑似工单假成功，没有真正写入新IFSC'})，bankName="${actualBankName}"（期望"${expectedBankName}"）`;
-    results.push({ case: tag, pass, detail });
-    console.log(`[${tag}] ${pass ? '✅通过' : '❌不符合预期'}: ${detail}`);
+    const detail = `工单提交新IFSC=${newIfsc} → 回查ifscCode="${actualIfsc}"(${ifscPersisted ? '已持久化（后端已实现！可以把这条改回有明确预期的断言了）' : '未更新——符合"后端尚未实现"的已知现状'})，bankName="${actualBankName}"`;
+    results.push({ case: tag, pass: null, detail });
+    console.log(`[${tag}] 📋 ${detail}`);
 }
 
 // ============================================================
