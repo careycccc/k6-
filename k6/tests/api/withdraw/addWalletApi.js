@@ -434,26 +434,28 @@ export function getFrontRealName(userToken) {
  * @param {string} [holderName]
  * @param {string} [cardNo] - 指定卡号（不传则随机生成）。用于"多个用户绑定同一张卡"
  *   这类唯一性验证场景——不指定就每次调用都会生成不同的卡号，没法测同卡冲突。
+ * @param {string} [ifscCode] - 指定IFSC（不传则随机生成）。用于"IFSC自动校验"场景——
+ *   需要精确控制前4位对应的银行命中情况（唯一/多条/无命中），不能用随机值。
  */
-export function addFrontBankCard(userToken, bankCode = 'INR10125', holderName = '', cardNo = '') {
+export function addFrontBankCard(userToken, bankCode = 'INR10125', holderName = '', cardNo = '', ifscCode = '') {
     return addFrontWithdrawWallet(userToken, {
         bankCode: bankCode,
         holderName: holderName || getFrontRealName(userToken) || generateHolderName(),
         accountNo: cardNo || generateNumberString(18, true),
         mobileNo: generateNumberString(10, true),
-        ifscCode: generateIFSC(),
+        ifscCode: ifscCode || generateIFSC(),
         withdrawType: 'BankCard'
     }, 'AddFrontBankCard');
 }
 
 /** 同 addFrontBankCard，返回 {ok, alreadyFull, msgCode, msg} 而非简化的 boolean */
-export function addFrontBankCardRaw(userToken, bankCode = 'INR10125', holderName = '', cardNo = '') {
+export function addFrontBankCardRaw(userToken, bankCode = 'INR10125', holderName = '', cardNo = '', ifscCode = '') {
     return addFrontWithdrawWalletRaw(userToken, {
         bankCode: bankCode,
         holderName: holderName || getFrontRealName(userToken) || generateHolderName(),
         accountNo: cardNo || generateNumberString(18, true),
         mobileNo: generateNumberString(10, true),
-        ifscCode: generateIFSC(),
+        ifscCode: ifscCode || generateIFSC(),
         withdrawType: 'BankCard'
     }, 'AddFrontBankCard');
 }
