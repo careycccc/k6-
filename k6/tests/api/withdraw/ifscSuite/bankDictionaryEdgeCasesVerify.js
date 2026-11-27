@@ -21,6 +21,17 @@
  *   B09 签名篡改（GetPageList + UpdateState）
  *   B10 未登录调用 UpdateState（且回查确认未被意外修改）
  *
+ * 2026-11-27 实测确认的两个真实发现（移到独立ifscSuite目录后首次重跑，
+ * 结果已核对）：
+ *   - A07：orderBy=Asc 和 Desc 返回的前几条记录完全一样，排序参数疑似
+ *     没有实际生效，是真实的产品缺陷。
+ *   - B06a/B06b：state=2、state=-1 这两个非法值**被真正写入了字典**
+ *     （不是之前以为的"API假成功、数据没真正被破坏"），后端对state字段
+ *     缺少合法枚举值校验。脚本跑完会自动回查并恢复成原值，不会留下
+ *     污染，但这个校验缺失本身是需要反馈给后端的真实问题。
+ *   - B09a/B09b"签名篡改应被拒绝"实际验证的是"random格式不合法应被
+ *     拒绝"，不是真的在测签名篡改——见下方 rawPost() 旁的注释。
+ *
  * 运行方式：
  *   k6p -e TENANT_ID=3004 bankDictionaryEdgeCasesVerify.js
  */
@@ -52,7 +63,22 @@ function updateState(adminToken, payloadOverrides = {}) {
     return tenantRequest('/api/Bankdictionary/UpdateState', payload, { token: adminToken, isDesk: false, forceTenant: true });
 }
 
-/** 绕开 tenantRequest 的自动签名/鉴权，手工构造请求——用于"无token"/"篡改签名"场景 */
+/**
+ * 绕开 tenantRequest 的自动签名/鉴权，手工构造请求——用于"无token"/"篡改签名"场景
+ *
+ * 已知缺陷（2026-11-27实测确认，未修复）：这里直接拿 payload 去调 signPayload()，
+ * 没有像 tenantRequest.js 的正确流程那样先用 getTimeRandom() 把
+ * {random, language, timestamp} 塞进 payload 再签名——导致 payload 里压根没有
+ * random 字段。当 tamperSignature=true 时（B09a/B09b），后端在到达"签名内容
+ * 是否正确"这一步之前，先在"random格式是否合法"这一步就把请求拒绝了
+ * (msgCode=6, "The parameter Random is not a valid 12 digit number")。
+ * B09a/B09b 的 check 因此"通过"，但验证到的实际是"random缺失应被拒绝"，
+ * 不是它标题说的"签名篡改应被拒绝"——这是测试脚本本身的覆盖缺陷，要修的
+ * 话应该照抄 tenantRequest.js 的正确签名流程，在这里补上 random 预处理
+ * 后再修改 signature。为什么 token=null（A14/B10）没受影响：鉴权检查
+ * 排在参数格式校验之前，没带 token 的请求会先被鉴权拦住，根本不会走到
+ * random 格式校验这一步，所以 A14/B10 验证到的确实是"未登录应被拒绝"。
+ */
 function rawPost(api, payload, { token = null, tamperSignature = false } = {}) {
     const baseUrl = getTenantBaseUrl(false, tenantId);
     let signed = signPayload(payload);
