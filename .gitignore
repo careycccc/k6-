@@ -25,6 +25,12 @@ reports/*.json
 reports/*.xml
 !reports/.gitkeep
 
+# k6/reports/ 同样是运行时生成的测试报告(与上面的 reports/ 是同类产物，
+# 只是嵌套在 k6/ 下，之前的规则是相对仓库根目录锚定的，没覆盖到这一层)
+k6/reports/*.html
+k6/reports/*.json
+k6/reports/*.xml
+
 # 覆盖率目录
 coverage/
 .nyc_output/
@@ -70,6 +76,16 @@ docker-compose.override.yml
 # Playwright 真实Chrome持久化登录缓存(firebase推送送达验证用)——纯本地运行
 # 时产生的浏览器状态，每人每次跑的内容都不同，不应该提交
 k6/playwrith/.browser_profiles/
+
+# 2026-11-27新增：游戏厂商/玩法探测用的临时Chrome持久化profile目录(例如
+# profile-limbo-probe/、profile/)，里面包含Cookies、Login Data、Account Web
+# Data等真实浏览器敏感数据，以及探测报告/投注核对报告——都是纯本地运行产生
+# 的一次性产物，内容每次运行都不同，绝不能提交(曾经整个目录被误commit过，
+# 幸好发现得早、还没push)
+k6/playwrith/vendor-explore-reports/
+
+# 投注核对脚本(betVerifyInteractive.js)自动生成的核对报告，纯本地产物
+k6/playwrith/游戏投注核对报告_*.md
 
 # Claude Code 插件(oh-my-claudecode)自己的本地运行状态——跟着当时cd到的目录走，
 # 不是项目代码，每个人电脑上的内容都不一样，不应该提交

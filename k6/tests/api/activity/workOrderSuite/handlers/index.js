@@ -67,12 +67,15 @@ const SIMPLE_TYPE_IDS = [
  * @param {string}  [workOrderRoleToken] - 客服B token（可选）
  * @param {number}  [orderIndex]         - 工单序号（0-based），用于奇偶交替
  * @param {string}  [workOrderRoleName]
- * @param {boolean} [forceTenant=false]  - adminToken（及 workOrderRoleToken）是商户自己登录
- *   拿到的（非集团token）时传 true，否则集团模式下会被自动路由去集团域名，token/域名错配报
- *   "Account type does not match the admin site"（2026-11-07 实测踩坑，见
- *   libs/http/groupRouting.js 顶部注释）
+ * @param {boolean} [forceTenant=false]  - adminToken（客服A）是商户自己登录拿到的（非集团
+ *   token）时传 true，否则集团模式下会被自动路由去集团域名，token/域名错配报 "Account type
+ *   does not match the admin site"（2026-11-07 实测踩坑，见 libs/http/groupRouting.js 顶部
+ *   注释）
+ * @param {boolean} [roleForceTenant=forceTenant] - workOrderRoleToken（客服B）对应的路由口径。
+ *   2026-11-23修复：客服A/客服B 可能分别是"商户账号"/"集团账号"，不能共用同一个 forceTenant
+ *   值，否则其中一个必然 token/域名错配。没传时默认等于 forceTenant。
  */
-export function dispatchHandler(order, adminToken, tenantId, env, isMainAdmin = true, workOrderRoleToken = null, orderIndex = 0, workOrderRoleName = null, forceTenant = false) {
+export function dispatchHandler(order, adminToken, tenantId, env, isMainAdmin = true, workOrderRoleToken = null, orderIndex = 0, workOrderRoleName = null, forceTenant = false, roleForceTenant = forceTenant) {
     let typeId   = order.workOrderTypeId;
     const typeName = order.workOrderTypeName || order.displayName || '';
 
@@ -99,17 +102,20 @@ export function dispatchHandler(order, adminToken, tenantId, env, isMainAdmin = 
 
     if (DIALOG_TYPE_IDS.includes(typeId)) {
         logger.info(`[${TAG}] 路由 → csDialogHandler (${typeName}, typeId=${typeId})`);
-        csDialogHandler(order, adminToken, tenantId, env, isMainAdmin, workOrderRoleToken, workOrderRoleName, forceTenant);
+        csDialogHandler(order, adminToken, tenantId, env, isMainAdmin, workOrderRoleToken, workOrderRoleName, forceTenant, roleForceTenant);
         return;
     }
 
     if (SIMPLE_TYPE_IDS.includes(typeId)) {
         // 奇偶交替：偶数序号用客服B，奇数序号用客服A
+        // 2026-11-23修复：客服A/客服B 各自的 forceTenant 口径不同，选 token 时要连带选对应
+        // 的 forceTenant，否则用客服B 时会 token/域名错配。
         const useRoleToken = workOrderRoleToken && (orderIndex % 2 === 1);
         const activeToken  = useRoleToken ? workOrderRoleToken : adminToken;
+        const activeForceTenant = useRoleToken ? roleForceTenant : forceTenant;
         const activeName   = useRoleToken ? 'carey' : 'systemkefu';
         logger.info(`[${TAG}] 路由 → simpleHandler (${typeName}, typeId=${typeId}, 客服=${activeName})`);
-        simpleHandler(order, activeToken, tenantId, env, isMainAdmin, forceTenant);
+        simpleHandler(order, activeToken, tenantId, env, isMainAdmin, activeForceTenant);
         return;
     }
 

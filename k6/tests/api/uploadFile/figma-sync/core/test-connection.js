@@ -33,7 +33,7 @@ function log(message, color = 'reset') {
  * 获取配置
  */
 function getConfig() {
-    const accessToken = process.env.FIGMA_ACCESS_TOKEN;
+    const accessToken = process.env.FIGMA_ACCESS_TOKEN || null;
     let fileKey = null;
 
     // 尝试从配置文件读取

@@ -81,17 +81,22 @@ export function createSystemActive(data) {
             let successCount = 0;
             let skipCount = 0;
 
+            // 可选排除名单：-e EXCLUDE_PAGETYPES=28,29 可临时跳过指定pageType，
+            // 不触碰其现有后台记录(systemJumpType本身保留完整清单，不用为临时排除改数组)。
+            const excludePageTypes = (__ENV.EXCLUDE_PAGETYPES || '')
+                .split(',').map((s) => s.trim()).filter(Boolean).map(Number);
+
             for (let i = 0; i < systemJumpType.length; i++) {
                 const jumpTypeItem = systemJumpType[i];
-                const filePath = `../uploadFile/img/systemActive/${jumpTypeItem.pageType}.png`;
-
-                // 找到对应的活动
-                const activity = activityList.find(a => a.pageType === jumpTypeItem.pageType);
-                if (!activity) {
-                    logger.warn(`[${createSystemActiveTag}] 未找到 pageType=${jumpTypeItem.pageType} 的活动，跳过`);
-                    skipCount++;
+                if (excludePageTypes.includes(jumpTypeItem.pageType)) {
+                    logger.info(`[${createSystemActiveTag}] pageType=${jumpTypeItem.pageType} 在EXCLUDE_PAGETYPES中，跳过(不触碰)`);
                     continue;
                 }
+                const filePath = `../uploadFile/img/systemActive/${jumpTypeItem.pageType}.png`;
+
+                // 找到对应的活动；找不到时(并非所有商户后台都预置了全部pageType的记录)
+                // 走Add新建而不是跳过，见下方新增/更新分支。
+                const activity = activityList.find(a => a.pageType === jumpTypeItem.pageType);
 
                 logger.info(`[${createSystemActiveTag}] [${i + 1}/${systemJumpType.length}] 处理活动: ${jumpTypeItem.title}`);
 
@@ -126,14 +131,37 @@ export function createSystemActive(data) {
                     continue;
                 }
 
-                // 更新活动
-                const updateResult = updateSystemActivity(langData, activity.id, imgUrl, jumpTypeItem, i);
-                if (updateResult) {
-                    successCount++;
-                    logger.info(`[${createSystemActiveTag}] 活动更新成功: ${jumpTypeItem.title}`);
+                if (activity) {
+                    // 已存在该pageType的记录，走Update
+                    const updateResult = updateSystemActivity(langData, activity.id, imgUrl, jumpTypeItem, i);
+                    if (updateResult) {
+                        successCount++;
+                        logger.info(`[${createSystemActiveTag}] 活动更新成功: ${jumpTypeItem.title}`);
+                    } else {
+                        logger.error(`[${createSystemActiveTag}] 活动更新失败: ${jumpTypeItem.title}`);
+                        skipCount++;
+                    }
                 } else {
-                    logger.error(`[${createSystemActiveTag}] 活动更新失败: ${jumpTypeItem.title}`);
-                    skipCount++;
+                    // 该pageType在当前语言下还没有记录，走Add新建(2026-11-23实现，payload字段
+                    // 依据用户提供的真实抓包：现金雨/全名召回手动Add成功的那两次调用)
+                    logger.warn(`[${createSystemActiveTag}] 未找到 pageType=${jumpTypeItem.pageType} 的活动，走Add新建`);
+                    const addResult = addSystemActivity(langData, imgUrl, jumpTypeItem, i);
+                    if (addResult) {
+                        successCount++;
+                        logger.info(`[${createSystemActiveTag}] 活动新建成功: ${jumpTypeItem.title}`);
+                        // Add接口响应不返回新记录id，重新查一次才能拿到id，供下面"启用"步骤使用
+                        sleep(0.5);
+                        const refreshedList = querySystemActivities(langData);
+                        const newActivity = refreshedList.find(a => a.pageType === jumpTypeItem.pageType);
+                        if (newActivity) {
+                            activityList.push(newActivity);
+                        } else {
+                            logger.warn(`[${createSystemActiveTag}] 新建后重新查询仍未找到 pageType=${jumpTypeItem.pageType}，本次启用步骤将跳过该活动`);
+                        }
+                    } else {
+                        logger.error(`[${createSystemActiveTag}] 活动新建失败: ${jumpTypeItem.title}`);
+                        skipCount++;
+                    }
                 }
 
                 // 每次操作后睡眠0.5秒，避免触发频率限制
@@ -142,9 +170,13 @@ export function createSystemActive(data) {
 
             logger.info(`[${createSystemActiveTag}] ${language}语言活动更新完成，成功: ${successCount}, 跳过: ${skipCount}`);
 
-            // 第三步：等待3秒后启用所有活动
+            // 第三步：等待3秒后启用所有活动(排除名单同样生效，EXCLUDE_PAGETYPES里的活动
+            // 完全不触碰，即便"启用"本身对已是state=1的活动是幂等操作)
             sleep(3);
-            const enableResult = enableSystemActivities(langData, activityList);
+            const activityListToEnable = excludePageTypes.length > 0
+                ? activityList.filter((a) => !excludePageTypes.includes(a.pageType))
+                : activityList;
+            const enableResult = enableSystemActivities(langData, activityListToEnable);
 
             totalSuccess += successCount;
             totalSkip += skipCount;
@@ -298,8 +330,51 @@ function updateSystemActivity(data, activityId, imgUrl, jumpTypeItem, sortIndex)
 }
 
 /**
+ * 新增单个系统活动(该pageType在当前语言下还没有后台记录时调用，而不是跳过)
+ * 字段依据：2026-11-23用户提供的真实抓包payload——"现金雨"/"全名召回"两次手动Add调用，
+ * 均响应{"code":0,"msg":"Succeed","msgCode":0}成功。相比updateSystemActivity的payload，
+ * 多了badge/categoryIds/vendorCode/gameCode/displayDetail这几个字段，没有id/pageId
+ * (新建没有已有id)。random/signature/timestamp/language由sendRequest统一处理，这里不用管。
+ * @param {*} data
+ * @param {string} imgUrl 图片URL
+ * @param {Object} jumpTypeItem 跳转类型信息
+ * @param {number} sortIndex 排序值
+ * @returns {boolean} 新增是否成功
+ */
+function addSystemActivity(data, imgUrl, jumpTypeItem, sortIndex) {
+    const token = data.token;
+    const language = data.language || "en"; // 从data中读取语言，默认英语
+    const api = '/api/ActivityInformation/Add';
+
+    const payload = {
+        "imgUrl": imgUrl,
+        "informationType": 2,
+        "title": jumpTypeItem.title,
+        "sort": sortIndex,
+        "displayTarget": 1,
+        "pageType": jumpTypeItem.pageType,
+        "badge": 0,
+        "categoryIds": [],
+        "vendorCode": "",
+        "gameCode": "",
+        "sysLanguage": language,
+        "content": "",
+        "displayDetail": "",
+    };
+
+    try {
+        const result = sendRequest(payload, api, createSystemActiveTag, false, token, true);
+        return !!result;
+    } catch (error) {
+        const errorMsg = getErrorMessage(error);
+        logger.error(`[${createSystemActiveTag}] 新增系统活动请求异常: ${errorMsg}`);
+        return false;
+    }
+}
+
+/**
  * 启用系统活动
- * @param {*} data 
+ * @param {*} data
  * @param {Array} activityList 活动列表
  * @returns {boolean} 启用是否成功
  */

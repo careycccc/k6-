@@ -8,7 +8,7 @@
  *   k6p -e TENANT_ID=3004 -e ACCOUNT_COUNT=1 -e VUS=1 -e ITERATIONS=1 -e TRIGGER_MODE=login runWorkOrderFull.test.js
  *
  *   # 多线程多轮
- *   k6p -e TENANT_ID=3004 -e ACCOUNT_COUNT=2 -e VUS=4 -e ITERATIONS=2 runWorkOrderFull.test.js
+ *   k6p -e TENANT_ID=3002 -e ACCOUNT_COUNT=2 -e VUS=4 -e ITERATIONS=2 runWorkOrderFull.test.js
  *
  *   # 只触发已登录工单（调试）
  *   k6p -e TENANT_ID=3004 -e ACCOUNT_COUNT=1 -e VUS=1 -e ITERATIONS=1 -e TRIGGER_MODE=login runWorkOrderFull.test.js
@@ -136,10 +136,12 @@ export function setup() {
     // "商户自己登录"模式——这两种模式下 token 和路由必须严格匹配，否则报 "Account
     // type does not match the admin site"（2026-11-07 实测踩坑，见
     // libs/http/groupRouting.js 顶部注释）。
-    // 已知限制：商户域名模式下，图片预加载走的是硬编码商户域名(uploadFactory.js)，
-    // 不经过这里的路由判断——集团模式下如果巡检发现某个工单类型在本商户完全不存在、
-    // 需要自动新建(_createWorkOrderType)，这一步的图片上传仍会用集团 token 打商户
-    // 域名而失败。当前几个商户的工单类型都已存在，不会触发这条路径。
+    // 2026-11-23修复：以下两类接口即便在集团模式下也不认集团 token，必须用商户自己
+    // 登录的 accountQueryToken(下方定义)：①查会员账号明文手机号(GetPageList，已有)
+    // ②查会员验证码(GetVerifyCodePageList，集团账号报"No operation permission")
+    // ③图片上传(uploadFactory.js硬编码商户域名，集团token会报"Account type does not
+    // match the admin site")。①③已在对应调用处改用 accountQueryToken，②见下方"预
+    // 登录会员账号"和 triggerLoginForAccount 调用处。
     const groupCovered = isGroupModeEnabled() && !!getGroupAdminByTenantId(tenantId);
     const forceTenant = !groupCovered;
     const envConfig = getCurrentEnv();
@@ -267,7 +269,11 @@ export function setup() {
     const memberTokenMap = {}; // { userId: memberToken }
     for (const info of accountInfoList) {
         logger.info(`[${TAG}] 预登录: ${info.account} (userId=${info.userId})`);
-        const memberToken = autoLoginByAccount(info.account, adminToken, forceTenant);
+        // 2026-11-23修复：autoLoginByAccount 内部要查 /api/Users/GetVerifyCodePageList
+        // 拿验证码，这个接口集团账号没权限(报 "No operation permission")，跟上面查会员
+        // 列表(accountQueryToken)同理，必须用商户自己的token+forceTenant=true，不能用
+        // 集团的 adminToken/forceTenant。
+        const memberToken = autoLoginByAccount(info.account, accountQueryToken, true);
         if (memberToken) {
             memberTokenMap[info.userId] = memberToken;
             logger.info(`[${TAG}] ✅ 预登录成功: ${info.account}`);
@@ -279,16 +285,16 @@ export function setup() {
     logger.info(`[${TAG}] token 映射表建立完成，成功 ${Object.keys(memberTokenMap).length}/${accountInfoList.length} 个`);
 
     // ---- 5. 环境巡检 ----
-    _runInspection(adminToken, forceTenant);
+    _runInspection(adminToken, forceTenant, accountQueryToken);
 
-    return { adminToken, accountsByVu, tenantId, workOrderRoleToken, workOrderRoleName, memberTokenMap, forceTenant };
+    return { adminToken, accountsByVu, tenantId, workOrderRoleToken, workOrderRoleName, memberTokenMap, forceTenant, accountQueryToken };
 }
 
 // ============================================================
 // default：多轮触发 + 处理
 // ============================================================
 export default function (data) {
-    const { adminToken, accountsByVu, tenantId, workOrderRoleToken, workOrderRoleName, memberTokenMap, forceTenant } = data;
+    const { adminToken, accountsByVu, tenantId, workOrderRoleToken, workOrderRoleName, memberTokenMap, forceTenant, accountQueryToken } = data;
     const env = getCurrentEnv();
     const isMainAdmin = (__ENV.IS_MAIN_ADMIN || 'true') !== 'false';
     const triggerMode = (__ENV.TRIGGER_MODE || 'all').toLowerCase();
@@ -310,6 +316,13 @@ export default function (data) {
     logger.info(`\n[${TAG}] ===== VU${vuId} 第 ${iter + 1}/${ITERATIONS} 轮 | 账号: ${myAccounts.map(a => a.account).join(',')} =====`);
     logger.info(`[${TAG}] 触发模式: ${triggerMode}`);
 
+    // 2026-11-23再次修复：实测 /api/TenantForm/* (工单类型配置) 和 /api/WorkOrder/*
+    // (工单查询/详情/处理) 这两个模块，集团账号统一没权限(报"No operation permission")，
+    // 跟 setup() 里环境巡检遇到的问题同源。本函数内所有触发工单/查询待处理/客服处理的
+    // 调用，统一换成商户自己的 accountQueryToken。
+    const workOrderToken = accountQueryToken || adminToken;
+    const workOrderForceTenant = accountQueryToken ? true : forceTenant;
+
     // ---- 阶段 A：触发工单 ----
     logger.info(`[${TAG}] ---- 阶段 A：触发工单 ----`);
     for (let ai = 0; ai < myAccounts.length; ai++) {
@@ -319,21 +332,25 @@ export default function (data) {
         // 每轮触发前先绑定所有类型的钱包（银行卡/电子钱包/PIX/USDT）
         // 确保后续删除/修改类工单有数据可操作
         logger.info(`[${TAG}] [绑卡] 为 userId=${accountInfo.userId} 绑定所有钱包...`);
-        // 绑卡走前台接口需会员 token；setup 里的 token 约 55s 就失效，这里现登一次
-        const bindToken = autoLoginByAccount(accountInfo.account, adminToken, forceTenant) || memberTokenMap[accountInfo.userId];
+        // 绑卡走前台接口需会员 token；setup 里的 token 约 55s 就失效，这里现登一次。
+        // 2026-11-23修复：现登同样要经过 /api/Users/GetVerifyCodePageList，必须用商户
+        // 自己的 accountQueryToken + forceTenant=true，理由同 setup() 里的预登录。
+        const bindToken = autoLoginByAccount(accountInfo.account, accountQueryToken, true) || memberTokenMap[accountInfo.userId];
         addAllWallets(adminToken, accountInfo.userId, bindToken, forceTenant);
         sleep(1);
 
         if (runNoLogin) {
             logger.info(`[${TAG}] [未登录] 触发...`);
             // 直接用 accountInfo.userId 对应的 index
-            triggerAllForAccount(adminToken, tenantId, accountInfo.account, accountInfo.userId, forceTenant);
+            triggerAllForAccount(workOrderToken, tenantId, accountInfo.account, accountInfo.userId, workOrderForceTenant);
             sleep(1);
         }
 
         if (runLogin) {
             logger.info(`[${TAG}] [已登录] 触发...`);
-            triggerLoginForAccount(adminToken, tenantId, accountInfo.account, accountInfo.userId, env, memberTokenMap, { forceTenant });
+            // tenantAdminToken：triggerLoginForAccount 内部也要现登会员账号(经
+            // GetVerifyCodePageList)，同样需要商户自己的 token，见 lib/triggerLogin.js
+            triggerLoginForAccount(adminToken, tenantId, accountInfo.account, accountInfo.userId, env, memberTokenMap, { forceTenant, tenantAdminToken: accountQueryToken });
         }
 
         sleep(1);
@@ -343,7 +360,7 @@ export default function (data) {
     logger.info(`\n[${TAG}] ---- 阶段 B：客服处理工单 ----`);
     sleep(2); // 等待工单落库
 
-    _processOrders(adminToken, tenantId, env, isMainAdmin, myUserIds, workOrderRoleToken, workOrderRoleName, forceTenant);
+    _processOrders(workOrderToken, tenantId, env, isMainAdmin, myUserIds, workOrderRoleToken, workOrderRoleName, workOrderForceTenant, forceTenant);
 
     // ---- 阶段 C：等待所有工单清空（多轮时才需要等）----
     if (ITERATIONS > 1) {
@@ -351,16 +368,16 @@ export default function (data) {
         // 等待 30s 后如果还有工单，主动再处理一次卡住的工单，再继续等
         sleep(30);
         const stillPending = myUserIds.some((uid) => {
-            const p = getPendingOrders(adminToken, uid, forceTenant);
-            const q = getProcessingOrders(adminToken, uid, forceTenant);
+            const p = getPendingOrders(workOrderToken, uid, workOrderForceTenant);
+            const q = getProcessingOrders(workOrderToken, uid, workOrderForceTenant);
             return p.length > 0 || q.length > 0;
         });
         if (stillPending) {
             logger.info(`[${TAG}] 仍有未完成工单，再处理一次...`);
-            _processOrders(adminToken, tenantId, env, isMainAdmin, myUserIds, workOrderRoleToken, workOrderRoleName, forceTenant);
+            _processOrders(workOrderToken, tenantId, env, isMainAdmin, myUserIds, workOrderRoleToken, workOrderRoleName, workOrderForceTenant, forceTenant);
         }
         // 最多再等 2 分钟
-        waitUntilAllClear(adminToken, myUserIds, 10, 120, forceTenant);
+        waitUntilAllClear(workOrderToken, myUserIds, 10, 120, workOrderForceTenant);
     }
 
     logger.info(`\n[${TAG}] ===== VU${vuId} 第 ${iter + 1} 轮完成 =====`);
@@ -369,7 +386,11 @@ export default function (data) {
 // ============================================================
 // 内部：处理待处理（state=1）和处理中（state=2）工单
 // ============================================================
-function _processOrders(adminToken, tenantId, env, isMainAdmin, userIds, workOrderRoleToken = null, workOrderRoleName = null, forceTenant = false) {
+// 2026-11-23修复：forceTenant 对应 adminToken（商户/集团账号，走 workOrderToken 统一商户化
+// 后固定为 true）；roleForceTenant 对应 workOrderRoleToken（第二客服，可能仍是真正的集团账号，
+// 口径取自 setup() 原始 forceTenant=!groupCovered）——二者不能共用一个值，见 handlers/index.js
+// dispatchHandler 顶部注释。
+function _processOrders(adminToken, tenantId, env, isMainAdmin, userIds, workOrderRoleToken = null, workOrderRoleName = null, forceTenant = false, roleForceTenant = forceTenant) {
     // 合并 state=1 和 state=2 的工单
     const allOrders = [];
 
@@ -405,7 +426,8 @@ function _processOrders(adminToken, tenantId, env, isMainAdmin, userIds, workOrd
             isProcessing ? null : workOrderRoleToken,  // 处理中工单不用第二客服
             i,
             workOrderRoleName,
-            forceTenant
+            forceTenant,
+            roleForceTenant
         );
     }
 }
@@ -413,8 +435,15 @@ function _processOrders(adminToken, tenantId, env, isMainAdmin, userIds, workOrd
 // ============================================================
 // 内部：环境巡检（只在第一轮执行）
 // ============================================================
-function _runInspection(adminToken, forceTenant = false) {
+function _runInspection(adminToken, forceTenant = false, accountQueryToken = null) {
     logger.info(`[${TAG}] ========== 环境巡检与自动修复 ==========`);
+
+    // 2026-11-23再次修复：实测发现不止图片上传，/api/TenantForm/GetPageList、
+    // /api/TenantForm/SwitchState、/api/TenantForm/Create 这几个"工单类型配置管理"接口
+    // 集团账号统一没权限(报"No operation permission")，跟查会员验证码同理——不是只换
+    // 图片上传那一步就够，整个巡检+新建流程都要用商户自己的 accountQueryToken。
+    const inspectToken = accountQueryToken || adminToken;
+    const inspectForceTenant = accountQueryToken ? true : forceTenant;
 
     for (let i = 0; i < orderSystemConfig.length; i++) {
         const config = orderSystemConfig[i];
@@ -424,8 +453,8 @@ function _runInspection(adminToken, forceTenant = false) {
             '/api/TenantForm/GetPageList',
             TAG,
             false,
-            adminToken,
-            forceTenant
+            inspectToken,
+            inspectForceTenant
         );
 
         if (res && res.msgCode === 13) {
@@ -436,23 +465,23 @@ function _runInspection(adminToken, forceTenant = false) {
                 '/api/TenantForm/GetPageList',
                 TAG,
                 false,
-                adminToken,
-                forceTenant
+                inspectToken,
+                inspectForceTenant
             );
         }
 
         if (!res || !res.list || res.list.length === 0) {
             logger.warn(`[${TAG}] [未创建] "${config.name}"，正在自动新建...`);
-            _createWorkOrderType(config, adminToken, forceTenant);
+            _createWorkOrderType(config, inspectToken, inspectForceTenant);
         } else {
             const allDisabled = res.list.every((item) => item.state === 0);
             if (allDisabled) {
                 const firstId = res.list[0].id;
                 logger.info(`[${TAG}] [全关闭] "${config.name}"，正在开启 ID: ${firstId}...`);
-                let switchRes = sendRequest({ id: firstId, state: 1 }, '/api/TenantForm/SwitchState', TAG, false, adminToken, forceTenant);
+                let switchRes = sendRequest({ id: firstId, state: 1 }, '/api/TenantForm/SwitchState', TAG, false, inspectToken, inspectForceTenant);
                 if (switchRes && switchRes.msgCode === 13) {
                     sleep(1);
-                    switchRes = sendRequest({ id: firstId, state: 1 }, '/api/TenantForm/SwitchState', TAG, false, adminToken, forceTenant);
+                    switchRes = sendRequest({ id: firstId, state: 1 }, '/api/TenantForm/SwitchState', TAG, false, inspectToken, inspectForceTenant);
                 }
                 if (switchRes && switchRes.code === 0) {
                     logger.info(`[${TAG}] ✅ "${config.name}" 开启成功`);
@@ -479,13 +508,8 @@ function _createWorkOrderType(config, adminToken, forceTenant = false) {
         logger.error(`[${TAG}] 找不到图片上传器 ${config.img}，跳过`);
         return;
     }
-    // 已知限制：uploadFactory.js 的上传函数硬编码走商户自己的域名，不认集团路由，
-    // 集团模式(forceTenant=false)下这里会用集团 token 打商户域名，必报 "Account type
-    // does not match the admin site"。当前各商户的工单类型都已存在，正常不会走到这
-    // 一步；真走到了就是在提醒：这个工单类型在本商户还没建过，需要人工处理。
-    if (!forceTenant) {
-        logger.warn(`[${TAG}] ⚠️ 集团模式下图片上传硬编码走商户域名，可能会失败（已知限制，见代码注释）`);
-    }
+    // 调用方 _runInspection 已经统一决定好这里的 adminToken/forceTenant 该用商户token还是
+    // 集团token(见 _runInspection 顶部注释)，本函数不用再区分，直接用即可。
     const uploadResult = uploader(adminToken);
     if (!uploadResult.success) {
         logger.error(`[${TAG}] 图片上传失败 ${config.img}，跳过`);

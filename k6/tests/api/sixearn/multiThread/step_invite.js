@@ -32,7 +32,7 @@ const MAX_REG_ATTEMPTS = parseInt(__ENV.MAX_REG_ATTEMPTS || '6', 10);
 
 export function setup() {
     const tenantId = __ENV.TENANT_ID || '3004';
-    const adminToken = AdminLogin(true);
+    const adminToken = AdminLogin(true, tenantId);
     const envConfig = getEnvByTenantId(tenantId);
     if (tenantId !== '3004') Object.assign(ENV_CONFIG, envConfig);
 

@@ -139,5 +139,18 @@ export const systemJumpType = [
     {
         pageType: 21,
         title: '周卡月卡'
+    },
+    {
+        // 2026-11-23：后台实查pageType=22确有此系统活动记录，用户确认业务含义是"合伙人奖励"。
+        pageType: 22,
+        title: '合伙人奖励'
+    },
+    {
+        pageType: 28,
+        title: '现金雨'
+    },
+    {
+        pageType: 29,
+        title: '全名召回'
     }
 ];

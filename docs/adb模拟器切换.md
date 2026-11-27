@@ -5,7 +5,3 @@ MuMu模拟器adb connect 127.0.0.1:7555
 Android Studio 自带 AVD通常自动识别，
 若不识别尝试 adb connect 127.0.0.1:5554
 
-
-
-
-TPYm1vK8gT7W28z5Jk9a3M4PqR2sT6v8X1

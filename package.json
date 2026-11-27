@@ -71,6 +71,8 @@
     },
     "homepage": "https://github.com/your-org/k6-test-framework#readme",
     "dependencies": {
+        "@anthropic-ai/sdk": "^1.14.0",
+        "@huggingface/transformers": "^4.3.2",
         "exceljs": "^4.4.0",
         "playwright": "^1.61.1",
         "teleproto": "^1.232.0",

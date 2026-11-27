@@ -537,12 +537,27 @@ function triggerWithdrawNotReceivedOrder(formId, workOrderTypeId, fields, member
 /**
  * @param {object} [opts]
  * @param {number[]} [opts.onlyFormIds] 只触发这些 formId（排查单个表单用）；不传时读 -e WO_FORM_IDS=200078,300145
+ * @param {string} [opts.tenantAdminToken] 商户自己登录拿到的token(非集团token)。传了就强制
+ *   用它+forceTenant=true 去现登会员账号，因为现登内部要查 GetVerifyCodePageList，集团token
+ *   对这个接口没权限(2026-11-23实测"No operation permission")。不传时沿用 opts.forceTenant
+ *   原有行为，兼容其他调用方。
  */
 export function triggerLoginForAccount(adminToken, tenantId, account, userId, env, memberTokenMap = null, opts = {}) {
     logger.info(`[${TAG}] ===== 已登录工单触发 账号=${account} (userId=${userId}) =====`);
     const onlyFormIds = opts.onlyFormIds
         || (__ENV.WO_FORM_IDS ? __ENV.WO_FORM_IDS.split(',').map((s) => Number(s.trim())).filter(Boolean) : null);
     if (onlyFormIds) logger.info(`[${TAG}] 只触发 formId: [${onlyFormIds.join(', ')}]`);
+
+    // 2026-11-23修复：这个函数体内到处要查验证码(sendToGetVerCode→GetVerifyCodePageList,
+    // 下面 Step 1 现登一次 + 后面 triggerDeleteBankAutoOrder 等多个 trigger*AutoOrder 工单
+    // 字段构造时各还要再查一次)，集团token对这个接口统一没权限(实测"No operation
+    // permission")。opts.tenantAdminToken 存在时，直接把函数参数 adminToken 重新赋值成它，
+    // 这样函数体后面所有直接引用 adminToken 的地方(ctx.adminToken、下面各 trigger*AutoOrder
+    // 调用处)不用逐个改，全部自动换成商户token。不传时保持原行为，兼容其他调用方
+    // (如 runWorkOrderSubmitOnly.test.js 自己已经传 forceTenant:true + 商户token)。
+    if (opts.tenantAdminToken) {
+        adminToken = opts.tenantAdminToken;
+    }
 
     // Step 1: 获取前台 token —— 必须现登，不能复用映射表里 setup 阶段登录的旧 token。
     // 会员前台 token 约 55s 失效（已知限制，见 libs/http/groupRouting.js 外的项目记忆），
@@ -551,7 +566,8 @@ export function triggerLoginForAccount(adminToken, tenantId, account, userId, en
     // 会 100% 拿到 401/空响应，整个已登录触发直接跳过。memberTokenMap 参数保留但不再
     // 在这用，是给调用方传历史兼容参数用的。
     logger.info(`[${TAG}] 现登: ${account}`);
-    const memberToken = autoLoginByAccount(account, adminToken, opts.forceTenant);
+    const loginForceTenant = opts.tenantAdminToken ? true : opts.forceTenant;
+    const memberToken = autoLoginByAccount(account, adminToken, loginForceTenant);
     if (!memberToken) { logger.error(`[${TAG}] 登录失败，跳过`); return; }
     logger.info(`[${TAG}] ✅ token 就绪`);
 
@@ -576,10 +592,11 @@ export function triggerLoginForAccount(adminToken, tenantId, account, userId, en
     const waitDeposits  = () => pendingCache.deposits  || (pendingCache.deposits  = fetchWaitDeposits(memberToken));
     const waitWithdraws = () => pendingCache.withdraws || (pendingCache.withdraws = fetchWaitWithdraws(memberToken));
 
-    // forceTenant：adminToken 是商户自己登录拿到的（非集团token）时传 true（opts.forceTenant），
-    // 否则集团模式下查短信验证码等后台接口会被自动路由去集团域名，token/域名错配报 "Account
-    // type does not match the admin site"（2026-11-07 实测踩坑，见 libs/http/groupRouting.js）
-    const forceTenant = !!opts.forceTenant;
+    // forceTenant：adminToken 是商户自己登录拿到的（非集团token）时传 true（opts.forceTenant，
+    // 或上面已重新赋值过 adminToken 的 opts.tenantAdminToken 场景），否则集团模式下查短信
+    // 验证码等后台接口会被自动路由去集团域名，token/域名错配报 "Account type does not
+    // match the admin site"（2026-11-07 实测踩坑，见 libs/http/groupRouting.js）
+    const forceTenant = opts.tenantAdminToken ? true : !!opts.forceTenant;
 
     // 通用字段构造器的上下文（text 是 LongText/TextContent 的默认内容，各触发函数可覆盖）
     const ctx = { memberToken, adminToken, account, userId: frontUserId, env, text: `autotest${frontUserId}`, forceTenant };

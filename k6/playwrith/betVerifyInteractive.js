@@ -99,7 +99,7 @@
  *   自动轮询模式（额外提供POLL_INTERVAL_SEC=轮询间隔秒数；有真人在手机/浏览器
  *   里连续游玩，脚本不再等回车，自动识别新厂商切局，随时敲end收尾；基线和
  *   end收尾各做一次完整前后台核对，轮询期间暂停前台查询，不会顶掉你的登录）：
- *     $env:TENANT="3004"; $env:USER_ID="171082"; $env:POLL_INTERVAL_SEC="8";$env:MEMBER_ACCOUNT="8906008501"; $env:MEMBER_PASSWORD="qwer1234"; node betVerifyInteractive.js
+ *     $env:TENANT="3004"; $env:USER_ID="170507"; $env:POLL_INTERVAL_SEC="8";$env:MEMBER_ACCOUNT="8713009800"; $env:MEMBER_PASSWORD="qwer1234"; node betVerifyInteractive.js
  */
 
 const crypto = require('crypto');
@@ -165,6 +165,18 @@ const MEMBER_PASSWORD = process.env.MEMBER_PASSWORD || '';
 const WANT_DUAL_CHECK = Boolean(MEMBER_ACCOUNT && MEMBER_PASSWORD);
 // DUAL_CHECK：dualSnapshot()实际读取的、可随时切换的运行时开关。
 let DUAL_CHECK = WANT_DUAL_CHECK;
+// BACKEND_AVAILABLE（2026-11-26新增）：后台是否可用，main()登录阶段判定
+// 一次，之后不再变化(不是像DUAL_CHECK那样会被轮询逻辑临时切换的开关)。
+// 2026-11-26用户明确要求：后台登录失败(例如被Cloudflare WAF拦截)时，
+// 只要配置了MEMBER_ACCOUNT/MEMBER_PASSWORD，就不要直接退出，而是降级为
+// "仅前台核对"模式——用前台Game History(逐笔注单)、前台账变流水
+// (GetUserFinancialList)、前台余额(RecoverSaasBalance)三个数据源，要求
+// 游戏历史笔数/金额能跟账变流水对应上、起始前台余额+全部游戏盈亏=结束
+// 前台余额。dualSnapshot()在这个模式下会把前台数据映射进原本给后台数据用
+// 的字段(balance/orders/summary/backendFinancial)，这样下游processOneRound/
+// buildReportMarkdown里已经验证过的核对与报告渲染逻辑完全不用改，只是
+// 这次"后台数据"字段里装的实际是前台数据。
+let BACKEND_AVAILABLE = true;
 
 // ───── 自动轮询模式（2026-11-19新增） ─────
 // 有真人在手机/浏览器里连续游玩时，脚本不再等"回车确认"，而是按
@@ -189,6 +201,17 @@ const AUTO_POLL = (POLL_INTERVAL_SEC !== null && !isNaN(POLL_INTERVAL_SEC) && PO
 // 发现这其实是手动模式下也一直存在的老漏洞：之前敲end是直接break，完全
 // 没有用新数据刷新一次finalSnapshot)。
 const SETTLE_GRACE_SEC = process.env.SETTLE_GRACE_SEC ? parseFloat(process.env.SETTLE_GRACE_SEC) : 5;
+
+// 单次HTTP请求超时（2026-11-24新增）：fetch本身没有自带超时，若某次请求"挂起"
+// 不返回(网络很慢/服务端卡住)，之前会让脚本无限期卡死——不报错也不继续，自动
+// 轮询模式下用户可能完全意识不到脚本已经死了。
+const REQUEST_TIMEOUT_SEC = process.env.REQUEST_TIMEOUT_SEC ? parseFloat(process.env.REQUEST_TIMEOUT_SEC) : 15;
+const REQUEST_TIMEOUT_MS = REQUEST_TIMEOUT_SEC * 1000;
+
+// 2026-11-26移除：原"大额异常"判定阈值(LARGE_DISCREPANCY_RATIO/
+// LARGE_DISCREPANCY_ABS_FALLBACK)，连同它支撑的单局⏳/🔴观察期机制一起
+// 被移除——过程中(敲end之前)不再做余额是否吻合预期的判断，见下方main()里
+// 对应位置的说明。
 
 if (!USER_ID) {
   console.error('[投注核对] ❌ 请通过环境变量 USER_ID 指定要核对的会员ID，例如：');
@@ -250,18 +273,85 @@ function withSign(payload) {
   return { ...base, timestamp: Math.floor(Date.now() / 1000), signature };
 }
 
+// 2026-11-24新增：原先这里没有任何try/catch，一次网络抖动(连接重置/DNS失败/
+// 请求挂起超时等)就会直接throw——虽然main()末尾有.catch()兜底不会裂成一堆
+// 丑陋的堆栈信息，但本质上还是"立即终止整个可能跑几十分钟到几小时的会话"，
+// 之前已核对过的所有局数据(只存内存，从不落盘)照样全部丢失、不会生成报告。
+// 现在把网络异常/超时统一捕获、转成跟正常失败响应同一种"失败对象"返回，上层
+// 所有调用点原本就有的 `if (!r || r.code !== 0 || ...)` 判断能直接接住，不需要
+// 改任何调用点；只是把"整个会话中断"降级成"这一次查询失败，继续往下走"。
 async function post(baseUrl, api, payload, token) {
   const headers = { 'Content-Type': 'application/json', 'Domainurl': baseUrl, 'Referrer': baseUrl };
   if (token) headers['Authorization'] = `Bearer ${token}`;
-  const resp = await fetch(`${baseUrl}${api}`, { method: 'POST', headers, body: JSON.stringify(withSign(payload)) });
-  const text = await resp.text();
-  let j = null; try { j = JSON.parse(text); } catch (e) { /* 非 JSON */ }
-  const code = j ? (j.msgCode !== undefined ? j.msgCode : j.code) : null;
-  return { status: resp.status, code, data: j ? j.data : null, msg: j ? j.msg : null, text };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    const resp = await fetch(`${baseUrl}${api}`, { method: 'POST', headers, body: JSON.stringify(withSign(payload)), signal: controller.signal });
+    const text = await resp.text();
+    let j = null; try { j = JSON.parse(text); } catch (e) { /* 非 JSON */ }
+    const code = j ? (j.msgCode !== undefined ? j.msgCode : j.code) : null;
+    return { status: resp.status, code, data: j ? j.data : null, msg: j ? j.msg : null, text };
+  } catch (e) {
+    const reason = e && e.name === 'AbortError' ? `请求超时(>${REQUEST_TIMEOUT_SEC}秒)` : `网络异常: ${e && e.message ? e.message : e}`;
+    console.error(`[投注核对] ⚠️ 请求失败 ${baseUrl}${api}: ${reason}`);
+    // networkError标记：区分"网络层压根没拿到响应"和"拿到响应但解析不出业务码"，
+    // 前者跟鉴权完全无关，不该触发looksLikeAuthFailure去重新登录(见下方)。
+    return { status: null, code: null, data: null, msg: reason, text: '', networkError: true };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 const postAdmin = (api, payload, token) => post(ADMIN_URL, api, payload, token);
 const postDesk = (api, payload, token) => post(DESK_URL, api, payload, token);
 const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
+// 2026-11-26新增：process.exit()如果紧跟在一次fetch请求之后立即调用，在
+// Windows上偶发触发libuv断言崩溃("Assertion failed: !(handle->flags &
+// UV_HANDLE_CLOSING)", src\win\async.c)——这是Node.js内置fetch(undici)在
+// Windows平台上一个已知的时序问题：底层socket/连接池的清理是异步完成的，
+// process.exit()强制立即终止进程时，可能跟这些还没走完的清理逻辑在libuv
+// 层面冲突，表现为一段用户完全看不懂的C++断言堆栈，而不是脚本本身的报错。
+// 给一小段延迟，让这些清理先跑完，再真正退出，能规避这个崩溃；脚本启动阶段
+// 还没发起过网络请求的同步环境变量校验不受影响，不需要这个包装。
+async function exitProcess(code) {
+  await sleep(300);
+  process.exit(code);
+}
+
+// ───── 全局异常兜底 + 应急落盘（2026-11-24新增） ─────
+// 核对数据全程只存在内存的 rounds/baseline 里，从不落盘。post()已经不会再因
+// 网络问题throw，但不排除还有别的没预料到的异常(比如响应结构突变导致某处
+// 直接访问属性时TypeError)。这里做最后一道保险：任何没被捕获的异常，先尝试
+// 把已有数据应急写成一份原始JSON，再退出，不要让数据无声无息地消失。
+const _EMERGENCY_STATE = { rounds: null, baseline: null };
+function _dumpEmergencyState(reason, err) {
+  console.error(`\n[投注核对] ❌❌ 捕获到异常，脚本即将退出：${reason}`);
+  if (err && err.stack) console.error(err.stack); else if (err) console.error(err);
+  if (!_EMERGENCY_STATE.rounds && !_EMERGENCY_STATE.baseline) {
+    console.error('[投注核对]    （尚未进入核对流程，没有已采集的数据可应急保存）');
+    return;
+  }
+  try {
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const dumpPath = path.join(__dirname, `betVerify_应急数据_${stamp}.json`);
+    fs.writeFileSync(
+      dumpPath,
+      JSON.stringify({ reason: String(reason), savedAt: new Date().toISOString(), baseline: _EMERGENCY_STATE.baseline, rounds: _EMERGENCY_STATE.rounds }, null, 2),
+      'utf-8'
+    );
+    console.error(`[投注核对] 💾 已把已核对的 ${_EMERGENCY_STATE.rounds ? _EMERGENCY_STATE.rounds.length : 0} 局数据应急保存到: ${dumpPath}`);
+    console.error('[投注核对]    这不是正式报告，但保留了原始快照数据，不会随进程退出丢失。');
+  } catch (dumpErr) {
+    console.error(`[投注核对] ⚠️ 应急保存也失败了: ${dumpErr && dumpErr.message ? dumpErr.message : dumpErr}`);
+  }
+}
+process.on('uncaughtException', async (err) => {
+  _dumpEmergencyState('uncaughtException', err);
+  await exitProcess(1);
+});
+process.on('unhandledRejection', async (reason) => {
+  _dumpEmergencyState('unhandledRejection', reason instanceof Error ? reason : new Error(String(reason)));
+  await exitProcess(1);
+});
 
 // 后台登录：带vCode(TOTP)，拒绝时自动试相邻时间窗口(容忍时钟偏差)
 async function adminLogin() {
@@ -317,13 +407,44 @@ async function memberLogin() {
 // 后续查询复用，避免一局里触发多次刷新/多次顶号。⚠️ 刷新会再顶一次用户
 // 浏览器里的登录，main()里会在每局结束后检查refreshed标志并提示用户。
 function looksLikeAuthFailure(r) {
-  return !r || r.status === 401 || r.status === 403 || (r.status === 200 && r.code === null);
+  // 2026-11-24调整：原先只覆盖status===401/403或(status===200 && code===null)
+  // 三种场景；项目里没有找到一个经实测确认的、后端对"token过期"统一使用的
+  // 业务码，所以不编一个数字去匹配msg文本，而是放宽已有条件里"必须status
+  // 恰好是200"这个多余限制——不管HTTP status是多少(包括网关层502/其它非
+  // 标准状态码)，只要响应体解析不出有效的code/msgCode(JSON解析失败或字段
+  // 缺失)，都当成疑似鉴权失败去试一次刷新，避免"后端用了非200状态码表示
+  // 未授权"这种组合被完全漏判。唯一要排除的是post()里的纯网络异常
+  // (networkError标记)——那类问题跟鉴权无关，重新登录没用，还会白白多顶
+  // 一次用户正在玩的会话。
+  if (!r) return true;
+  if (r.networkError) return false;
+  return r.status === 401 || r.status === 403 || r.code === null;
 }
+
+// 2026-11-26新增：登录冷却期保护——实测确认(170833账号"仅前台核对"模式)
+// fetchFrontendOrders()一次调用要依次查询FRONTEND_CATEGORY_TYPES(5个分类)，
+// 如果第一个分类就触发了token失效+自动重新登录，紧接着第二个分类用"刚
+// 登录成功"的全新token发请求，仍然可能被判定为鉴权失败(前台域名大概率
+// 跟后台域名一样，有基于请求频率的WAF/限流机制，不是真的token这么快又
+// 过期)，导致一次fetchFrontendOrders循环内连续触发多次memberLogin()——
+// 不仅会反复顶掉用户浏览器里正在玩的登录会话(用户完全没法正常投注)，
+// 连续的登录请求本身还会撞上"Requests are too frequent"这个频率限制，
+// 让情况更糟。这里给"要不要真的发起一次新的memberLogin()"加冷却窗口：
+// 冷却期内哪怕又遇到疑似鉴权失败，也不再尝试登录，直接把这次失败的响应
+// 原样返回——牺牲这一次查询的数据，换来不再雪上加霜地狂刷登录接口。
+const MEMBER_LOGIN_COOLDOWN_MS = 20000;
+let lastMemberLoginAttemptAt = 0;
 
 async function postDeskAuthed(api, payload, feTokenState) {
   let r = await postDesk(api, payload, feTokenState.value);
   if (looksLikeAuthFailure(r)) {
+    const sinceLastAttempt = Date.now() - lastMemberLoginAttemptAt;
+    if (sinceLastAttempt < MEMBER_LOGIN_COOLDOWN_MS) {
+      console.log(`[投注核对] ⚠️ 前台接口${api}疑似token已失效(status=${r ? r.status : 'null'}, code=${r ? r.code : 'null'})，但距上次登录尝试仅${Math.round(sinceLastAttempt / 1000)}秒(冷却期${MEMBER_LOGIN_COOLDOWN_MS / 1000}秒)，跳过本次重新登录(避免反复顶号/触发登录接口频率限制)，本次查询仍会失败`);
+      return r;
+    }
     console.log(`[投注核对] ⚠️ 前台接口${api}疑似token已失效(status=${r ? r.status : 'null'}, code=${r ? r.code : 'null'})，自动重新登录一次...`);
+    lastMemberLoginAttemptAt = Date.now();
     const login = await memberLogin();
     if (login && login.code === 0 && login.data && login.data.token) {
       feTokenState.value = login.data.token;
@@ -455,6 +576,18 @@ function todayDateTimeRangeStr() {
   const pad = (n) => String(n).padStart(2, '0');
   const y = SESSION_START.getFullYear(), m = pad(SESSION_START.getMonth() + 1), d = pad(SESSION_START.getDate());
   return { startDateTime: `${y}-${m}-${d} 00:00:00`, endDateTime: `${y}-${m}-${d} 23:59:59` };
+}
+
+// 当前是否已经跨出脚本启动那一天（2026-11-24新增）：todayDateTimeRangeStr()
+// 的查询区间锁死在SESSION_START那一天，一旦跨天，GetUserGameReportList会
+// 停止增长，但后台total仍在正常累计——真跨天运行时，如果还拿两者做一致性
+// 判断，会导致跨天后每一局都误报"官方报表笔数/投注/派奖差"，把一个已知
+// 限制吓成"数据异常"。调用方据此跳过那一项判断，只提示不报错。
+function hasCrossedSessionDay() {
+  const now = new Date();
+  return now.getFullYear() !== SESSION_START.getFullYear() ||
+    now.getMonth() !== SESSION_START.getMonth() ||
+    now.getDate() !== SESSION_START.getDate();
 }
 
 async function fetchTodayOrders(token, userId, maxPages = 50) {
@@ -765,6 +898,18 @@ function fmt(n) {
 // ───── 一次完整快照：余额 + 当天已结算注单 ─────
 async function snapshot(token, userId, verbose) {
   const detailResp = await getUserDetail(token, userId);
+  // 2026-11-24新增：紧跟在余额查询完成后立即记录时间戳，代表"balance这个
+  // 数字对应的真实时间点"。本函数内部后续还要顺序await多个查询(订单/异常
+  // 订单/账变流水，账变流水查询排在最后，经常要再等好几秒甚至翻页更久)，
+  // 如果这段等待期间用户恰好做了充值/投注，账变流水查询会意外地把这笔"理应
+  // 属于下一局"的记录也查进来——之前"新增账变"判断是按id是否出现在上一次
+  // 快照列表里做差集，这类记录一旦被baseline"提前吃进"，之后永远不会被
+  // 识别成新增(实测2026-11-24案例：一笔20000充值被baseline的账变流水查询
+  // 意外带进去，导致连续6局"本局充值净增"都显示0.00)。改用这个时间戳而
+  // 不是id差集来判断"新增"，能从根上避免这类时序竞态——不管baseline的
+  // backendFinancial数组里实际混进了什么，只要记录的createTime确实晚于
+  // "余额查询完成"的这一刻，就该被下一次比较时正确识别为新增。
+  const balanceQueriedAt = Date.now();
   if (detailResp.code !== 0) {
     console.log(`[投注核对] ⚠️ GetUserDetail 查询失败: ${detailResp.msg || detailResp.code}`);
   }
@@ -817,6 +962,7 @@ async function snapshot(token, userId, verbose) {
 
   return {
     time: new Date(),
+    balanceQueriedAt,
     balance: balanceInfo ? balanceInfo.value : null,
     activeToday,
     orders,
@@ -831,6 +977,44 @@ async function snapshot(token, userId, verbose) {
 // login，但内部各前台查询(postDeskAuthed)在检测到token过期时会自动刷新
 // 并回写feTokenState.value，避免无条件重复登录顶掉用户浏览器里的会话。
 async function dualSnapshot(adminToken, feTokenState, userId, verbose) {
+  if (!BACKEND_AVAILABLE) {
+    // 2026-11-26新增：仅前台核对模式——后台不可用，直接跳过snapshot()(避免
+    // 白白发送注定失败的后台请求、以及被同一个WAF拦截制造额外403噪音日志)，
+    // 改为只查前台四个数据源，并把它们映射进原本给后台数据用的字段(balance/
+    // orders/summary/backendFinancial)，这样下游processOneRound/
+    // buildReportMarkdown里已经验证过的核对与报告渲染逻辑完全不用改，只是
+    // 这次"后台字段"里装的实际是前台数据。abnormalOrders固定为空数组——
+    // 前台Game History本身只返回已结算记录(orderState=1)，没有"未结算"这个
+    // 维度的等价数据源，不是真的查到了"零笔未结算"。
+    const feOrders = await fetchFrontendOrders(feTokenState);
+    const feBalance = await fetchFrontendBalance(feTokenState);
+    const balanceQueriedAt = Date.now();
+    const feFinancial = await fetchFrontendFinancial(feTokenState);
+    if (verbose) {
+      if (feOrders.length > 0) {
+        console.log('\n[调试][仅前台模式] 前台(Game History)首条注单原始JSON：');
+        console.log(JSON.stringify(feOrders[0], null, 2));
+      }
+      console.log(`[调试][仅前台模式] 前台余额(RecoverSaasBalance): ${feBalance !== null ? feBalance : '查询失败'}`);
+      if (feFinancial && feFinancial.length > 0) {
+        console.log('\n[调试][仅前台模式] 前台账变流水(GetUserFinancialList)首条原始JSON：');
+        console.log(JSON.stringify(feFinancial[0], null, 2));
+      } else {
+        console.log('[调试][仅前台模式] 前台账变流水(GetUserFinancialList): 查询失败或当天暂无记录');
+      }
+    }
+    return {
+      time: new Date(),
+      balanceQueriedAt,
+      balance: feBalance,
+      activeToday: null,
+      orders: feOrders,
+      summary: sumGroups(groupByGame(feOrders)),
+      abnormalOrders: [],
+      backendFinancial: feFinancial || [],
+      feOrders: null, feSummary: null, feBalance: null, feReport: null, feFinancial: null,
+    };
+  }
   const be = await snapshot(adminToken, userId, verbose);
   if (!DUAL_CHECK || !feTokenState || !feTokenState.value) {
     return { ...be, feOrders: null, feSummary: null, feBalance: null, feReport: null, feFinancial: null };
@@ -838,6 +1022,10 @@ async function dualSnapshot(adminToken, feTokenState, userId, verbose) {
 
   const feOrders = await fetchFrontendOrders(feTokenState);
   const feBalance = await fetchFrontendBalance(feTokenState);
+  // 同后台balanceQueriedAt的道理：前台余额查询完成后立即记时间戳，后面
+  // 还要顺序await feReport/feFinancial两个查询，同样可能把"理应属于下一局"
+  // 的前台账变记录提前查进来。
+  const feBalanceQueriedAt = Date.now();
   const feReport = await fetchFrontendGameReport(feTokenState);
   const feFinancial = await fetchFrontendFinancial(feTokenState);
 
@@ -861,13 +1049,14 @@ async function dualSnapshot(adminToken, feTokenState, userId, verbose) {
     feOrders,
     feSummary: sumGroups(groupByGame(feOrders)),
     feBalance,
+    feBalanceQueriedAt,
     feReport,
     feFinancial,
   };
 }
 
 // ───── 最终报告生成 ─────
-function buildReportMarkdown(rounds, baseline, finalSnapshot) {
+function buildReportMarkdown(rounds, baseline, finalSnapshot, allAbnormalOrderDetails) {
   const now = new Date();
   const pad = (n) => String(n).padStart(2, '0');
   const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
@@ -888,9 +1077,19 @@ function buildReportMarkdown(rounds, baseline, finalSnapshot) {
   lines.push(`- **生成时间**：${now.toLocaleString('zh-CN')}`);
   lines.push(`- **租户**：${TENANT}（商户后台 \`${ADMIN_URL}\`）`);
   lines.push(`- **测试账号**：会员ID ${USER_ID}`);
-  lines.push(DUAL_CHECK
-    ? '- **验证方式**：自动化脚本直连前后台接口——后台 `GetUserDetail` 查余额+今日累计充值/提现/活动奖励(修正"余额变化=游戏盈亏"假设) + `GetBetRecordPageList` 查已结算注单；前台 `RecoverSaasBalance` 查余额 + `GetUserOrderList`（Game History，遍历SLOTS/CASINO/SPORTS/LOTTERY/POKER全部5个分类）查逐笔注单 + `GetUserGameReportList` 查官方按分类汇总的报表 + `GetUserFinancialList` 查账变流水（本局新增账变记录amount之和必须等于前台余额变化，会计恒等式核对，不依赖对type字段语义的假设）；每局浏览器投注完成后回车触发查询，不经浏览器点击核对；会员账号默认只登录一次，仅在检测到token过期时自动刷新，避免无谓反复顶掉浏览器端的游戏会话'
-    : '- **验证方式**：自动化脚本直连后台接口（`GetUserDetail` 查余额+今日累计充值/提现/活动奖励 + `GetBetRecordPageList` 查已结算注单），每局浏览器投注完成后回车触发查询，不经浏览器点击核对（未配置会员账号密码，本次未做前台交叉核对）');
+  if (!BACKEND_AVAILABLE) {
+    // 2026-11-26新增：仅前台核对模式的醒目提示——下方"后台xxx"字样展示的
+    // 实际是前台等价数据(见dualSnapshot()里的映射说明)，避免误导读者以为
+    // 后台数据源正常可用。
+    lines.push('');
+    lines.push('> ⚠️ **本次为"仅前台核对"降级模式**：后台登录失败（可能是网络/WAF原因），本报告下方所有标注"后台xxx"字样的数据，实际来源是**前台**接口（`RecoverSaasBalance`查余额、`GetUserOrderList`查游戏历史、`GetUserFinancialList`查账变流水）。核对标准：前台账变流水净额必须等于前台余额变化（会计恒等式，验证"游戏历史与账变流水能对应上"）；起始前台余额+全部游戏历史盈亏必须等于结束前台余额。');
+    lines.push('');
+    lines.push('- **验证方式**：后台不可用，自动降级为仅前台核对——前台 `RecoverSaasBalance` 查余额 + `GetUserOrderList`（Game History，逐笔注单）+ `GetUserFinancialList` 查账变流水（本局新增账变记录amount之和必须等于前台余额变化，会计恒等式核对）；每局浏览器投注完成后回车触发查询');
+  } else {
+    lines.push(DUAL_CHECK
+      ? '- **验证方式**：自动化脚本直连前后台接口——后台 `GetUserDetail` 查余额+今日累计充值/提现/活动奖励(修正"余额变化=游戏盈亏"假设) + `GetBetRecordPageList` 查已结算注单；前台 `RecoverSaasBalance` 查余额 + `GetUserOrderList`（Game History，遍历SLOTS/CASINO/SPORTS/LOTTERY/POKER全部5个分类）查逐笔注单 + `GetUserGameReportList` 查官方按分类汇总的报表 + `GetUserFinancialList` 查账变流水（本局新增账变记录amount之和必须等于前台余额变化，会计恒等式核对，不依赖对type字段语义的假设）；每局浏览器投注完成后回车触发查询，不经浏览器点击核对；会员账号默认只登录一次，仅在检测到token过期时自动刷新，避免无谓反复顶掉浏览器端的游戏会话'
+      : '- **验证方式**：自动化脚本直连后台接口（`GetUserDetail` 查余额+今日累计充值/提现/活动奖励 + `GetBetRecordPageList` 查已结算注单），每局浏览器投注完成后回车触发查询，不经浏览器点击核对（未配置会员账号密码，本次未做前台交叉核对）');
+  }
   lines.push(`- **起始基线余额**：${baseline.balance !== null ? fmt(baseline.balance) : '未能自动识别（见调试JSON）'}`);
   lines.push(`- **最终余额**：${finalSnapshot.balance !== null ? fmt(finalSnapshot.balance) : '未能自动识别（见调试JSON）'}`);
   lines.push('');
@@ -899,10 +1098,10 @@ function buildReportMarkdown(rounds, baseline, finalSnapshot) {
   lines.push(`## 一、总览表（${rounds.length}局汇总）`);
   lines.push('');
   if (DUAL_CHECK) {
-    lines.push('| 局数 | 游戏（厂商） | 笔数 | 投注合计 | 派奖合计 | 本局盈亏 | 后台余额（局前→局后） | 后台余额核对 | 前后台核对 |');
+    lines.push('| 局数 | 游戏（厂商） | 笔数 | 投注合计 | 派奖合计 | 本局盈亏 | 后台余额（局前→局后） | 账单核对 | 前后台笔数核对 |');
     lines.push('|---|---|---|---|---|---|---|---|---|');
   } else {
-    lines.push('| 局数 | 游戏（厂商） | 笔数 | 投注合计 | 派奖合计 | 本局盈亏 | 余额（局前→局后） | 核对结果 |');
+    lines.push('| 局数 | 游戏（厂商） | 笔数 | 投注合计 | 派奖合计 | 本局盈亏 | 余额（局前→局后） | 账单核对 |');
     lines.push('|---|---|---|---|---|---|---|---|');
   }
   for (const r of rounds) {
@@ -918,10 +1117,13 @@ function buildReportMarkdown(rounds, baseline, finalSnapshot) {
     const countTxt = roundExtraCount > 0
       ? `${r.total.count + roundExtraCount}（含${overviewParts.join('+')}）`
       : String(r.total.count);
+    // verdict现在只是"账单笔数核对"的单行结论(见main()里的新设计)，本身
+    // 已经足够简短，直接用即可。
+    const overviewVerdict = r.verdict;
     if (DUAL_CHECK) {
-      lines.push(`| ${r.roundNo} | ${gameNames} | ${countTxt} | ${fmt(r.total.betAmount)} | ${fmt(r.total.winAmount)} | ${fmt(r.total.profit)} | ${beforeTxt} → ${afterTxt} | ${r.verdict} | ${r.crossCheck || '—'} |`);
+      lines.push(`| ${r.roundNo} | ${gameNames} | ${countTxt} | ${fmt(r.total.betAmount)} | ${fmt(r.total.winAmount)} | ${fmt(r.total.profit)} | ${beforeTxt} → ${afterTxt} | ${overviewVerdict} | ${r.crossCheck || '—'} |`);
     } else {
-      lines.push(`| ${r.roundNo} | ${gameNames} | ${countTxt} | ${fmt(r.total.betAmount)} | ${fmt(r.total.winAmount)} | ${fmt(r.total.profit)} | ${beforeTxt} → ${afterTxt} | ${r.verdict} |`);
+      lines.push(`| ${r.roundNo} | ${gameNames} | ${countTxt} | ${fmt(r.total.betAmount)} | ${fmt(r.total.winAmount)} | ${fmt(r.total.profit)} | ${beforeTxt} → ${afterTxt} | ${overviewVerdict} |`);
     }
   }
   const totalExtraCount = totalAbnormalCount + totalRefundedCount;
@@ -963,10 +1165,11 @@ function buildReportMarkdown(rounds, baseline, finalSnapshot) {
     }
     lines.push(`本局充值净增${r.rechargeDelta !== null ? fmt(r.rechargeDelta) : '未知'}  提现净增${r.withdrawDelta !== null ? fmt(r.withdrawDelta) : '未知'}  活动奖励净增${r.activityRewardDelta !== null ? fmt(r.activityRewardDelta) : '未知'}${r.freezeDelta !== null && Math.abs(r.freezeDelta) >= 0.01 ? `  冻结金额变化${fmt(r.freezeDelta)}(提现冻结中/解冻，已计入预期余额核销)` : ''}`);
     lines.push(`后台官方今日统计核对：${r.officialCheck || '—'}`);
-    const abnormalDeductionTxt = (r.abnormalBetDeduction !== 0) ? `+未结算注单投注扣除${fmt(r.abnormalBetDeduction)}` : '';
-    const crossSettledTxt = (r.crossSettledBetAmount !== 0) ? `+核销跨局结算重复投注${fmt(r.crossSettledBetAmount)}` : '';
-    const freezeAdjustmentTxt = (r.freezeDelta !== null && Math.abs(r.freezeDelta) >= 0.01) ? `-冻结金额变化核销${fmt(r.freezeDelta)}` : '';
-    lines.push(`后台余额：${r.balanceBefore !== null ? fmt(r.balanceBefore) : '—'} → ${r.balanceAfter !== null ? fmt(r.balanceAfter) : '—'}（变化${r.balanceDelta !== null ? fmt(r.balanceDelta) : '—'}，预期变化${fmt(r.expectedDelta)}=游戏盈亏${fmt(r.total.profit)}+充值${r.rechargeDelta !== null ? fmt(r.rechargeDelta) : 0}-提现${r.withdrawDelta !== null ? fmt(r.withdrawDelta) : 0}+活动奖励${r.activityRewardDelta !== null ? fmt(r.activityRewardDelta) : 0}${freezeAdjustmentTxt}${abnormalDeductionTxt}${crossSettledTxt}） ${r.verdict}`);
+    // 2026-11-26简化：这里只客观展示余额数字，不再拼"预期变化=...verdict"
+    // 这种判断句——过程中(敲end之前)不对余额是否吻合预期做判断，严格的资金
+    // 核对统一在下方"三、全程总核对"一次性给出确定结论。
+    lines.push(`后台余额：${r.balanceBefore !== null ? fmt(r.balanceBefore) : '—'} → ${r.balanceAfter !== null ? fmt(r.balanceAfter) : '—'}（变化${r.balanceDelta !== null ? fmt(r.balanceDelta) : '—'}）`);
+    lines.push(`本局账单核对：${r.verdict}`);
     if (roundAbnormalCount + roundRefundedCount > 0) {
       lines.push(`⚠️ 本局新增${headerParts.join(' + ')}注单（上方笔数已计入，"未结算"的投注金额已计入扣除、"已撤单退款"钱已全额退回不计入扣除，游戏盈亏暂未计入，派奖是否已到账需结合资金流水核对）：`);
       lines.push('| 厂商 | 游戏名称 | 投注金额 | 派奖金额 | 订单号 | 状态(orderState) | 类型 |');
@@ -988,6 +1191,7 @@ function buildReportMarkdown(rounds, baseline, finalSnapshot) {
       lines.push(`前台余额(RecoverSaasBalance)：${r.feBalanceBefore !== null ? fmt(r.feBalanceBefore) : '—'} → ${r.feBalanceAfter !== null ? fmt(r.feBalanceAfter) : '—'}（变化${r.feBalanceDelta !== null ? fmt(r.feBalanceDelta) : '—'}） ${r.feBalanceCheck || '—'}`);
       lines.push(`前台Game History(逐笔汇总)：${r.feTotal.count}笔  投注${fmt(r.feTotal.betAmount)}  派奖${fmt(r.feTotal.winAmount)}`);
       lines.push(`前台官方报表(GetUserGameReportList增量)：${r.feReportDelta ? `${r.feReportDelta.count}笔  投注${fmt(r.feReportDelta.betAmount)}  派奖${fmt(r.feReportDelta.winAmount)}` : '—（查询失败）'}`);
+      if (r.crossedDayNotice) lines.push(`　${r.crossedDayNotice}`);
       if (r.finNetAmount !== null) {
         lines.push(`前台账变流水(GetUserFinancialList，${r.finNewRecords.length}笔)：净额${fmt(r.finNetAmount)}  ${r.finCheck || '—'}`);
         const typeLines = Object.keys(r.finByType).map((t) => `${t}: ${r.finByType[t].count}笔/净额${fmt(r.finByType[t].amount)}`);
@@ -1007,12 +1211,16 @@ function buildReportMarkdown(rounds, baseline, finalSnapshot) {
   lines.push(`- ${rounds.length}局游戏净盈亏合计：**${fmt(totalProfit)}**`);
 
   // ── 官方统计口径：汇总各局已经算好的 rechargeDelta/withdrawDelta/
-  // activityRewardDelta(来自GetUserDetail.activeTodayRsp累计值做差)，把
-  // 2026-11-16"余额变化应等于游戏盈亏"的修正公式从"单局"提升到"全程"层面，
-  // 不再是之前那个完全不管充值/提现、承认"脚本只核对游戏投注,不追踪资金
-  // 流水"的弱版本。
-  const activeKnownRounds = rounds.filter((r) => r.rechargeDelta !== null);
-  const totalRecharge = round2(activeKnownRounds.reduce((s, r) => s + r.rechargeDelta, 0));
+  // activityRewardDelta，把2026-11-16"余额变化应等于游戏盈亏"的修正公式从
+  // "单局"提升到"全程"层面，不再是之前那个完全不管充值/提现、承认"脚本只
+  // 核对游戏投注,不追踪资金流水"的弱版本。
+  // 2026-11-21：rechargeDelta改走账变流水统计后不再依赖activeToday快照，
+  // 对所有局都可靠，不应该再被下面这个"activeToday是否查询成功"的过滤器
+  // 限制住——否则某局activeToday查询失败时，这局真实发生的充值反而会被
+  // 整体丢弃不计入totalRecharge。withdrawDelta/activityRewardDelta仍然
+  // 依赖activeToday，过滤条件改用withdrawDelta判断(跟rechargeDelta拆开)。
+  const totalRecharge = round2(rounds.reduce((s, r) => s + (r.rechargeDelta || 0), 0));
+  const activeKnownRounds = rounds.filter((r) => r.withdrawDelta !== null);
   const totalWithdraw = round2(activeKnownRounds.reduce((s, r) => s + r.withdrawDelta, 0));
   const totalActivityReward = round2(activeKnownRounds.reduce((s, r) => s + r.activityRewardDelta, 0));
   const totalFreezeChange = round2(rounds.reduce((s, r) => s + (r.freezeDelta || 0), 0));
@@ -1085,6 +1293,11 @@ function buildReportMarkdown(rounds, baseline, finalSnapshot) {
     lines.push('- ⚠️ 余额字段未能自动识别，无法做全程总核对，请人工核实（见上方各局调试JSON）');
   }
 
+  // 2026-11-26移除：之前这里跟踪"过程中各局⏳本局差额最终是否消化归零"做
+  // 交叉验证——现在过程中不再产生⏳这种中间态判断(见main()里verdict生成处
+  // 的说明)，这段交叉验证已经没有存在的意义：官方统计口径这一项本身就是
+  // 唯一的、确定性的最终结论，不需要再去佐证一个不会再出现的中间态。
+
   // ── 后台账变流水口径（不依赖DUAL_CHECK，任何模式下都做）：直接汇总各局
   // "后台账变流水(Financial/GetPageList)"新增记录amount之和，跟上面的官方
   // 统计口径并列展示。2026-11-17实测确认：体育Cash Out提前兑现产生的入账
@@ -1156,8 +1369,9 @@ function buildReportMarkdown(rounds, baseline, finalSnapshot) {
       // 前台。这种情况下直接拿baseline/finalSnapshot的feFinancial原始
       // 列表做一次"从头到尾"的整体diff，等价于把整个session当一个大局
       // 核对，口径跟①①逐局diff完全一致，只是不经过round累加这一步。
-      const baselineFinIds = new Set(baseline.feFinancial.map((f) => f.id));
-      const directFinNewRecords = finalSnapshot.feFinancial.filter((f) => !baselineFinIds.has(f.id));
+      // 2026-11-24改用时间戳代替id差集，理由同逐局diff处的finNewRecords。
+      const baselineFeBalanceQueriedAt = baseline.feBalanceQueriedAt || 0;
+      const directFinNewRecords = finalSnapshot.feFinancial.filter((f) => Number(f.createTime || 0) > baselineFeBalanceQueriedAt);
       totalFinNet = round2(directFinNewRecords.reduce((s, f) => s + parseFloat(f.amount || 0), 0));
       feActualDelta = round2(finalSnapshot.feBalance - baseline.feBalance);
       totalFinByType = {};
@@ -1195,14 +1409,77 @@ function buildReportMarkdown(rounds, baseline, finalSnapshot) {
     lines.push(`- 前台最终余额(RecoverSaasBalance)：**${finalSnapshot.feBalance !== null ? fmt(finalSnapshot.feBalance) : '未知'}**（应与后台最终余额一致，因为是同一账号同一份真实资金）`);
   }
   lines.push('');
-  const unresolvedRounds = rounds.filter((r) => r.verdict.startsWith('⚠️'));
+  // ⏳(本局差额，常见记账时点错位)、🔴(大额异常，跟结算延迟无关)跟⚠️(真正
+  // 查询失败/未知异常)一样要被列出来提醒人工复核哪几局曾出现过差额——只是
+  // 过程展示时按严重程度区分了视觉上的紧张程度，不代表这里的追踪/统计能力
+  // 也要降级。
+  const unresolvedRounds = rounds.filter((r) => r.verdict.startsWith('⚠️') || r.verdict.startsWith('⏳') || r.verdict.startsWith('🔴'));
+  const largeDiscrepancyRounds = rounds.filter((r) => r.verdict.startsWith('🔴'));
   const crossMismatchRounds = DUAL_CHECK ? rounds.filter((r) => r.crossCheck && r.crossCheck.startsWith('⚠️')) : [];
+  if (largeDiscrepancyRounds.length > 0) {
+    lines.push(`**🔴 重点关注**：第 ${largeDiscrepancyRounds.map((r) => r.roundNo).join('、')} 局出现过远超游戏结算延迟典型量级的大额差额，已在上方标注——不建议当成普通的"记账时点错位"看待，请优先核实这几局的资金来源（例如是否有后台手动调账/非游戏类资金操作）。`);
+  }
   if (unresolvedRounds.length > 0) {
     lines.push(`**注意**：第 ${unresolvedRounds.map((r) => r.roundNo).join('、')} 局余额变化与游戏盈亏不完全吻合，已在上方标注，请人工复核（常见原因：期间发生充值/提现）。`);
   }
   if (crossMismatchRounds.length > 0) {
     lines.push(`**注意**：第 ${crossMismatchRounds.map((r) => r.roundNo).join('、')} 局前后台数据不一致，已在上方标注，请人工复核（可能是前后台数据同步延迟，或真实的前后台数据不一致bug）。`);
   }
+  lines.push('');
+
+  // ── 四、全程非已结算订单追踪：2026-11-24用户要求——之前的报告只记录了
+  // 订单"首次被识别为未结算"那一刻的快照，没法知道它后来到底怎么样了，也
+  // 没法验证上面"全程总核对"里 stillPendingAtEnd 扣除的金额对不对、对应
+  // 的是哪几笔。这里把本次session期间(不含baseline已存在的历史订单，那些
+  // firstSeenRound=0)曾经出现过的每一笔非已结算订单都列出来，并查
+  // finalSnapshot.abnormalOrders 判断它现在的真实结局：
+  //   - 还在finalSnapshot里且settlementTime为空 → 仍未结算(会被计入上面
+  //     "全程总核对"的stillPendingAtEnd扣除项)
+  //   - 还在finalSnapshot里且settlementTime有值 → 已撤单退款(钱已通过
+  //     GameReturn全额退回，不计入扣除)
+  //   - 不在finalSnapshot里了 → 已正常结算(orderState变成1，盈亏已经体现
+  //     在它结算完成那一局的投注/派奖合计里，不需要额外处理)
+  // 游戏供应商的"派奖回调"和"订单状态更新"可能是两步独立操作，首次发现时
+  // winAmount已非0、但最终结局仍是"仍未结算"的订单会特别标注⚠️，提示人工
+  // 核实这笔钱是否已经到账(脚本全程计算都不采信未结算订单的winAmount，见
+  // 第497行函数注释)。
+  const finalAbnormalByNo = new Map((finalSnapshot.abnormalOrders || []).map((o) => [o.orderNo, o]));
+  const sessionAbnormalOrders = Array.from((allAbnormalOrderDetails || new Map()).values())
+    .filter((o) => o.firstSeenRound > 0)
+    .sort((a, b) => a.firstSeenRound - b.firstSeenRound);
+  lines.push('---');
+  lines.push('');
+  lines.push('## 四、全程非已结算订单追踪');
+  lines.push('');
+  lines.push('本次核对期间曾被识别为"非已结算"(orderState≠1)的订单，逐笔追踪其最终结局，不只看首次发现那一刻的快照：');
+  lines.push('');
+  if (!BACKEND_AVAILABLE) {
+    lines.push('ℹ️ 仅前台核对模式下无法识别未结算订单——前台`GetUserOrderList`本身只返回已结算记录(orderState=1)，不代表本次真的不存在未结算订单，只是前台数据源看不到这个维度。');
+  } else if (sessionAbnormalOrders.length === 0) {
+    lines.push('ℹ️ 本次核对期间未发现任何非已结算订单。');
+  } else {
+    lines.push('| 首次发现局数 | 厂商 | 游戏名称 | 投注金额 | 首次发现时派奖金额 | 订单号 | 最终结局 |');
+    lines.push('|---|---|---|---|---|---|---|');
+    let unresolvedWithWinCount = 0;
+    for (const o of sessionAbnormalOrders) {
+      const finalOrder = finalAbnormalByNo.get(o.orderNo);
+      let outcome;
+      if (!finalOrder) {
+        outcome = '✅ 已正常结算';
+      } else if (finalOrder.settlementTime) {
+        outcome = 'ℹ️ 已撤单退款(钱已全额退回)';
+      } else {
+        const hasWin = parseFloat(o.winAmount || 0) !== 0;
+        outcome = hasWin ? '⚠️ 仍未结算(已有派奖金额，建议核实是否到账)' : '仍未结算';
+        if (hasWin) unresolvedWithWinCount++;
+      }
+      lines.push(`| ${o.firstSeenRound} | ${o.vendorCode || '未知'} | ${o.gameName || o.gameCode || '未知'} | ${fmt(o.betAmount)} | ${fmt(o.winAmount)} | ${o.orderNo} | ${outcome} |`);
+    }
+    lines.push('');
+    lines.push(`共追踪 ${sessionAbnormalOrders.length} 笔${unresolvedWithWinCount > 0 ? `，其中 **${unresolvedWithWinCount} 笔"仍未结算但已有派奖金额"**，建议优先逐笔去后台"游戏投注订单"按订单号查最新状态，并核对同期资金流水(Financial/GetPageList)是否已出现对应的GameEnd/GameCombineEnd账变记录` : '，全部已有明确结局(已正常结算或已撤单退款)，不影响上面"全程总核对"的扣除计算'}。`);
+  }
+  lines.push('');
+
   if (unresolvedRounds.length === 0 && crossMismatchRounds.length === 0) {
     lines.push(DUAL_CHECK
       ? `**结论：共${rounds.length}局（${totalCount}笔注单），后台注单、前台Game History逐笔记录、前台官方报表、前台账变流水、前后台余额五方数据全部核对一致，全部判定PASS。**`
@@ -1213,8 +1490,8 @@ function buildReportMarkdown(rounds, baseline, finalSnapshot) {
   return { markdown: lines.join('\n'), stamp };
 }
 
-function writeReportFile(rounds, baseline, finalSnapshot) {
-  const { markdown, stamp } = buildReportMarkdown(rounds, baseline, finalSnapshot);
+function writeReportFile(rounds, baseline, finalSnapshot, allAbnormalOrderDetails) {
+  const { markdown, stamp } = buildReportMarkdown(rounds, baseline, finalSnapshot, allAbnormalOrderDetails);
   const outPath = path.join(__dirname, `游戏投注核对报告_自动化_${stamp}.md`);
   fs.writeFileSync(outPath, markdown, 'utf-8');
   return outPath;
@@ -1226,12 +1503,26 @@ async function main() {
   console.log(`[投注核对] 前后台双重核对: ${DUAL_CHECK ? `开启（前台=${DESK_URL}）` : '关闭（未配置MEMBER_ACCOUNT/MEMBER_PASSWORD，仅后台核对）'}`);
   console.log('[投注核对] 后台登录中...');
   const login = await adminLogin();
-  if (!(login && login.code === 0 && login.data && login.data.token)) {
-    console.error(`[投注核对] ❌ 后台登录失败: ${login ? login.msg : 'null'}`);
-    process.exit(1);
+  let token = null;
+  if (login && login.code === 0 && login.data && login.data.token) {
+    token = login.data.token;
+    console.log('[投注核对] ✅ 后台登录成功');
+  } else {
+    // login.msg为null通常意味着请求本身发出去了、也拿到了HTTP响应(status
+    // 不是null)，但响应体不是合法JSON(post()里JSON.parse失败)——多半是
+    // 后台地址返回了HTML错误页/WAF拦截页，而不是真的账号密码/验证码错误；
+    // 把status和原始响应体前200字符一并打出来，方便判断到底是哪种情况。
+    console.error(`[投注核对] ⚠️ 后台登录失败: ${login ? (login.msg || `(无错误信息，HTTP状态${login.status}，原始响应：${(login.text || '').slice(0, 200)})`) : '(adminLogin未返回任何结果)'}`);
+    if (!WANT_DUAL_CHECK) {
+      console.error('[投注核对] ❌ 未配置MEMBER_ACCOUNT/MEMBER_PASSWORD做前台兜底，后台又不可用，没有任何可核对的数据源，退出');
+      await exitProcess(1);
+      return;
+    }
+    // 2026-11-26新增：后台不可用时，只要配置了前台账号密码，就不直接退出，
+    // 降级为"仅前台核对"模式——详见上方BACKEND_AVAILABLE声明处的说明。
+    BACKEND_AVAILABLE = false;
+    console.log('[投注核对] ⚠️ 降级为"仅前台核对"模式：只用前台游戏历史(Game History)+前台账变流水(GetUserFinancialList)+前台余额(RecoverSaasBalance)核对，要求游戏历史与账变流水笔数/金额能对应上、起始/结束前台余额吻合；后台相关数据全部跳过，报告里的"后台xxx"字段展示的实际是前台等价数据，开头会有醒目提示。');
   }
-  const token = login.data.token;
-  console.log('[投注核对] ✅ 后台登录成功');
 
   // 前台会员登录：⚠️ 默认全程只做这一次，拿到的 token 贯穿整个交互会话。
   // 2026-11-16实测确认同一账号重复login会把其他端的登录会话顶下线，所以
@@ -1239,15 +1530,27 @@ async function main() {
   // 仅当某次前台查询检测到疑似token过期(见postDeskAuthed)时，才会自动
   // 刷新一次。feTokenState用对象包装，供所有前台查询函数共享/回写最新token。
   const feTokenState = { value: null, refreshed: false };
-  if (DUAL_CHECK) {
+  // 2026-11-26：只要用户想做双重核对(WANT_DUAL_CHECK)，或者后台已经不可用
+  // 必须靠前台兜底(!BACKEND_AVAILABLE)，都要登录前台——后者即使用户本来
+  // 没打算开DUAL_CHECK也必须登录，否则真的没有任何数据源了。
+  if (WANT_DUAL_CHECK || !BACKEND_AVAILABLE) {
     console.log('[投注核对] 前台会员登录中（⚠️ 若此刻浏览器已登录会被顶下线一次，登录成功后请在浏览器里重新登录再开始玩）...');
     const feLogin = await memberLogin();
     if (feLogin && feLogin.code === 0 && feLogin.data && feLogin.data.token) {
       feTokenState.value = feLogin.data.token;
       console.log('[投注核对] ✅ 前台登录成功');
+      if (!BACKEND_AVAILABLE) {
+        // 仅前台模式：前台数据会被dualSnapshot()直接映射进"后台字段"，不再
+        // 需要DUAL_CHECK那套"前后台对照展示"的专属渲染，强制关闭，避免
+        // 报告里同时出现一份有数据的"后台(实为前台)"和一份全是空值的
+        // "前台"，自相矛盾。
+        DUAL_CHECK = false;
+      }
     } else {
-      console.error(`[投注核对] ❌ 前台登录失败，无法做前后台双重核对: ${feLogin ? feLogin.msg : 'null'}`);
-      process.exit(1);
+      console.error(`[投注核对] ❌ 前台登录失败: ${feLogin ? (feLogin.msg || `(无错误信息，HTTP状态${feLogin.status}，原始响应：${(feLogin.text || '').slice(0, 200)})`) : '(memberLogin未返回任何结果)'}`);
+      console.error(BACKEND_AVAILABLE ? '[投注核对] ❌ 无法做前后台双重核对，退出' : '[投注核对] ❌ 后台已不可用，前台也登录失败，没有任何可用数据源，退出');
+      await exitProcess(1);
+      return;
     }
   }
 
@@ -1261,7 +1564,11 @@ async function main() {
   // 自动轮询模式：基线已经按WANT_DUAL_CHECK正常登录/查过前台了，从现在
   // 开始(真人正在玩的这段时间)把DUAL_CHECK临时按下去，轮询期间只查后台，
   // 不再碰前台token；敲end进入结算缓冲时会重新打开，做最后一次完整核对。
-  if (AUTO_POLL && WANT_DUAL_CHECK) {
+  // 2026-11-26加上&&BACKEND_AVAILABLE保护：仅前台模式下DUAL_CHECK已经在
+  // main()登录阶段被强制设为false(前台数据改走"后台字段"映射)，这里不能
+  // 再去"临时按下去"——本来就是false，而且仅前台模式下前台是唯一数据源，
+  // 轮询期间也不能停查。
+  if (AUTO_POLL && WANT_DUAL_CHECK && BACKEND_AVAILABLE) {
     console.log('[投注核对] ℹ️ 基线前后台核对已完成。接下来轮询期间暂停前台查询(避免token刷新顶掉你手机/浏览器的会话)，敲end收尾时会恢复、做最后一次完整的前后台核对。');
     DUAL_CHECK = false;
   }
@@ -1291,6 +1598,10 @@ async function main() {
 
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   const rounds = [];
+  // 数组/对象是引用传递，这里赋值一次之后，后续往rounds里push新局、baseline
+  // 本身的字段都会被全局异常兜底(_dumpEmergencyState)实时看到最新状态。
+  _EMERGENCY_STATE.rounds = rounds;
+  _EMERGENCY_STATE.baseline = baseline;
   let roundNo = 1;
   let prevSnapshot = baseline;
   // 全程(跨越所有局)累积的"曾经识别为未结算"的订单号——彩票/体育这类慢结算
@@ -1300,8 +1611,36 @@ async function main() {
   // abnormalBetDeduction的那一局就已经真实发生过了——不做这层追踪会导致
   // 同一笔投注被扣两次，凭空制造出一个等于该订单betAmount的虚假差额。
   let allSeenAbnormalOrderNos = new Set((baseline.abnormalOrders || []).map((o) => o.orderNo));
+  // 2026-11-26移除：之前这里维护cumulativeUnexplainedDelta(全程累计未解释
+  // 差额)+pendingLargeDiscrepancy(大额异常观察期状态)这两个变量，用来支撑
+  // 单局"⏳观察中/🔴连续两局未改善升级"这套实时余额核对机制——用户明确要求
+  // 简化：过程中(敲end之前)只需要确认"账单是否生成"(笔数+金额展示)，不做
+  // 余额是否吻合预期的判断；这类判断每局都依赖GetBetRecordPageList/
+  // Financial这种有几秒读写分离延迟的查询接口，过程中频繁产生的⏳/🔴即使
+  // 几经修正(抵消检测等)依然是噪音，而且这套机制本身的语义("再观察一局")
+  // 在敲end这个"没有下一局"的终止点上也站不住脚。真正严格的资金核对(余额=
+  // 起始+盈亏+充值-提现+活动奖励)统一放到敲end后的"三、全程总核对"一次性
+  // 结算，那时候已经过了结算缓冲等待、查询延迟都已消散，给出的才是确定结论。
+  // 全程异常订单详情追踪（orderNo -> {...订单字段, firstSeenRound}）——2026-11-24
+  // 用户要求能看到每一笔曾被识别为非已结算的订单，最终结局如何（仍未结算/已
+  // 正常结算/已撤单退款），而不是只看"首次发现"那一刻的快照——报告之前只
+  // 记录了订单首次出现时的状态，没法验证全程总核对里"stillPendingAtEnd"
+  // 扣除的到底是不是同一批订单，也没法确认"未结算但已派奖"的订单后续是否
+  // 真的到账。baseline时就存在的订单不属于本次session新发现的，
+  // firstSeenRound记为0，报告里会单独标注、不计入"本次session新发现"的笔数。
+  const allAbnormalOrderDetails = new Map(
+    (baseline.abnormalOrders || []).map((o) => [o.orderNo, { ...o, firstSeenRound: 0 }])
+  );
 
-  if (AUTO_POLL) {
+  if (!BACKEND_AVAILABLE) {
+    // 2026-11-26新增(用户明确要求)：仅前台核对模式下，前台是唯一数据源，
+    // 中间任何一次查询都有顶号风险(查一次前台接口就可能触发token失效判断
+    // →自动重新登录→顶掉浏览器会话，哪怕已经加了登录冷却期也只能缓解、
+    // 不能根治)——所以干脆中间完全不碰前台，不管AUTO_POLL有没有设置、
+    // POLL_INTERVAL_SEC是多少，都忽略，只在baseline和敲end这两个时间点
+    // 各查一次，把顶号风险降到理论最低。
+    console.log('\n[投注核对] 仅前台核对模式：接下来随便玩，中间不会做任何查询(避免顶号)，随时敲 end 回车做一次性的"基线→最终"整体核对出报告。\n');
+  } else if (AUTO_POLL) {
     console.log(`\n[投注核对] 自动轮询模式：每${POLL_INTERVAL_SEC}秒自动查一次后台，有新动静才打印，没有就安静跳过；在手机/浏览器里正常玩就行，不用回这边确认。干净PASS的局只打一行，真有⚠️才展开细节。⚠️ 单局差额有时是查询延迟导致(钱动的时刻早于记录变得可查询的时刻)，常会在后续一两局自动抵消，不代表真的有问题；最终以end收尾时的"全程总核对"为准。随时敲 end 回车收尾出报告。\n`);
   } else {
     console.log('\n[投注核对] 进入交互模式：浏览器里玩完一局后回车确认（end=结束出报告，skip=跳过本局不计入）\n');
@@ -1316,12 +1655,30 @@ async function main() {
   // (不会丢)，敲end只是把一个常驻标志位endRequested置true；
   // waitForNextTrigger只是短间隔(200ms)轮询这个标志位，不负责接收输入本身。
   let endRequested = false;
-  if (AUTO_POLL) {
+  // 2026-11-26：仅前台模式下也要用这套"常驻line监听器+标志位"机制(不管
+  // AUTO_POLL有没有设置)——下面waitForNextTrigger在这个模式下只会纯等待
+  // endRequested变true，不会主动rl.question，必须靠这个监听器才能收到
+  // 用户随时敲的end。
+  if (AUTO_POLL || !BACKEND_AVAILABLE) {
     rl.on('line', (raw) => {
       if (raw.trim().toLowerCase() === 'end') endRequested = true;
     });
   }
   function waitForNextTrigger(promptRoundNo) {
+    if (!BACKEND_AVAILABLE) {
+      // 2026-11-26新增：仅前台模式下中间完全不碰前台(见main()里的说明)，
+      // 这里只是纯粹等待endRequested标志位变true，不设置任何"到期就返回
+      // 触发查询"的轮询逻辑——不管等多久，只有真正敲了end才会返回。
+      if (endRequested) return Promise.resolve('end');
+      return new Promise((resolve) => {
+        const timer = setInterval(() => {
+          if (endRequested) {
+            clearInterval(timer);
+            resolve('end');
+          }
+        }, 200);
+      });
+    }
     if (!AUTO_POLL) {
       return rl.question(`第${promptRoundNo}局：玩完后回车确认 > `).then((raw) => raw.trim().toLowerCase());
     }
@@ -1377,7 +1734,32 @@ async function main() {
     // balanceBefore/balanceAfter/balanceDelta 已经在上面quiet检查之前算过了，
     // 这里不用重复声明。
 
-    // ── 本局充值/提现/活动奖励增量：用 GetUserDetail.activeTodayRsp 的"今日
+    // ── 本局新增后台账变流水记录(按id去重diff)+按type分组——提前到这里算，
+    // 给紧接着的"充值净增"用。2026-11-21改造：充值净增不再依赖
+    // GetUserDetail.activeTodayRsp.rechargesAmount这个"今日累计"聚合字段——
+    // 实测确认(2026-11-21 171090账号首充案例)该字段有刷新延迟：钱包余额充值
+    // 到账是实时的，但这个聚合字段充值完立刻查还是读到旧值，导致紧跟在充值
+    // 后面的那一局把真实发生的充值误判成"差额"。账变流水(Financial/
+    // GetPageList)是逐笔插入即查的明细表，没有这个延迟问题，比聚合字段更
+    // 可信——跟下面"后台账变流水核对"复用同一份计算结果，不重复查询/重复算。
+    // 2026-11-24改用时间戳代替id差集：见snapshot()里balanceQueriedAt字段的
+    // 注释——用"createTime是否晚于上一次余额查询完成的那一刻"来判断"新增"，
+    // 不受baseline/上一局账变流水查询时序竞态("顺序await导致账变流水查询
+    // 比余额查询慢几秒，期间发生的真实资金变动被提前查到、却按id被误判成
+    // 非新增")的影响。兜底：老快照(若有)没有这个字段时退化成0，相当于把
+    // 全部记录都当成新增，比漏判更安全。
+    const prevBalanceQueriedAt = prevSnapshot.balanceQueriedAt || 0;
+    const backendFinNewRecords = (cur.backendFinancial || []).filter((f) => Number(f.createTime || 0) > prevBalanceQueriedAt);
+    const backendFinNetAmount = round2(backendFinNewRecords.reduce((s, f) => s + parseFloat(f.amount || 0), 0));
+    const backendFinByType = {};
+    for (const f of backendFinNewRecords) {
+      const t = f.type || '未知';
+      if (!backendFinByType[t]) backendFinByType[t] = { count: 0, amount: 0 };
+      backendFinByType[t].count += 1;
+      backendFinByType[t].amount += parseFloat(f.amount || 0);
+    }
+
+    // ── 本局提现/活动奖励增量：仍用 GetUserDetail.activeTodayRsp 的"今日
     // 累计值"做差得到，修正"余额变化应等于游戏盈亏"这个在有资金穿插时会
     // 误判的假设(用户2026-11-16明确要求)。同时拿 activeTodayRsp.betAmount/
     // prizeAmount 的增量跟脚本自己统计的 total 做交叉核对(免费的第五数据源，
@@ -1385,10 +1767,12 @@ async function main() {
     // nonGameAdjustment——详见上面extractActiveToday附近的注释。
     const prevActive = prevSnapshot.activeToday;
     const curActive = cur.activeToday;
-    let rechargeDelta = null, withdrawDelta = null, activityRewardDelta = null, freezeDelta = null;
+    // 充值净增改走上面刚算好的账变流水 type==='Recharge' 净额，不再依赖
+    // activeTodayRsp.rechargesAmount(同款滞后风险)
+    let rechargeDelta = round2(backendFinByType['Recharge'] ? backendFinByType['Recharge'].amount : 0);
+    let withdrawDelta = null, activityRewardDelta = null, freezeDelta = null;
     let officialBetDelta = null, officialPrizeDelta = null, officialCheck = null;
     if (prevActive && curActive) {
-      rechargeDelta = round2(curActive.rechargesAmount - prevActive.rechargesAmount);
       withdrawDelta = round2(curActive.withdrawAmount - prevActive.withdrawAmount);
       activityRewardDelta = round2(curActive.activityRewards - prevActive.activityRewards);
       officialBetDelta = round2(curActive.betAmount - prevActive.betAmount);
@@ -1436,24 +1820,26 @@ async function main() {
     const nonGameAdjustment = (rechargeDelta !== null ? rechargeDelta : 0) - (withdrawDelta !== null ? withdrawDelta : 0) + (activityRewardDelta !== null ? activityRewardDelta : 0) + freezeAdjustment;
     const expectedDelta = round2(total.profit + nonGameAdjustment + abnormalBetDeduction + crossSettledBetAmount);
 
+    // 2026-11-26重新设计（用户明确要求）：过程中(敲end之前)不再判断"余额是否
+    // 等于预期游戏盈亏"——GetBetRecordPageList/Financial这类查询接口存在几秒
+    // 级读写分离延迟，过程中频繁出现的⏳/🔴判断只是噪音(这套机制几经修正、
+    // 包括刚加的"两局差额互相抵消"检测，依然在"再观察一局"这个设计本身上站
+    // 不住脚：敲end意味着不会再有下一局去验证了，到那一刻还显示"观察中"没有
+    // 任何意义)。过程中只需要确认"账单是否生成"：展示本局新增账单笔数和投注/
+    // 派奖金额，让玩家知道这一局操作已经被系统记录到；真正严格的资金核对
+    // (余额=起始+盈亏+充值-提现+活动奖励)统一放到敲end后的"三、全程总核对"
+    // 一次性结算，那时候已经过了结算缓冲等待、查询延迟都已消散，给出的才是
+    // 确定结论——有问题就是真有问题，没问题就是没问题，不再有中间态。
+    // expectedDelta仍然保留计算(全程总核对不依赖它，但留作单局参考数据不会
+    // 有害)，只是不再用它去生成"本局是否PASS"的判断文案。
     let verdict;
-    if (balanceDelta === null) {
-      verdict = '⚠️ 余额字段未识别，无法自动核对';
-    } else if (Math.abs(balanceDelta - expectedDelta) < 0.01) {
-      const parts = [];
-      if (nonGameAdjustment !== 0) parts.push(`充值/提现/活动奖励净调整${fmt(nonGameAdjustment)}`);
-      if (freezeDelta !== null && Math.abs(freezeDelta) >= 0.01) parts.push(`冻结金额变化${fmt(freezeDelta)}(提现冻结中/解冻，已在预期余额里核销，不是资金异常)`);
-      if (newPendingAbnormalOrders.length > 0) parts.push(`${newPendingAbnormalOrders.length}笔未结算注单投注扣除${fmt(abnormalBetDeduction)}(暂不计入其派奖，等真正结算后在后续局里体现)`);
-      if (newRefundedAbnormalOrders.length > 0) parts.push(`${newRefundedAbnormalOrders.length}笔已撤单退款(钱已全额退回，不计入扣除)`);
-      if (crossSettledBetAmount !== 0) parts.push(`核销${fmt(crossSettledBetAmount)}跨局结算重复投注(之前某局未结算时已扣过一次)`);
-      verdict = parts.length > 0 ? `✅ PASS（含${parts.join('，')}）` : '✅ PASS';
+    const roundBillCount = total.count + newPendingAbnormalOrders.length + newRefundedAbnormalOrders.length;
+    if (roundBillCount === 0) {
+      verdict = 'ℹ️ 本局未识别到新增账单(可能还在下注中，或刚才是无效操作)';
     } else {
-      const diffAmount = round2(balanceDelta - expectedDelta);
-      const freezeHint = (freezeDelta !== null && Math.abs(freezeDelta) >= 0.01) ? `（已核销冻结金额变化${fmt(freezeDelta)}）` : '';
-      const abnormalHint = newPendingAbnormalOrders.length > 0 ? `（已计入${newPendingAbnormalOrders.length}笔未结算注单投注扣除${fmt(abnormalBetDeduction)}，仍未解释）` : '';
-      const refundedHint = newRefundedAbnormalOrders.length > 0 ? `（另有${newRefundedAbnormalOrders.length}笔已撤单退款不计入扣除）` : '';
-      const crossSettledHint = crossSettledBetAmount !== 0 ? `（已核销${fmt(crossSettledBetAmount)}跨局结算重复投注）` : '';
-      verdict = `⚠️ 差额${fmt(diffAmount)}（已计入充值${rechargeDelta !== null ? fmt(rechargeDelta) : '未知'}/提现${withdrawDelta !== null ? fmt(withdrawDelta) : '未知'}/活动奖励${activityRewardDelta !== null ? fmt(activityRewardDelta) : '未知'}${freezeHint}${abnormalHint}${refundedHint}${crossSettledHint}仍有差额，可能是账变记账本身也有同步延迟，需人工核实）`;
+      const pendingNote = newPendingAbnormalOrders.length > 0 ? `，其中${newPendingAbnormalOrders.length}笔未结算(等待开奖/完赛，正常现象)` : '';
+      const refundedNote = newRefundedAbnormalOrders.length > 0 ? `，其中${newRefundedAbnormalOrders.length}笔已撤单退款` : '';
+      verdict = `✅ 本局识别到新增账单${roundBillCount}笔（投注${fmt(total.betAmount + abnormalTotal.betAmount)}，派奖${fmt(total.winAmount)}）${pendingNote}${refundedNote}`;
     }
     // ── 后台账变流水核对：不依赖DUAL_CHECK，任何模式下都做。本局新增记录
     // (按id去重diff)的amount之和，必须严格等于后台余额变化——这是比上面
@@ -1461,46 +1847,41 @@ async function main() {
     // 2026-11-17实测发现的体育Cash Out场景：提前兑现入账的orderNo跟原始
     // 投注订单号不一致(原投注"100032_B..."，兑现入账"100032_C...")，靠订单
     // 口径/靠信不信winAmount字段都会漏掉这笔真实到账的钱，但账变流水按时间
-    // 窗口查询，不管订单号/类型怎么变，钱动了就会被记录到。
-    const prevBackendFinIds = new Set((prevSnapshot.backendFinancial || []).map((f) => f.id));
-    const backendFinNewRecords = (cur.backendFinancial || []).filter((f) => !prevBackendFinIds.has(f.id));
-    const backendFinNetAmount = round2(backendFinNewRecords.reduce((s, f) => s + parseFloat(f.amount || 0), 0));
-    const backendFinByType = {};
-    for (const f of backendFinNewRecords) {
-      const t = f.type || '未知';
-      if (!backendFinByType[t]) backendFinByType[t] = { count: 0, amount: 0 };
-      backendFinByType[t].count += 1;
-      backendFinByType[t].amount += parseFloat(f.amount || 0);
-    }
+    // 窗口查询，不管订单号/类型怎么变，钱动了就会被记录到。backendFinNewRecords
+    // /backendFinNetAmount/backendFinByType 已在上面"充值净增"之前算好，这里
+    // 直接复用，不重复查询/重复算。
+    // 2026-11-26简化：过程中(敲end之前)不再判断"账变净额是否等于余额变化"，
+    // 只做数据展示——这类判断依赖的balanceDelta/expectedDelta本身就带有查询
+    // 延迟噪音，是否吻合的权威结论统一放到"三、全程总核对"一次性给出。
+    // 2026-11-26例外：仅前台核对模式(!BACKEND_AVAILABLE)下，这里的"账变流水"
+    // 实际是前台账变流水、"余额变化"实际是前台余额变化(见dualSnapshot())——
+    // 没有后台数据做敲end后的权威兜底，账变净额是否等于余额变化就是唯一能
+    // 验证"游戏历史与账变流水能否对应上"的手段，这里要恢复成真正的判断，
+    // 而不能只展示不判断。
     let backendFinCheck;
     if (!cur.backendFinancial || cur.backendFinancial.length === 0) {
-      backendFinCheck = '⚠️ 后台账变流水查询失败或当天暂无记录，跳过此项核对';
-    } else if (balanceDelta === null) {
-      backendFinCheck = '⚠️ 余额未知，无法核对后台账变净额';
-    } else if (Math.abs(backendFinNetAmount - balanceDelta) < 0.01) {
-      backendFinCheck = '✅ 后台账变净额与余额变化一致';
-    } else {
-      // 2026-11-18实测确认(170882账号)：差额出在GameTransIn/GameTransOut不配对——
-      // 开局前游戏钱包里可能已经躺着历史结存(非本局转入)，本局第一次切换游戏时
-      // 这笔钱会跟着累计余额一起被转出，账变净额加总时就会比实际余额变化多出
-      // 这部分，但钱本身没有任何问题。跟前台账变流水同款降级逻辑(2026-11-16)
-      // 一样：余额变化本身已经跟预期吻合，就说明钱没算错，账变净额对不上只能是
-      // 口径问题(历史结存/分页遗漏/记账延迟)，不计入issues，避免跟真正的差额
-      // 问题混淆。
-      const balanceAlreadyVerified = (Math.abs(balanceDelta - expectedDelta) < 0.01);
-      if (balanceAlreadyVerified) {
-        backendFinCheck = `ℹ️ 后台账变净额${fmt(backendFinNetAmount)}与余额变化${fmt(balanceDelta)}不一致(差${fmt(round2(balanceDelta - backendFinNetAmount))})，但余额已核实PASS——大概率是开局前游戏钱包就有历史结存，首次切换游戏时被一并转出，不代表真实资金异常，仅供参考`;
+      backendFinCheck = BACKEND_AVAILABLE ? 'ℹ️ 当天暂无后台账变流水记录' : 'ℹ️ 当天暂无前台账变流水记录';
+    } else if (!BACKEND_AVAILABLE) {
+      if (balanceDelta === null) {
+        backendFinCheck = '⚠️ 前台余额未知，无法核对账变净额';
+      } else if (Math.abs(backendFinNetAmount - balanceDelta) < 0.01) {
+        backendFinCheck = '✅ 前台账变净额与前台余额变化一致，游戏历史与账变流水能对应上';
       } else {
-        backendFinCheck = `⚠️ 后台账变净额${fmt(backendFinNetAmount)}与余额变化${fmt(balanceDelta)}不一致(差${fmt(round2(balanceDelta - backendFinNetAmount))})，可能是分页遗漏或记账延迟，需人工核实`;
+        backendFinCheck = `⚠️ 前台账变净额${fmt(backendFinNetAmount)}与前台余额变化${fmt(balanceDelta)}不一致(差${fmt(round2(balanceDelta - backendFinNetAmount))})，游戏历史与账变流水对不上，需人工核实`;
       }
+    } else {
+      backendFinCheck = `ℹ️ 已记录${backendFinNewRecords.length}笔新增账变`;
     }
 
-    // ── 前后台核对：①前台Game History逐笔汇总 ②前台官方报表增量 ③前台余额
-    // 变化(跟后台余额变化比)④前台账变流水净额(跟前台余额变化比，会计恒等式)，
-    // 分别核对，任意一项不一致都会在crossCheck里列出 ──
+    // 2026-11-26重新设计：过程中只核对"账单笔数是否对得上"(①②)，不再判断
+    // "余额/账变净额是否吻合"(原③④)——③④原始数据(feBalanceBefore/After/
+    // Delta、finNewRecords/finNetAmount/finByType)仍然保留计算，"三、全程
+    // 总核对"的"资金流水口径"全程汇总要用；只是不在单局层面生成"是否一致"
+    // 的判断文案了，避免被查询延迟污染出噪音。
     let feTotal = { count: 0, betAmount: 0, winAmount: 0, profit: 0 };
     let feBalanceBefore = null, feBalanceAfter = null, feBalanceDelta = null, feBalanceCheck = null;
     let feReportDelta = null;
+    let crossedDayNotice = null;
     let finNewRecords = [];
     let finNetAmount = null;
     let finByType = {};
@@ -1510,78 +1891,83 @@ async function main() {
     if (DUAL_CHECK && feResumedAfterPause) {
       // ⚠️ 2026-11-19实测发现的真bug：end收尾时恢复DUAL_CHECK，prevSnapshot
       // 是轮询暂停期间(DUAL_CHECK=false)查的最后一次快照，根本没有前台数据
-      // (feOrders/feBalance等全是null)。如果还按下面①②③④的写法拿
-      // prevSnapshot.feXxx去跟cur.feXxx做"增量"，分母全是null，会被误判成
-      // "查询失败"——但cur.feBalance其实已经查到了，只是"没有可比的上一次
-      // 前台数据"而已，不代表真的查询失败。而且就算改成跟baseline比，backend
-      // 这一侧(total)用的还是prevSnapshot的增量(只是这一下轮询的极小窗口)，
-      // 跟baseline比的frontend(整个session的累计)根本不是一个量级，怎么比都
-      // 会"不一致"。所以这种情况干脆不做本局的前台增量比对——cur.feBalance等
-      // 原始值已经拿到手，会正确进入finalSnapshot，下面"三、全程总核对"/
-      // "资金流水口径"本来就是直接拿baseline跟finalSnapshot比，不依赖这里的
-      // 逐局diff，核对结果不受影响。
+      // (feOrders/feBalance等全是null)，没法做本局的前台笔数增量展示——
+      // cur.feBalance等原始值已经拿到手，会正确进入finalSnapshot，下面
+      // "三、全程总核对"/"资金流水口径"本来就是直接拿baseline跟finalSnapshot
+      // 比，不依赖这里的逐局diff，核对结果不受影响。
       const feOk = (cur.feBalance !== null && cur.feOrders !== null && cur.feReport !== null && cur.feFinancial !== null);
       feBalanceBefore = null;
       feBalanceAfter = cur.feBalance;
-      feBalanceCheck = feOk ? 'ℹ️ 前台查询已恢复，轮询暂停期跨度太大不做增量比对' : '⚠️ 前台余额查询失败';
-      finCheck = 'ℹ️ 本局不做前台账变流水增量比对(轮询暂停期跨度太大)';
+      feBalanceCheck = feOk ? 'ℹ️ 前台查询已恢复，轮询暂停期跨度太大不做增量展示' : '⚠️ 前台余额查询失败';
+      finCheck = 'ℹ️ 本局不做前台账变流水增量展示(轮询暂停期跨度太大)';
       crossCheck = feOk
-        ? 'ℹ️ 前台查询已恢复成功，本局不做增量比对，完整前后台核对见下方"三、全程总核对"'
+        ? 'ℹ️ 前台查询已恢复成功，本局不做笔数核对，完整核对结果见下方"三、全程总核对"'
         : '⚠️ 前台查询恢复后仍有数据获取失败，完整核对结果请看下方"三、全程总核对"';
     } else if (DUAL_CHECK) {
       const issues = [];
 
-      // ① Game History 逐笔汇总 vs 后台
+      // ① Game History 逐笔汇总笔数 vs 后台(账单笔数核对——过程中唯一需要
+      // 关注的维度，查询失败才算真问题，笔数以外的金额差异不再判断)
       if (prevSnapshot.feOrders && cur.feOrders) {
         const prevFeOrderNos = new Set(prevSnapshot.feOrders.map((o) => o.orderNo));
         const feNewOrders = cur.feOrders.filter((o) => !prevFeOrderNos.has(o.orderNo));
         feTotal = sumGroups(groupByGame(feNewOrders));
         const countDiff = total.count - feTotal.count;
-        const betDiff = round2(total.betAmount - feTotal.betAmount);
-        const winDiff = round2(total.winAmount - feTotal.winAmount);
-        if (!(countDiff === 0 && Math.abs(betDiff) < 0.01 && Math.abs(winDiff) < 0.01)) {
-          issues.push(`GameHistory笔数差${countDiff}/投注差${fmt(betDiff)}/派奖差${fmt(winDiff)}`);
+        if (countDiff !== 0) {
+          issues.push(`GameHistory笔数差${countDiff}(后台${total.count}/前台${feTotal.count})`);
         }
       } else {
         issues.push('GameHistory查询失败');
       }
 
-      // ② 官方报表增量 vs 后台
-      if (prevSnapshot.feReport && cur.feReport) {
+      // ② 官方报表增量笔数 vs 后台
+      // 2026-11-24新增跨天感知：GetUserGameReportList查询区间锁死在脚本启动
+      // 当天(见todayDateTimeRangeStr/hasCrossedSessionDay注释)，真跨天运行后
+      // 这个数据源会停止增长，但后台total(本局注单汇总)仍在正常增长——跨天
+      // 后直接跳过这一项的笔数核对(不push进issues/crossCheck)，只留一条
+      // 提示，避免把已知限制误报成"数据异常"。
+      if (hasCrossedSessionDay()) {
+        if (prevSnapshot.feReport && cur.feReport) {
+          feReportDelta = {
+            count: cur.feReport.count - prevSnapshot.feReport.count,
+            betAmount: round2(cur.feReport.betAmount - prevSnapshot.feReport.betAmount),
+            winAmount: round2(cur.feReport.winAmount - prevSnapshot.feReport.winAmount),
+          };
+        }
+        crossedDayNotice = '⏭️ 已跨天：GetUserGameReportList锁定在脚本启动当天(已知限制，非真实数据异常)，本局官方报表增量核对已跳过，不计入前后台笔数核对';
+      } else if (prevSnapshot.feReport && cur.feReport) {
         feReportDelta = {
           count: cur.feReport.count - prevSnapshot.feReport.count,
           betAmount: round2(cur.feReport.betAmount - prevSnapshot.feReport.betAmount),
           winAmount: round2(cur.feReport.winAmount - prevSnapshot.feReport.winAmount),
         };
         const rCountDiff = total.count - feReportDelta.count;
-        const rBetDiff = round2(total.betAmount - feReportDelta.betAmount);
-        const rWinDiff = round2(total.winAmount - feReportDelta.winAmount);
-        if (!(rCountDiff === 0 && Math.abs(rBetDiff) < 0.01 && Math.abs(rWinDiff) < 0.01)) {
-          issues.push(`官方报表笔数差${rCountDiff}/投注差${fmt(rBetDiff)}/派奖差${fmt(rWinDiff)}`);
+        if (rCountDiff !== 0) {
+          issues.push(`官方报表笔数差${rCountDiff}(后台${total.count}/报表${feReportDelta.count})`);
         }
       } else {
         issues.push('官方报表查询失败');
       }
 
-      // ③ 前台余额变化 vs 后台余额变化
+      // ③ 前台余额变化：仅展示，不做"是否等于后台余额变化"的判断——严格
+      // 资金核对统一放在敲end后的"三、全程总核对"
       feBalanceBefore = prevSnapshot.feBalance;
       feBalanceAfter = cur.feBalance;
       feBalanceDelta = (feBalanceBefore === null || feBalanceAfter === null) ? null : round2(feBalanceAfter - feBalanceBefore);
       if (feBalanceDelta === null) {
         feBalanceCheck = '⚠️ 前台余额查询失败';
         issues.push('前台余额查询失败');
-      } else if (balanceDelta !== null && Math.abs(feBalanceDelta - balanceDelta) < 0.01) {
-        feBalanceCheck = '✅ 前后台余额变化一致';
       } else {
-        feBalanceCheck = `⚠️ 前后台余额变化不一致（后台${fmt(balanceDelta)}/前台${fmt(feBalanceDelta)}）`;
-        issues.push(`余额变化不一致(后台${fmt(balanceDelta)}/前台${fmt(feBalanceDelta)})`);
+        feBalanceCheck = 'ℹ️ 仅展示，不做余额吻合判断';
       }
 
-      // ④ 前台账变流水净额 vs 前台余额变化（会计恒等式：本局新增账变记录
-      // amount之和必须严格等于前台余额变化，不依赖对type字段语义的任何假设）
+      // ④ 前台账变流水：仅展示每笔明细，不做"净额是否等于前台余额变化"的
+      // 判断——原始记录(finNewRecords/finNetAmount/finByType)仍然保留，
+      // "资金流水口径"全程汇总要用
       if (prevSnapshot.feFinancial && cur.feFinancial) {
-        const prevFinIds = new Set(prevSnapshot.feFinancial.map((f) => f.id));
-        finNewRecords = cur.feFinancial.filter((f) => !prevFinIds.has(f.id));
+        // 2026-11-24改用时间戳代替id差集，理由同后台backendFinNewRecords。
+        const prevFeBalanceQueriedAt = prevSnapshot.feBalanceQueriedAt || 0;
+        finNewRecords = cur.feFinancial.filter((f) => Number(f.createTime || 0) > prevFeBalanceQueriedAt);
         finNetAmount = round2(finNewRecords.reduce((s, f) => s + parseFloat(f.amount || 0), 0));
         for (const f of finNewRecords) {
           const t = f.type || '未知';
@@ -1589,42 +1975,25 @@ async function main() {
           finByType[t].count += 1;
           finByType[t].amount += parseFloat(f.amount || 0);
         }
-        if (feBalanceDelta === null) {
-          finCheck = '⚠️ 前台余额未知，无法核对账变净额';
-        } else if (Math.abs(finNetAmount - feBalanceDelta) < 0.01) {
-          finCheck = '✅ 账变净额与前台余额变化一致';
-        } else {
-          // 2026-11-16实测发现：账变净额对不上时，用"余额本身是否已PASS"做
-          // 交叉判断——如果后台余额变化(balanceDelta)已经精确等于预期变化
-          // (expectedDelta=游戏盈亏±充值提现活动奖励)，说明余额本身没有
-          // 问题(是铁证)，那账变净额对不上就不可能是"本局凭空多了/少了钱"，
-          // 唯一合理的解释是GetUserFinancialList基线查询存在历史记录遗漏
-          // (常见于后端数据最终一致性延迟，尤其多标签并发玩多款游戏时)，
-          // 把这类情况降级为提示，不计入issues，避免跟真正的差额问题混淆。
-          const balanceAlreadyVerified = (balanceDelta !== null && Math.abs(balanceDelta - expectedDelta) < 0.01);
-          if (balanceAlreadyVerified) {
-            finCheck = `ℹ️ 账变净额${fmt(finNetAmount)}与前台余额变化${fmt(feBalanceDelta)}不一致，但余额已核实PASS——大概率是GetUserFinancialList查询遗漏了历史记录(基线/本次至少一次未拉全)，不代表真实资金异常，仅供参考`;
-          } else {
-            finCheck = `⚠️ 账变净额${fmt(finNetAmount)}与前台余额变化${fmt(feBalanceDelta)}不一致`;
-            issues.push(`账变净额${fmt(finNetAmount)}≠前台余额变化${fmt(feBalanceDelta)}`);
-          }
-        }
+        finCheck = 'ℹ️ 仅展示，不做净额吻合判断';
       } else {
         finCheck = '⚠️ 前台账变流水查询失败';
         issues.push('前台账变流水查询失败');
       }
 
-      crossCheck = issues.length === 0 ? '✅ 前后台核对一致' : `⚠️ ${issues.join('；')}`;
+      crossCheck = issues.length === 0 ? '✅ 前后台账单笔数核对一致' : `⚠️ ${issues.join('；')}`;
     }
 
     // ── 打印（2026-11-19重排）：之前"非已结算注单明细"/"后台账变流水"两段
     // 细节是在"第N局小结"标题之前打的，看起来像是上一局的内容，容易看错
     // 是哪一局的数据——改成统一先打主体结论、细节放在后面。另外自动轮询
-    // 模式下，干净PASS的局只打一行带过，不刷屏；手动模式或者真的有⚠️时，
-    // 仍然保留完整的多行细节方便排查。
+    // 模式下，"安静类型"的局只打一行带过，不刷屏；手动模式或者真的有
+    // 🔴/⚠️时，仍然保留完整的多行细节方便排查。
+    // 2026-11-26简化：verdict现在只做"账单是否生成"判断(✅/ℹ️两种)，本身
+    // 已经是单行精简文案，不再需要verdictShort这个额外精简版——AUTO_POLL
+    // 模式下所有局都走单行展示，不会刷屏；手动模式仍保留完整多行细节。
     const gameNamesStr = Object.keys(groups).join('+') || '（无新增）';
-    const isCleanPass = (balanceDelta !== null && Math.abs(balanceDelta - expectedDelta) < 0.01);
-    if (AUTO_POLL && isCleanPass) {
+    if (AUTO_POLL) {
       console.log(`\n── 第${roundNo}局 ${gameNamesStr}  ${total.count}笔  投注${fmt(total.betAmount)}  派奖${fmt(total.winAmount)}  盈亏${fmt(total.profit)}  |  余额${fmt(balanceBefore)}→${fmt(balanceAfter)}(${fmt(balanceDelta)})  ${verdict}`);
     } else {
       console.log(`\n── 第${roundNo}局小结（本局新增注单${newOrders.length}笔）──`);
@@ -1638,7 +2007,8 @@ async function main() {
       console.log(`  合计：${total.count}笔  投注${fmt(total.betAmount)}  派奖${fmt(total.winAmount)}  盈亏${fmt(total.profit)}`);
       console.log(`  本局充值净增${rechargeDelta !== null ? fmt(rechargeDelta) : '未知'}  提现净增${withdrawDelta !== null ? fmt(withdrawDelta) : '未知'}  活动奖励净增${activityRewardDelta !== null ? fmt(activityRewardDelta) : '未知'}${freezeDelta !== null && Math.abs(freezeDelta) >= 0.01 ? `  冻结金额变化${fmt(freezeDelta)}(已计入预期余额核销)` : ''}`);
       console.log(`  后台官方今日统计核对：${officialCheck}`);
-      console.log(`  后台余额：${balanceBefore !== null ? fmt(balanceBefore) : '—'} → ${balanceAfter !== null ? fmt(balanceAfter) : '—'}（变化${balanceDelta !== null ? fmt(balanceDelta) : '—'}，预期变化${fmt(expectedDelta)}）  ${verdict}`);
+      console.log(`  后台余额：${balanceBefore !== null ? fmt(balanceBefore) : '—'} → ${balanceAfter !== null ? fmt(balanceAfter) : '—'}（变化${balanceDelta !== null ? fmt(balanceDelta) : '—'}，仅展示不做余额吻合判断，严格资金核对见敲end后的"三、全程总核对"）`);
+      console.log(`  本局账单核对：${verdict}`);
       if (!AUTO_POLL && cur.abnormalOrders && cur.abnormalOrders.length > 0) {
         console.log(`  ⚠️ 账上累计存在${cur.abnormalOrders.length}笔非已结算状态注单（含历史遗留，本局新增部分已在上面verdict里单独列出）`);
       }
@@ -1657,6 +2027,7 @@ async function main() {
         console.log(`  前台余额：${feBalanceBefore !== null ? fmt(feBalanceBefore) : '—'} → ${feBalanceAfter !== null ? fmt(feBalanceAfter) : '—'}（变化${feBalanceDelta !== null ? fmt(feBalanceDelta) : '—'}）  ${feBalanceCheck}`);
         console.log(`  前台Game History：${feTotal.count}笔  投注${fmt(feTotal.betAmount)}  派奖${fmt(feTotal.winAmount)}`);
         console.log(`  前台官方报表：${feReportDelta ? `${feReportDelta.count}笔  投注${fmt(feReportDelta.betAmount)}  派奖${fmt(feReportDelta.winAmount)}` : '—（查询失败）'}`);
+        if (crossedDayNotice) console.log(`    ${crossedDayNotice}`);
         console.log(`  前台账变流水：${finNetAmount !== null ? `${finNewRecords.length}笔，净额${fmt(finNetAmount)}` : '—（查询失败）'}  ${finCheck}`);
         for (const t in finByType) {
           console.log(`    - ${t}：${finByType[t].count}笔，净额${fmt(finByType[t].amount)}`);
@@ -1684,11 +2055,14 @@ async function main() {
       newAbnormalOrders, newPendingAbnormalOrders, newRefundedAbnormalOrders,
       abnormalBetDeduction, crossSettledBetAmount,
       backendFinNewRecords, backendFinNetAmount, backendFinByType, backendFinCheck,
-      feTotal, feBalanceBefore, feBalanceAfter, feBalanceDelta, feBalanceCheck, feReportDelta,
+      feTotal, feBalanceBefore, feBalanceAfter, feBalanceDelta, feBalanceCheck, feReportDelta, crossedDayNotice,
       finNewRecords, finNetAmount, finByType, finCheck, crossCheck,
     });
     // 把本局新识别到的未结算订单号并入全程累积集合，供后续局判断"是否跨局结算"用
     newAbnormalOrders.forEach((o) => allSeenAbnormalOrderNos.add(o.orderNo));
+    newAbnormalOrders.forEach((o) => {
+      if (!allAbnormalOrderDetails.has(o.orderNo)) allAbnormalOrderDetails.set(o.orderNo, { ...o, firstSeenRound: roundNo });
+    });
     prevSnapshot = cur;
     roundNo++;
     return true;
@@ -1699,7 +2073,7 @@ async function main() {
     if (ans === 'end') {
       console.log(`[投注核对] 检测到end，进入结算缓冲(等待${SETTLE_GRACE_SEC}秒，确保最后的注单有机会被后台记录到)后再查一次最终状态...`);
       let feResumedAfterPause = false;
-      if (AUTO_POLL && WANT_DUAL_CHECK && !DUAL_CHECK) {
+      if (AUTO_POLL && WANT_DUAL_CHECK && BACKEND_AVAILABLE && !DUAL_CHECK) {
         console.log('[投注核对] ℹ️ 你已经玩完了，现在恢复前台查询，做最后一次完整的前后台核对（若token已过期会自动重新登录一次，这时候不会再打断你）...');
         DUAL_CHECK = true;
         feResumedAfterPause = true;
@@ -1725,11 +2099,11 @@ async function main() {
     return;
   }
 
-  const outPath = writeReportFile(rounds, baseline, prevSnapshot);
+  const outPath = writeReportFile(rounds, baseline, prevSnapshot, allAbnormalOrderDetails);
   console.log(`\n[投注核对] ✅ 已生成报告：${outPath}`);
 }
 
-main().catch((err) => {
-  console.error('[投注核对] 运行失败:', err);
-  process.exit(1);
+main().catch(async (err) => {
+  _dumpEmergencyState('main()执行失败', err);
+  await exitProcess(1);
 });
