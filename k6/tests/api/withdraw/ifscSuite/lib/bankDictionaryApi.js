@@ -1,4 +1,5 @@
 /**
+ * ifscSuite/lib/bankDictionaryApi.js
  * 后台银行字典（Bankdictionary）查询 + 开关 + IFSC前缀命中情况分类
  *
  * 背景：印度银行卡绑定 IFSC 自动校验规则——会员提交的 ifscCode 前4位会被用来
@@ -15,8 +16,8 @@
  */
 
 import http from 'k6/http';
-import { tenantRequest } from '../../../libs/http/tenantRequest.js';
-import { fetchAllPages, extractList } from '../../../libs/common/index.js';
+import { tenantRequest } from '../../../../../libs/http/tenantRequest.js';
+import { fetchAllPages, extractList } from '../../../../../libs/common/index.js';
 
 const TAG = 'BankDictionary';
 const PAGE_SIZE = 500;

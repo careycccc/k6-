@@ -26,9 +26,10 @@
  */
 import http from 'k6/http';
 import { check, sleep } from 'k6';
-import { tenantAdminLogin, tenantRequest } from '../../../libs/http/tenantRequest.js';
-import { getTenantBaseUrl, buildBaseHeaders, signPayload } from '../../../libs/http/primitives.js';
-import { getBankDictionaryList, setBankState } from './bankDictionaryApi.js';
+import { tenantAdminLogin, tenantRequest } from '../../../../libs/http/tenantRequest.js';
+import { getTenantBaseUrl, buildBaseHeaders, signPayload } from '../../../../libs/http/primitives.js';
+import { getBankDictionaryList, setBankState } from './lib/bankDictionaryApi.js';
+import { createResultRecorder } from './lib/ifscCommon.js';
 
 export const options = { vus: 1, iterations: 1 };
 const TAG = 'BankDictEdgeCases';
@@ -64,8 +65,7 @@ function rawPost(api, payload, { token = null, tamperSignature = false } = {}) {
 
 export default function (data) {
     const { adminToken, dictList } = data;
-    const results = [];
-    const rec = (name, pass, detail) => { results.push({ name, pass, detail }); console.log(`[${name}] ${pass === null ? '📋' : pass ? '✅' : '❌'} ${detail}`); };
+    const { rec, summarize } = createResultRecorder();
 
     // ---------- A12 code唯一性 ----------
     const codes = dictList.map((r) => r.code);
@@ -185,6 +185,5 @@ export default function (data) {
     const unchanged = !beforeB10 || !afterB10 || beforeB10.state === afterB10.state;
     rec('B10', check(null, { 'B10 未登录调用不应生效': () => unchanged }), `未带token对${probeCode}发起状态反转 → 响应=${JSON.stringify(r_noAuthUpdate).slice(0, 150)}；实际状态 变化前=${beforeB10 && beforeB10.state} 变化后=${afterB10 && afterB10.state}`);
 
-    console.log(`\n========== 全部结果汇总 ==========`);
-    results.forEach((r) => console.log(`${r.name}: ${r.pass === null ? '📋记录' : r.pass ? '✅通过' : '❌不符合预期'} - ${r.detail}`));
+    summarize();
 }
