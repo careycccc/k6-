@@ -1,5 +1,6 @@
 /**
  * 前台绑卡接口（/api/Withdraw/AddUserWithdrawWallet）IFSC格式校验 + 通用字段校验
+ * 印度绑定银行卡IFSC自动校验脚本
  *
  * 补齐测试用例清单里 Module C-1（IFSC基础格式）+ Module D（holderName/accountNo/
  * mobileNo等通用字段）那批还没实跑验证过的场景。注意：这批测的是"提交格式本身
