@@ -56,9 +56,16 @@
  *       规则，只是命中条数不同——验证"命中几条"不影响是否纠正这个结论，
  *       2026-11-28更正：之前误以为这条应该原样保存）
  *   TC4 唯一命中但银行被禁用 → 应按提交的bankCode原样保存（测完恢复银行状态）
- *   TC5 工单改IFSC(typeId=11) → 轮询最多12秒内应成功持久化（疑似异步，不是
- *       立即同步生效，见TC5内注释）
- *   TC6 后台 UpdateUserWallet 是否也套用同一规则（无预设对错，如实记录）
+ *   TC5 工单改IFSC(typeId=11) 2x2矩阵：(真实/虚假IFSC)×(命中/不命中字典)
+ *       4个子用例a/b/c/d，复用TC1绑定好的会员+钱包连续提交（2026-11-28用户
+ *       要求补充，之前只测了真实+命中这一种组合）。实测结论和前台(TC1b)不
+ *       一致：c)虚假IFSC+命中前4位 在工单入口上**不会**被纠正（两次独立
+ *       重跑、轮询满12秒复现），前台首次绑卡时同样场景**会**被纠正——说明
+ *       这两个入口的"命中判断"不是同一套实现，工单疑似额外校验了IFSC真实性
+ *   TC6 后台 UpdateUserWallet 2x2矩阵，结构同TC5，但UpdateUserWallet会显式
+ *       提交bankCode，所以"不命中"时的预期是bankName=提交的bankCode对应
+ *       银行名（不是"维持原值"）——承接TC5跑完的会员+钱包继续改，同样不
+ *       新注册会员。c)同样实测不会被纠正，跟TC5c结论一致
  *   TC7 工单改银行名(typeId=12) 与本规则冲突时是否出现"静默纠正打回原银行"
  *   TC8 工单改IFSC 与 后台UpdateUserWallet改IFSC 并发操作同一钱包（无预设
  *       对错，如实记录最终谁生效/是否出现不一致）
@@ -80,7 +87,7 @@
  * 可重复运行、不受历史测试数据污染。
  *
  * 2026-11-28 用户要求明确"一个会员一个用例"的约束 + 报告需要能按会员维度
- * 追溯：上面TC1-TC8（含TC1b）每条用例内部都各自独立调用一次
+ * 追溯：TC1/TC1b/TC2/TC3/TC4/TC7/TC8 每条用例内部都各自独立调用一次
  * registerFreshMember，严格保证一条用例只用一个全新会员，不会跨用例复用
  * 同一个会员账号。结果汇总（lib/ifscCommon.js 的 createResultRecorder）
  * 现在每条记录都带上实际使用的会员手机号，summarize() 打印的汇总行格式
@@ -88,6 +95,13 @@
  * 就是原因：期望值vs实际值的对比）」。少数用例因为依赖的前置TC没跑通，
  * 或者还没走到注册会员那一步就提前return（比如字典里找不到满足条件的
  * 前缀），这几条汇总里"会员"会显示"无"，是正常现象，不代表漏传。
+ *
+ * 2026-11-28 补充例外：TC5(工单改IFSC)的a/b/c/d 和 TC6(后台UpdateUserWallet)
+ * 的a/b/c/d 这8个子用例是刻意的例外——不新注册会员，而是复用TC1已经绑定
+ * 成功的会员+钱包（TC5四步连续提交完后把最终钱包状态交给TC6接着改），
+ * 因为这8个子用例共同的前置条件就是"已经绑定过银行卡的会员"，没必要为
+ * 每个组合重复注册+重复发验证码。所以汇总里会看到TC1/TC5a~d/TC6a~d这
+ * 9行的"会员"手机号完全相同——这是设计如此，不是漏传或bug。
  *
  * 运行方式：
  *   k6p -e TENANT_ID=3004 ifscAutoMatchVerify.js
@@ -152,7 +166,7 @@ function runTC1(adminToken, adminData, classification, rec) {
     rec(tag, pass, `提交bankCode=${NEUTRAL_BANK_CODE} IFSC=${ifsc}(${verifiedIfsc ? '真实' : '未确认'}) → 实际bankName="${actualBankName}"（期望"${expectedBankName}"）`, member.phone);
 
     if (!pass || !wallet) return null;
-    return { prefix, bankRecord, expectedBankName, verifiedIfsc: verifiedIfsc || ifsc };
+    return { prefix, bankRecord, expectedBankName, verifiedIfsc: verifiedIfsc || ifsc, member, wallet };
 }
 
 // ============================================================
@@ -321,129 +335,254 @@ function runTC4(adminToken, adminData, tc1Result, rec) {
 }
 
 // ============================================================
-// TC5 工单改IFSC(typeId=11, formId=200010) → 应成功持久化（带轮询等待）
-// 2026-11-27 多次复测观察到的现象演变：
-//   第1次：后端还没做业务处理（提交返回成功、不卡待处理队列，但ifscCode不变）
-//   第2次：固定sleep(2)后回查，ifscCode已更新——一度以为"后端已实现"
-//   第3/4次：同样固定sleep(2)，又变回"未更新"
-// 这几次结果不一致，排除了"完全没实现"和"立即同步生效"两种简单结论，更像是
-// 工单提交后走的是异步处理，生效时间不固定——所以改成轮询多次（每次等2秒，
-// 最多等12秒）再判断，比固定sleep一次更能反映真实情况；即使最终仍然不通过，
-// detail里也会写清楚"多次轮询后仍未生效"而不是"没sleep够"，避免误判。
+// TC5 工单改IFSC(typeId=11, formId=200010) 2x2矩阵验证：
+// (真实存在的IFSC / 虚假编造的IFSC) × (命中字典前4位 / 不命中)
+//
+// 2026-11-28 用户要求补充：工单的IFSC字段可以自由填任意值，"是否纠正
+// bankName"只取决于"前4位是否命中字典"，跟"后6位分行号是否真的存在
+// (Razorpay能否查到)"是两个独立维度——之前（2026-11-27）只测了"真实+
+// 命中"这一种组合，覆盖不够，这4种组合都要测：
+//   a) 真实IFSC + 命中       → 应强制纠正为字典银行名
+//   b) 真实IFSC + 不命中     → 不应纠正，提交应该成功
+//   c) 虚假IFSC + 命中前4位  → 也应强制纠正（命中判断只看前4位，不关心
+//      后6位分行号是否真实存在——呼应TC1b已经验证过的同一个结论）
+//   d) 虚假IFSC + 不命中     → 不应纠正，且不应因为是编造的分行号就被
+//      拒绝（格式合法就该放行，"真实性"只影响命中判断，不影响提交本身）
+//
+// 2026-11-28 实测确认的新发现（两次独立重跑复现，第二次把轮询条件从"只
+// 等ifscCode更新"改成"等ifscCode和bankName都到位才算settled"、等满12秒
+// 仍不通过，排除了"只是异步没等够"这个干扰）：c)这个组合在工单入口上
+// 实际是失败的——提交虚假但前4位命中字典的IFSC，ifscCode正常更新，但
+// bankName始终没被纠正（维持提交前的值，跟"不命中"时的表现一样）。这跟
+// TC1b已经验证过的"前台首次绑卡时，哪怕分行号是编造的，只要前4位命中就
+// 会纠正"不一致——说明命中判断逻辑在工单(本TC)/后台UpdateUserWallet(见
+// TC6同样的发现)这两个入口，和前台首次绑卡这个入口，并不是同一套实现：
+// 前台很可能只按前4位做字符串匹配，而工单/后台这两个入口疑似额外做了
+// "IFSC是否真实存在"的校验，没通过就当成"不命中"处理，不触发纠正。
+//
+// 工单表单（formId=200010）只有 IFSC 字段，没有 bankCode 字段——跟前台
+// 绑卡/后台UpdateUserWallet不一样，"不命中"时没有"提交的bankCode"可以
+// 作为落点，预期是bankName维持这次提交之前的值不变（TC6后台入口的"不
+// 命中"预期不同，因为UpdateUserWallet会显式提交bankCode，见TC6注释）。
+//
+// 复用TC1已经绑定成功的会员+钱包做起点，不新注册会员——这4个子用例
+// 共同的前置条件就是"已经绑定过银行卡的会员"，没必要为每个组合重复
+// 注册+重复绑卡+重复发验证码，在同一个钱包上连续提交a→b→c→d即可（用户
+// 明确要求"工单/后台改钱包类用例放最后执行，复用前面的账号"）。
 // ============================================================
-function runTC5(adminToken, adminData, tc1Result, rec) {
+function runTC5(adminToken, adminData, tc1Result, classification, rec) {
     const tag = 'TC5';
-    console.log(`\n========== [${tag}] 工单改IFSC(typeId=11) → 应成功持久化 ==========`);
-    if (!tc1Result) {
-        console.warn(`[${tag}] ⏭️ 依赖TC1选中的唯一命中银行，跳过`);
-        rec(tag, null, '依赖TC1但TC1未成功');
-        return;
+    console.log(`\n========== [${tag}] 工单改IFSC 2x2矩阵：真实/虚假 × 命中/不命中 ==========`);
+    if (!tc1Result || !tc1Result.member || !tc1Result.wallet) {
+        console.warn(`[${tag}] ⏭️ 依赖TC1绑定好的会员+钱包，TC1未成功，跳过`);
+        rec(tag, null, '依赖TC1但TC1未成功（没有可复用的已绑定会员+钱包）');
+        return null;
     }
-    const { prefix, expectedBankName, verifiedIfsc } = tc1Result;
-
-    const member = registerFreshMember(adminData, tag);
-    if (!member) { rec(tag, false, '注册会员失败'); return; }
-
-    // 先绑一张"无关"银行的卡——IFSC故意用确定无命中的前缀(UNKNOWN_IFSC_PREFIX)，不能用
-    // generateIFSC()（它的随机银行码列表里混了IBKL=IDBI Bank这样的真实唯一命中前缀，
-    // 2026-11-27首次实跑时就因为随机抽到IBKL，导致"无关"初始绑定意外被纠正成了
-    // "IDBI BANK"，污染了后续"工单改IFSC是否生效"的判断）
-    const cardNo = randomDigits(18, true);
-    const neutralIfsc = buildIfsc(UNKNOWN_IFSC_PREFIX);
-    const bindRes = addFrontBankCardRaw(member.token, NEUTRAL_BANK_CODE, '', cardNo, neutralIfsc);
-    if (!bindRes.ok) { rec(tag, false, `初次绑卡失败: ${JSON.stringify(bindRes)}`, member.phone); return; }
-    sleep(2);
-    const wallets = getUserWithdrawWallets(member.token);
-    const wallet = wallets.find((w) => w.accountNo === cardNo);
-    if (!wallet) { rec(tag, false, '绑卡后查不到钱包', member.phone); return; }
-    console.log(`[${tag}] 初次绑卡(无关银行) bankName="${wallet.bankName}" ifscCode="${wallet.ifscCode}"`);
-
-    const verifyCode = sendToGetVerCode(1, 15, member.phone, adminToken, null, null, true);
-    if (!verifyCode) { rec(tag, null, '获取验证码失败，跳过', member.phone); return; }
+    const { member } = tc1Result;
+    let currentWallet = tc1Result.wallet;
 
     const fields = fetchFormFieldList(200010, member.token);
-    if (fields.length === 0) { rec(tag, null, 'GetFormFieldList(200010) 返回为空，跳过', member.phone); return; }
-
-    const newIfsc = verifiedIfsc || buildIfsc(prefix);
-    const formFields = buildFieldsByTypeCode(fields, {
-        BankAccountNumber: `${wallet.walletId}|${wallet.accountNo}`,
-        IFSC: newIfsc,
-        PhoneEmailCaptcha: verifyCode
-    });
-    const submitRes = signAndPost({ formId: 200010, workOrderTypeId: 11, formFields }, '/api/WorkOrder/Submit', true, member.token, tag);
-    if (!submitRes || submitRes.code !== 0) { rec(tag, false, `工单提交失败: ${JSON.stringify(submitRes)}`, member.phone); return; }
-    console.log(`[${tag}] ✅ 工单提交成功(提交新IFSC=${newIfsc})，开始轮询回查（工单处理疑似异步，最多等待12秒）`);
-
-    const maxAttempts = 6;
-    let walletAfter = null;
-    let ifscPersisted = false;
-    for (let i = 0; i < maxAttempts; i++) {
-        sleep(2);
-        const walletsAfter = getUserWithdrawWallets(member.token);
-        walletAfter = walletsAfter.find((w) => w.walletId === wallet.walletId);
-        if (walletAfter && walletAfter.ifscCode === newIfsc) { ifscPersisted = true; break; }
-        console.log(`[${tag}] 第${i + 1}/${maxAttempts}次回查：ifscCode="${walletAfter && walletAfter.ifscCode}"，尚未变成目标值，继续等待`);
+    if (fields.length === 0) {
+        rec(tag, null, 'GetFormFieldList(200010) 返回为空，跳过', member.phone);
+        return { member, wallet: currentWallet };
     }
-    const actualIfsc = walletAfter && walletAfter.ifscCode;
-    const actualBankName = walletAfter && walletAfter.bankName;
-    const pass = check(null, {
-        [`${tag}: 工单提交新IFSC=${newIfsc}后，最多等待12秒内ifscCode应持久化为该值且bankName应按规则纠正为"${expectedBankName}"`]:
-            () => ifscPersisted && actualBankName === expectedBankName
-    });
-    rec(tag, pass, `工单提交新IFSC=${newIfsc} → 轮询最多${maxAttempts}次(每次间隔2秒)后 ifscCode="${actualIfsc}" bankName="${actualBankName}"（期望ifscCode="${newIfsc}" bankName="${expectedBankName}"）；${ifscPersisted ? '最终生效' : '12秒内始终未生效'}`, member.phone);
+
+    const uniqueEnabled = Object.entries(classification.unique).filter(([, r]) => r.state === 1);
+    const pickUnique = (idx) => (uniqueEnabled.length > 0 ? uniqueEnabled[idx % uniqueEnabled.length] : null);
+    const noHitPrefix = classification.none.length > 0 ? classification.none[0] : null;
+
+    const submitOnce = (subTag, newIfsc, label, expectCorrected, correctedBankName) => {
+        const verifyCode = sendToGetVerCode(1, 15, member.phone, adminToken, null, null, true);
+        if (!verifyCode) { rec(subTag, null, '获取验证码失败，跳过', member.phone); return; }
+        const beforeBankName = currentWallet.bankName;
+        const formFields = buildFieldsByTypeCode(fields, {
+            BankAccountNumber: `${currentWallet.walletId}|${currentWallet.accountNo}`,
+            IFSC: newIfsc,
+            PhoneEmailCaptcha: verifyCode
+        });
+        const submitRes = signAndPost({ formId: 200010, workOrderTypeId: 11, formFields }, '/api/WorkOrder/Submit', true, member.token, subTag);
+        if (!submitRes || submitRes.code !== 0) { rec(subTag, false, `工单提交失败: ${JSON.stringify(submitRes)}`, member.phone); return; }
+
+        const expectedBankName = expectCorrected ? correctedBankName : beforeBankName;
+        // 轮询等待"ifscCode"和"bankName"两个字段都达到期望值才算settled，不是只
+        // 等ifscCode更新就提前判定——如果bankName纠正是比ifscCode写入更慢的单独
+        // 异步步骤，只等ifscCode会提前把"还没纠正完"误判成"不会纠正"
+        const maxAttempts = 6;
+        let walletAfter = null;
+        let settled = false;
+        for (let i = 0; i < maxAttempts; i++) {
+            sleep(2);
+            const wallets = getUserWithdrawWallets(member.token);
+            walletAfter = wallets.find((w) => w.walletId === currentWallet.walletId);
+            if (walletAfter && walletAfter.ifscCode === newIfsc && walletAfter.bankName === expectedBankName) { settled = true; break; }
+        }
+        const actualIfsc = walletAfter && walletAfter.ifscCode;
+        const actualBankName = walletAfter && walletAfter.bankName;
+        const pass = check(null, {
+            [`${subTag}: ${label}`]: () => actualIfsc === newIfsc && actualBankName === expectedBankName
+        });
+        rec(subTag, pass, `${label} → 提交IFSC=${newIfsc} → ifscCode="${actualIfsc}" bankName="${actualBankName}"（期望ifscCode="${newIfsc}" bankName="${expectedBankName}"，提交前bankName="${beforeBankName}"）；轮询最多${maxAttempts}次(每次2秒)${settled ? '内达到期望值' : '后仍未达到期望值'}`, member.phone);
+        if (walletAfter) currentWallet = walletAfter;
+        sleep(1);
+    };
+
+    // a) 真实IFSC + 命中 → 应纠正
+    const entryA = pickUnique(1);
+    if (entryA) {
+        const [prefixA, bankA] = entryA;
+        const ifscA = findRealIfscForPrefix(prefixA) || buildIfsc(prefixA);
+        submitOnce(`${tag}a`, ifscA, `真实IFSC+命中(${prefixA})应纠正为"${bankA.name}"`, true, bankA.name);
+    } else {
+        rec(`${tag}a`, null, '无可用的唯一命中且启用前缀', member.phone);
+    }
+
+    // b) 真实IFSC + 不命中 → 不应纠正，bankName维持提交前的值
+    if (noHitPrefix) {
+        const ifscB = findRealIfscForPrefix(noHitPrefix);
+        if (ifscB) {
+            submitOnce(`${tag}b`, ifscB, `真实IFSC+不命中(${noHitPrefix})不应纠正`, false, null);
+        } else {
+            rec(`${tag}b`, null, `前缀${noHitPrefix}在Razorpay上没查到可用的真实IFSC，跳过`, member.phone);
+        }
+    } else {
+        rec(`${tag}b`, null, '字典里没有完全无命中的前缀，跳过', member.phone);
+    }
+
+    // c) 虚假IFSC + 命中前4位 → 也应纠正（验证"分行是否真实存在"不影响命中判断）
+    const entryC = pickUnique(2);
+    if (entryC) {
+        const [prefixC, bankC] = entryC;
+        const fakeIfscC = findFakeIfscForPrefix(prefixC);
+        submitOnce(`${tag}c`, fakeIfscC, `虚假IFSC+命中前4位(${prefixC})也应纠正为"${bankC.name}"`, true, bankC.name);
+    } else {
+        rec(`${tag}c`, null, '无可用的唯一命中且启用前缀', member.phone);
+    }
+
+    // d) 虚假IFSC + 不命中 → 不应纠正，且不应因为是编造的分行号被拒绝
+    const fakeIfscD = buildIfsc(UNKNOWN_IFSC_PREFIX);
+    submitOnce(`${tag}d`, fakeIfscD, `虚假IFSC+不命中(${UNKNOWN_IFSC_PREFIX})不应纠正，提交应成功`, false, null);
+
+    return { member, wallet: currentWallet };
 }
 
 // ============================================================
-// TC6（新发现，无预设对错）后台 UpdateUserWallet 是否也套用同一规则
+// TC6 后台 UpdateUserWallet 2x2矩阵验证：(真实/虚假IFSC) × (命中/不命中)
+//
+// 2026-11-28 用户要求补充，结构和TC5相同，但有一个关键差异：
+// UpdateUserWallet会显式提交bankCode字段，所以"不命中"时的预期不是
+// "维持改之前的值"，而是"纠正成提交的bankCode对应的银行名"——这跟
+// TC2(前台首次绑卡的"无命中"场景)走的是同一条规则，只是换了个入口。
+//   a) 真实IFSC + 命中       → 应纠正为字典银行名(忽略提交的bankCode)
+//   b) 真实IFSC + 不命中     → bankName应等于提交的bankCode对应银行名
+//   c) 虚假IFSC + 命中前4位  → 也应纠正为字典银行名
+//   d) 虚假IFSC + 不命中     → bankName应等于提交的bankCode对应银行名，
+//      且修改应该成功（不应因为分行号是编造的就被后台拒绝）
+//
+// 2026-11-28 实测确认：和TC5c一样，c)这个组合在后台UpdateUserWallet入口
+// 上也是失败的——提交虚假但前4位命中字典的IFSC，ifscCode正常更新，但
+// bankName没被纠正（变成了提交的bankCode对应银行，跟b)"不命中"时表现
+// 一样），等满12秒仍不通过。两次独立重跑复现（不同的两个前缀都一样的
+// 结果），不是偶发/异步没等够——跟TC5c一起证实了"工单改IFSC"和"后台
+// UpdateUserWallet"这两个入口的命中判断逻辑一致（都会额外校验IFSC真实
+// 性），但跟前台首次绑卡(TC1b)不一致（前台不校验真实性，只按前4位匹配）。
+//
+// 承接TC5跑完之后留下的会员+钱包继续改（同一个"已绑定银行卡的用户"），
+// 不再重新注册——用户明确要求"工单和后台系统更改的用例放最后执行，
+// 复用前面的账号"，TC5/TC6这8个子用例共用同一个会员。
 // ============================================================
-function runTC6(adminToken, adminData, tc1Result, rec) {
+function runTC6(adminToken, adminData, tc5Result, classification, dictList, rec) {
     const tag = 'TC6';
-    console.log(`\n========== [${tag}](新发现，无预设对错) 后台 UpdateUserWallet 是否也套用同一规则 ==========`);
-    if (!tc1Result) {
-        console.warn(`[${tag}] ⏭️ 依赖TC1选中的唯一命中银行，跳过`);
-        rec(tag, null, '依赖TC1但TC1未成功');
+    console.log(`\n========== [${tag}] 后台 UpdateUserWallet 2x2矩阵：真实/虚假 × 命中/不命中 ==========`);
+    if (!tc5Result || !tc5Result.member || !tc5Result.wallet) {
+        console.warn(`[${tag}] ⏭️ 依赖TC5留下的会员+钱包，跳过`);
+        rec(tag, null, '依赖TC5但没有可复用的会员+钱包');
         return;
     }
-    const { prefix, bankRecord, expectedBankName, verifiedIfsc } = tc1Result;
-
-    const member = registerFreshMember(adminData, tag);
-    if (!member) { rec(tag, null, '注册会员失败'); return; }
+    const { member } = tc5Result;
+    let currentWallet = tc5Result.wallet;
     const userId = getUserId(adminToken, member.phone);
     if (!userId) { rec(tag, null, '查不到userId', member.phone); return; }
 
-    const cardNo = randomDigits(18, true);
-    const bindRes = addFrontBankCardRaw(member.token, NEUTRAL_BANK_CODE, '', cardNo);
-    if (!bindRes.ok) { rec(tag, null, `初次绑卡失败: ${JSON.stringify(bindRes)}`, member.phone); return; }
-    sleep(2);
-    const wallets = getUserWithdrawWallets(member.token);
-    const wallet = wallets.find((w) => w.accountNo === cardNo);
-    if (!wallet) { rec(tag, null, '绑卡后查不到钱包', member.phone); return; }
+    const uniqueEnabled = Object.entries(classification.unique).filter(([, r]) => r.state === 1);
+    const pickUnique = (idx) => (uniqueEnabled.length > 0 ? uniqueEnabled[idx % uniqueEnabled.length] : null);
+    const noHitPrefix = classification.none.length > 0 ? classification.none[0] : null;
+    const neutralRecord = dictList.find((r) => r.code === NEUTRAL_BANK_CODE);
+    const neutralBankName = neutralRecord ? neutralRecord.name : null;
 
-    const newIfsc = verifiedIfsc || buildIfsc(prefix);
-    const updatePayload = {
-        bankCode: bankRecord.code === NEUTRAL_BANK_CODE ? 'INR10150' : NEUTRAL_BANK_CODE, // 故意和IFSC对应银行不相关
-        cardNo: wallet.accountNo,
-        mobileNo: randomDigits(10, true),
-        ifscCode: newIfsc,
-        realName: getFrontRealName(member.token) || 'Test User',
-        networkType: 0,
-        id: wallet.walletId,
-        userId,
-        walletType: 1
+    const submitOnce = (subTag, newIfsc, label, expectCorrected, correctedBankName) => {
+        const updatePayload = {
+            bankCode: NEUTRAL_BANK_CODE,
+            cardNo: currentWallet.accountNo,
+            mobileNo: randomDigits(10, true),
+            ifscCode: newIfsc,
+            realName: getFrontRealName(member.token) || 'Test User',
+            networkType: 0,
+            id: currentWallet.walletId,
+            userId,
+            walletType: 1
+        };
+        const updateRes = tenantRequest('/api/Users/UpdateUserWallet', updatePayload, { token: adminToken, isDesk: false, forceTenant: true });
+        if (!updateRes || updateRes.msgCode !== 0) {
+            rec(subTag, false, `UpdateUserWallet调用失败: ${JSON.stringify(updateRes)}`, member.phone);
+            return;
+        }
+        const expectedBankName = expectCorrected ? correctedBankName : neutralBankName;
+        // 轮询等待(不是单次sleep(2)就判定)——理由同TC5：避免"纠正"是比写入ifscCode
+        // 更慢的单独异步步骤时被提前误判成"不会纠正"
+        const maxAttempts = 6;
+        let walletAfter = null;
+        let settled = false;
+        for (let i = 0; i < maxAttempts; i++) {
+            sleep(2);
+            const wallets = getUserWithdrawWallets(member.token);
+            walletAfter = wallets.find((w) => w.walletId === currentWallet.walletId);
+            if (walletAfter && walletAfter.ifscCode === newIfsc && walletAfter.bankName === expectedBankName) { settled = true; break; }
+        }
+        const actualIfsc = walletAfter && walletAfter.ifscCode;
+        const actualBankName = walletAfter && walletAfter.bankName;
+        const pass = check(null, {
+            [`${subTag}: ${label}`]: () => actualIfsc === newIfsc && actualBankName === expectedBankName
+        });
+        rec(subTag, pass, `${label} → 提交bankCode=${NEUTRAL_BANK_CODE} IFSC=${newIfsc} → ifscCode="${actualIfsc}" bankName="${actualBankName}"（期望bankName="${expectedBankName}"）；轮询最多${maxAttempts}次(每次2秒)${settled ? '内达到期望值' : '后仍未达到期望值'}`, member.phone);
+        if (walletAfter) currentWallet = walletAfter;
+        sleep(1);
     };
-    const updateRes = tenantRequest('/api/Users/UpdateUserWallet', updatePayload, { token: adminToken, isDesk: false, forceTenant: true });
-    if (!updateRes || updateRes.msgCode !== 0) {
-        rec(tag, null, `UpdateUserWallet调用失败: ${JSON.stringify(updateRes)}`, member.phone);
-        return;
-    }
-    sleep(2);
 
-    const walletsAfter = getUserWithdrawWallets(member.token);
-    const walletAfter = walletsAfter.find((w) => w.walletId === wallet.walletId);
-    const actualBankName = walletAfter && walletAfter.bankName;
-    const corrected = actualBankName === expectedBankName;
-    rec(tag, null, `后台UpdateUserWallet提交IFSC前缀=${prefix} → 实际bankName="${actualBankName}"；` +
-        (corrected ? '✅与前台绑卡/工单一致，同样触发了强制纠正' : '⚠️未触发纠正，后台直接编辑绕开了这条规则'), member.phone);
+    // a) 真实IFSC + 命中 → 应纠正为字典银行名
+    const entryA = pickUnique(3);
+    if (entryA) {
+        const [prefixA, bankA] = entryA;
+        const ifscA = findRealIfscForPrefix(prefixA) || buildIfsc(prefixA);
+        submitOnce(`${tag}a`, ifscA, `真实IFSC+命中(${prefixA})应纠正为"${bankA.name}"`, true, bankA.name);
+    } else {
+        rec(`${tag}a`, null, '无可用的唯一命中且启用前缀', member.phone);
+    }
+
+    // b) 真实IFSC + 不命中 → bankName应等于提交的bankCode对应银行名
+    if (noHitPrefix) {
+        const ifscB = findRealIfscForPrefix(noHitPrefix);
+        if (ifscB) {
+            submitOnce(`${tag}b`, ifscB, `真实IFSC+不命中(${noHitPrefix})应保持为提交的bankCode对应银行"${neutralBankName}"`, false, null);
+        } else {
+            rec(`${tag}b`, null, `前缀${noHitPrefix}在Razorpay上没查到可用的真实IFSC，跳过`, member.phone);
+        }
+    } else {
+        rec(`${tag}b`, null, '字典里没有完全无命中的前缀，跳过', member.phone);
+    }
+
+    // c) 虚假IFSC + 命中前4位 → 也应纠正为字典银行名
+    const entryC = pickUnique(4);
+    if (entryC) {
+        const [prefixC, bankC] = entryC;
+        const fakeIfscC = findFakeIfscForPrefix(prefixC);
+        submitOnce(`${tag}c`, fakeIfscC, `虚假IFSC+命中前4位(${prefixC})也应纠正为"${bankC.name}"`, true, bankC.name);
+    } else {
+        rec(`${tag}c`, null, '无可用的唯一命中且启用前缀', member.phone);
+    }
+
+    // d) 虚假IFSC + 不命中 → bankName应等于提交的bankCode对应银行名，修改应成功
+    const fakeIfscD = buildIfsc(UNKNOWN_IFSC_PREFIX);
+    submitOnce(`${tag}d`, fakeIfscD, `虚假IFSC+不命中(${UNKNOWN_IFSC_PREFIX})应保持为提交的bankCode对应银行"${neutralBankName}"，修改应成功`, false, null);
 }
 
 // ============================================================
@@ -673,9 +812,12 @@ export default function (data) {
     sleep(1);
     runTC4(adminToken, adminData, tc1Result, rec);
     sleep(1);
-    runTC5(adminToken, adminData, tc1Result, rec);
+
+    // 工单改IFSC(TC5) / 后台直接改钱包(TC6)：复用TC1绑定好的会员+钱包连续
+    // 提交，不新注册会员——用户明确要求这两组用例放最后执行、复用前面的账号
+    const tc5Result = runTC5(adminToken, adminData, tc1Result, classification, rec);
     sleep(1);
-    runTC6(adminToken, adminData, tc1Result, rec);
+    runTC6(adminToken, adminData, tc5Result, classification, dictList, rec);
     sleep(1);
     runTC7(adminToken, adminData, tc1Result, dictList, rec);
     sleep(1);
