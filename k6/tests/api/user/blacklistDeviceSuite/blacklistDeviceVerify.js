@@ -3,10 +3,12 @@
  * 黑名单设备号扩展(Linear 2300)验证脚本。完整需求背景/规则/接口细节/待确认问题见
  * 同目录 TESTCASES.md，这里只放可执行代码，不重复背景说明。
  *
- * 核心结论（已和产品/用户确认，详见TESTCASES.md）：
- *   - 拉黑不拦注册，只拦登录。
+ * 核心结论（2026-11-28最终确认，详见TESTCASES.md——注意这条推翻了产品第一次说法）：
+ *   - **拉黑既拦注册也拦登录**（不是"只拦登录"）：用被拉黑的设备号/指纹重新注册，
+ *     注册本身就会失败，返回msgCode:13014"Your network environment has been
+ *     restricted"，和登录被拦截时返回的一致。用户已确认"设计如此"。
  *   - 拦截按"设备号/浏览器指纹"维度，不区分账号——换个干净账号用同一个被拉黑的
- *     设备号/指纹一样会被拦。
+ *     设备号/指纹一样会被拦（注册和登录都拦）。
  *   - 解除是联动的（只有一个删除按钮）。
  *   - "黑名单设备号"UI固定2行（注册/最后登录），具体是设备号还是浏览器指纹动态
  *     互斥，相同值自动去重成1行。
@@ -18,8 +20,8 @@
  * 覆盖用例（一个账号一个用例，链路用例按TESTCASES.md明确允许的复用方式共用账号）：
  *   BD-E01/E02（手动单维度录入）
  *   BD-B04（干净对照组）
- *   BD-B02+BD-C01+BD-D01+BD-D02（设备号链路：拉黑→注册(应成功)→登录(应失败)→解除→登录(应成功)）
- *   BD-B03+BD-C02（浏览器指纹链路：同上，不重复D01/D02）
+ *   BD-B02+BD-C01+BD-D01+BD-D02（设备号链路：拉黑→注册(应失败)→解除→重新注册(应成功)）
+ *   BD-B03+BD-C02（浏览器指纹链路：同上）
  *   BD-B01（会员本人被关联拉黑）
  *   BD-A01/BD-B06（场景2：注册用设备号、登录换浏览器指纹，关联拉黑后两者都应被拦）
  *   BD-A02/BD-B05（场景1：同设备号注册+登录，关联拉黑后同设备号应被拦）
@@ -32,6 +34,7 @@ import { sleep, check } from 'k6';
 import {
     setupAdminAndEnv,
     registerFreshMemberWithDevice,
+    registerAndClassify,
     createResultRecorder,
     generateCryptoRandomString
 } from './lib/blacklistDeviceCommon.js';
@@ -48,13 +51,16 @@ const tenantId = __ENV.TENANT_ID || '3004';
 const WAIT_SECONDS = 65; // 需求要求≥1分钟，多留5秒缓冲
 
 export function setup() {
-    const { adminData } = setupAdminAndEnv(tenantId, TAG);
-    return { adminData };
+    const { adminToken, adminData } = setupAdminAndEnv(tenantId, TAG);
+    return { adminToken, adminData };
 }
 
 export default function (data) {
-    const { adminData } = data;
-    const { adminToken } = adminData;
+    // 2026-11-28修复：adminData对象里token字段名是adminData.token，不是
+    // adminData.adminToken——之前误写成`const {adminToken} = adminData`解构出的
+    // 是undefined，导致所有黑名单接口调用都没带Authorization header，详见
+    // lib/blacklistDeviceCommon.js的setupAdminAndEnv函数头注释。
+    const { adminToken, adminData } = data;
     const { rec, summarize } = createResultRecorder();
 
     runE01(adminToken, adminData, rec);
@@ -122,8 +128,9 @@ function runB04(adminData, rec) {
 }
 
 // ============================================================
-// 设备号链路：BD-C01(拉黑后仍可注册) + BD-B02(注册后该设备号登录应失败)
-//           + BD-D01(解除) + BD-D02(解除后该设备号登录应成功)
+// 设备号链路：BD-C01(拉黑后注册应失败) + BD-B02(同一结论，登录拦截由BD-E01独立验证)
+//           + BD-D01(解除) + BD-D02(解除后重新注册应成功)
+// 2026-11-28最终结论：拉黑后注册也会被拦截，不是"先注册成功再验证登录失败"。
 // ============================================================
 function runDeviceChain(adminToken, adminData, rec) {
     const deviceId = generateCryptoRandomString(16);
@@ -134,42 +141,41 @@ function runDeviceChain(adminToken, adminData, rec) {
         rec('BD-B02', false, `前置拉黑设备号失败，无法继续`);
         return;
     }
-    console.log(`[设备号链路] 已拉黑设备号 ${deviceId}，等待${WAIT_SECONDS}s再注册`);
+    console.log(`[设备号链路] 已拉黑设备号 ${deviceId}，等待${WAIT_SECONDS}s再验证注册`);
     sleep(WAIT_SECONDS);
 
-    const member = registerFreshMemberWithDevice(adminData, 'BD-C01/BD-B02', deviceId, '');
-    if (!member) {
-        rec('BD-C01', false, '用已被拉黑的设备号注册失败(不符合预期：拉黑不应该拦注册)');
-        rec('BD-B02', null, '前置注册失败，跳过登录验证');
-        return;
+    const result = registerAndClassify(adminData, 'BD-C01/BD-B02', deviceId, '');
+    if (result.outcome === 'success') {
+        rec('BD-C01', false, `用已被拉黑的设备号(${deviceId})重新注册 → 注册成功(不符合预期：现在的规则是拉黑也会拦注册)`, result.member.phone);
+        rec('BD-B02', false, '同上，注册意外成功，和最新结论矛盾', result.member.phone);
+    } else {
+        const blocked = result.outcome === 'blocked';
+        rec('BD-C01', blocked,
+            `用已被拉黑的设备号(${deviceId})重新注册 → 注册失败，msgCode=${result.err && result.err.msgCode}，msg="${result.err && result.err.msg}"` +
+            (blocked ? '（符合预期：黑名单拦截）' : '（不符合预期：不是黑名单拦截码13014，可能是别的原因）'));
+        rec('BD-B02', blocked,
+            `同一个被拉黑的设备号(${deviceId})用于注册 → ${blocked ? '被黑名单拦截(符合预期；登录拦截已由BD-E01独立验证)' : '注册失败但原因不是黑名单(不符合预期)'}`);
     }
-    rec('BD-C01', true, `用已被拉黑的设备号(${deviceId})重新注册 → 注册成功(符合预期：拉黑不拦注册)`, member.phone);
-
-    const loginRes = loginWithDevice(member.phone, 'qwer1234', deviceId, '');
-    const b02Pass = check(null, { 'BD-B02 用已被拉黑设备号登录应失败': () => loginRes.ok === false });
-    rec('BD-B02', b02Pass,
-        `①注册成功 ②用同一设备号(${deviceId})登录 → ${loginRes.ok ? '登录成功(不符合预期)' : '登录失败(符合预期：登录被拦截)'}`,
-        member.phone);
 
     const delRes = deleteSingleBlackDevice(adminToken, deviceId);
     const delOk = check(null, { 'BD-D01 解除设备号应成功': () => delRes && delRes.msgCode === 0 });
-    rec('BD-D01', delOk, `解除设备号(${deviceId}) → ${delOk ? '解除成功' : '解除失败'} ${JSON.stringify(delRes)}`, member.phone);
+    rec('BD-D01', delOk, `解除设备号(${deviceId}) → ${delOk ? '解除成功' : '解除失败'} ${JSON.stringify(delRes)}`);
     if (!delOk) {
         rec('BD-D02', null, '前置解除失败，跳过');
         return;
     }
-    console.log(`[设备号链路] 已解除设备号 ${deviceId}，等待${WAIT_SECONDS}s再验证登录`);
+    console.log(`[设备号链路] 已解除设备号 ${deviceId}，等待${WAIT_SECONDS}s再验证重新注册`);
     sleep(WAIT_SECONDS);
 
-    const loginRes2 = loginWithDevice(member.phone, 'qwer1234', deviceId, '');
-    const d02Pass = check(null, { 'BD-D02 解除后用同设备号登录应成功': () => loginRes2.ok === true });
+    const result2 = registerAndClassify(adminData, 'BD-D02', deviceId, '');
+    const d02Pass = result2.outcome === 'success';
     rec('BD-D02', d02Pass,
-        `解除后用同一设备号(${deviceId})再次登录 → ${loginRes2.ok ? '登录成功(符合预期：解除生效)' : '登录失败(不符合预期)'}`,
-        member.phone);
+        `解除后用同一个设备号(${deviceId})重新注册 → ${d02Pass ? '注册成功(符合预期：解除生效)' : `注册失败(不符合预期) ${JSON.stringify(result2.err)}`}`,
+        d02Pass ? result2.member.phone : undefined);
 }
 
 // ============================================================
-// 浏览器指纹链路：BD-C02(拉黑后仍可注册) + BD-B03(注册后该指纹登录应失败)
+// 浏览器指纹链路：BD-C02(拉黑后注册应失败) + BD-B03(同一结论)
 // ============================================================
 function runFingerprintChain(adminToken, adminData, rec) {
     const fp = generateCryptoRandomString(32);
@@ -180,22 +186,21 @@ function runFingerprintChain(adminToken, adminData, rec) {
         rec('BD-B03', false, `前置拉黑浏览器指纹失败，无法继续`);
         return;
     }
-    console.log(`[指纹链路] 已拉黑浏览器指纹 ${fp}，等待${WAIT_SECONDS}s再注册`);
+    console.log(`[指纹链路] 已拉黑浏览器指纹 ${fp}，等待${WAIT_SECONDS}s再验证注册`);
     sleep(WAIT_SECONDS);
 
-    const member = registerFreshMemberWithDevice(adminData, 'BD-C02/BD-B03', '', fp);
-    if (!member) {
-        rec('BD-C02', false, '用已被拉黑的浏览器指纹注册失败(不符合预期：拉黑不应该拦注册)');
-        rec('BD-B03', null, '前置注册失败，跳过登录验证');
-        return;
+    const result = registerAndClassify(adminData, 'BD-C02/BD-B03', '', fp);
+    if (result.outcome === 'success') {
+        rec('BD-C02', false, `用已被拉黑的浏览器指纹(${fp})重新注册 → 注册成功(不符合预期：现在的规则是拉黑也会拦注册)`, result.member.phone);
+        rec('BD-B03', false, '同上，注册意外成功，和最新结论矛盾', result.member.phone);
+    } else {
+        const blocked = result.outcome === 'blocked';
+        rec('BD-C02', blocked,
+            `用已被拉黑的浏览器指纹(${fp})重新注册 → 注册失败，msgCode=${result.err && result.err.msgCode}，msg="${result.err && result.err.msg}"` +
+            (blocked ? '（符合预期：黑名单拦截）' : '（不符合预期：不是黑名单拦截码13014，可能是别的原因）'));
+        rec('BD-B03', blocked,
+            `同一个被拉黑的浏览器指纹(${fp})用于注册 → ${blocked ? '被黑名单拦截(符合预期；登录拦截已由BD-E01独立验证)' : '注册失败但原因不是黑名单(不符合预期)'}`);
     }
-    rec('BD-C02', true, `用已被拉黑的浏览器指纹(${fp})重新注册 → 注册成功(符合预期：拉黑不拦注册)`, member.phone);
-
-    const loginRes = loginWithDevice(member.phone, 'qwer1234', '', fp);
-    const b03Pass = check(null, { 'BD-B03 用已被拉黑浏览器指纹登录应失败': () => loginRes.ok === false });
-    rec('BD-B03', b03Pass,
-        `①注册成功 ②用同一浏览器指纹(${fp})登录 → ${loginRes.ok ? '登录成功(不符合预期)' : '登录失败(符合预期：登录被拦截)'}`,
-        member.phone);
 }
 
 // ============================================================
