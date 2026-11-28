@@ -187,12 +187,20 @@ export function findRealIfscForPrefix(prefix) {
 /**
  * 为指定前缀构造一个 Razorpay 确认"不存在"的IFSC（前缀本身真实有效，但分行编号
  * 不存在），用来测试"有效前缀+不存在的支行"这类场景。
+ *
+ * 2026-11-28 修复：之前这里拼的是 `${prefix}9ZZZZZ`——第5位写成了'9'，不是IFSC
+ * 规定固定为'0'的那一位，而且总长度只有10位（4位前缀+1位'9'+5位'Z'），比标准
+ * 11位（4位前缀+固定'0'+6位分行码）少了1位。也就是说之前生成的"虚假IFSC"根本
+ * 不是"格式合法但分行不存在"，而是"格式本身就不合法"——用这种值测出来的"没被
+ * 纠正"，测到的可能是"格式不合法所以没走到命中判断这一步"，不是真的在验证
+ * "是否真实存在"这个维度。现在改成第5位固定'0'、总长11位，和buildIfsc()的格式
+ * 保持一致，只是分行码故意用确定会被Razorpay判定为"不存在"的值。
  */
 export function findFakeIfscForPrefix(prefix) {
     if (KNOWN_FAKE_IFSC[prefix]) return KNOWN_FAKE_IFSC[prefix];
-    const candidate = `${prefix}9ZZZZZ`;
+    const candidate = `${prefix}0ZZZZZZ`;
     const r = checkIfscReal(candidate);
     if (!r.exists) return candidate;
-    // 极小概率真的撞上了真实支行，换一个后缀再确认一次
-    return `${prefix}8ZZZZZ`;
+    // 极小概率真的撞上了真实支行，换一个分行码再确认一次（格式仍保持第5位'0'+总长11位）
+    return `${prefix}0YZZZZZ`;
 }
