@@ -66,6 +66,16 @@
  * 的 registerFreshMember），不依赖任何预先采集的账号池，保证测试独立、
  * 可重复运行、不受历史测试数据污染。
  *
+ * 2026-11-28 用户要求明确"一个会员一个用例"的约束 + 报告需要能按会员维度
+ * 追溯：上面TC1-TC8（含TC1b）每条用例内部都各自独立调用一次
+ * registerFreshMember，严格保证一条用例只用一个全新会员，不会跨用例复用
+ * 同一个会员账号。结果汇总（lib/ifscCommon.js 的 createResultRecorder）
+ * 现在每条记录都带上实际使用的会员手机号，summarize() 打印的汇总行格式
+ * 固定为「用例名 | 会员=手机号 | 结果(✅/❌/📋) | 说明（不符合预期时这里
+ * 就是原因：期望值vs实际值的对比）」。少数用例因为依赖的前置TC没跑通，
+ * 或者还没走到注册会员那一步就提前return（比如字典里找不到满足条件的
+ * 前缀），这几条汇总里"会员"会显示"无"，是正常现象，不代表漏传。
+ *
  * 运行方式：
  *   k6p -e TENANT_ID=3004 ifscAutoMatchVerify.js
  */
@@ -117,7 +127,7 @@ function runTC1(adminToken, adminData, classification, rec) {
     console.log(`[${tag}] 使用IFSC=${ifsc}（${verifiedIfsc ? 'Razorpay确认真实存在' : '⚠️未能确认真实性，格式合法但是随机分行码'}）`);
     const cardNo = randomDigits(18, true);
     const bindRes = addFrontBankCardRaw(member.token, NEUTRAL_BANK_CODE, '', cardNo, ifsc);
-    if (!bindRes.ok) { rec(tag, false, `绑卡失败: ${JSON.stringify(bindRes)}`); return null; }
+    if (!bindRes.ok) { rec(tag, false, `绑卡失败: ${JSON.stringify(bindRes)}`, member.phone); return null; }
     sleep(2);
 
     const wallets = getUserWithdrawWallets(member.token);
@@ -126,7 +136,7 @@ function runTC1(adminToken, adminData, classification, rec) {
     const pass = check(null, {
         [`${tag}: 提交bankCode=${NEUTRAL_BANK_CODE}+IFSC前缀${prefix}后，bankName应被强制纠正为"${expectedBankName}"`]: () => actualBankName === expectedBankName
     });
-    rec(tag, pass, `提交bankCode=${NEUTRAL_BANK_CODE} IFSC=${ifsc}(${verifiedIfsc ? '真实' : '未确认'}) → 实际bankName="${actualBankName}"（期望"${expectedBankName}"）`);
+    rec(tag, pass, `提交bankCode=${NEUTRAL_BANK_CODE} IFSC=${ifsc}(${verifiedIfsc ? '真实' : '未确认'}) → 实际bankName="${actualBankName}"（期望"${expectedBankName}"）`, member.phone);
 
     if (!pass || !wallet) return null;
     return { prefix, bankRecord, expectedBankName, verifiedIfsc: verifiedIfsc || ifsc };
@@ -154,7 +164,7 @@ function runTC1b(adminToken, adminData, tc1Result, rec) {
     const cardNo = randomDigits(18, true);
     const bindRes = addFrontBankCardRaw(member.token, NEUTRAL_BANK_CODE, '', cardNo, fakeIfsc);
     if (!bindRes.ok) {
-        rec(tag, null, `前缀${prefix}+不存在的支行 → 绑定被拒绝: ${JSON.stringify(bindRes)}`);
+        rec(tag, null, `前缀${prefix}+不存在的支行 → 绑定被拒绝: ${JSON.stringify(bindRes)}`, member.phone);
         return;
     }
     sleep(2);
@@ -165,7 +175,7 @@ function runTC1b(adminToken, adminData, tc1Result, rec) {
     const corrected = actualBankName === expectedBankName;
     rec(tag, null, `前缀${prefix}+不存在的支行(${fakeIfsc}) → 绑定成功，实际bankName="${actualBankName}"；` +
         (corrected ? '📋现象=仍被强制纠正（系统只校验前4位，不要求完整IFSC是真实支行）'
-            : '📋现象=未被纠正（按提交值保存，说明系统对"支行是否真实存在"这一维度也有影响）'));
+            : '📋现象=未被纠正（按提交值保存，说明系统对"支行是否真实存在"这一维度也有影响）'), member.phone);
 }
 
 // ============================================================
@@ -187,7 +197,7 @@ function runTC2(adminToken, adminData, classification, dictList, rec) {
     const expectedBankName = submittedBankRecord ? submittedBankRecord.name : null;
     const cardNo = randomDigits(18, true);
     const bindRes = addFrontBankCardRaw(member.token, NEUTRAL_BANK_CODE, '', cardNo, ifsc);
-    if (!bindRes.ok) { rec(tag, false, `绑卡失败: ${JSON.stringify(bindRes)}`); return; }
+    if (!bindRes.ok) { rec(tag, false, `绑卡失败: ${JSON.stringify(bindRes)}`, member.phone); return; }
     sleep(2);
 
     const wallets = getUserWithdrawWallets(member.token);
@@ -196,7 +206,7 @@ function runTC2(adminToken, adminData, classification, dictList, rec) {
     const pass = check(null, {
         [`${tag}: IFSC前缀${prefix}完全无命中时，bankName应保持为提交的bankCode对应银行"${expectedBankName}"`]: () => actualBankName === expectedBankName
     });
-    rec(tag, pass, `提交bankCode=${NEUTRAL_BANK_CODE} IFSC前缀=${prefix}(无命中) → 实际bankName="${actualBankName}"（期望"${expectedBankName}"）`);
+    rec(tag, pass, `提交bankCode=${NEUTRAL_BANK_CODE} IFSC前缀=${prefix}(无命中) → 实际bankName="${actualBankName}"（期望"${expectedBankName}"）`, member.phone);
 }
 
 // ============================================================
@@ -241,7 +251,7 @@ function runTC3(adminToken, adminData, classification, dictList, rec) {
     const expectedBankName = submittedBankRecord ? submittedBankRecord.name : null;
     const cardNo = randomDigits(18, true);
     const bindRes = addFrontBankCardRaw(member.token, NEUTRAL_BANK_CODE, '', cardNo, ifsc);
-    if (!bindRes.ok) { rec(tag, false, `绑卡失败: ${JSON.stringify(bindRes)}`); return; }
+    if (!bindRes.ok) { rec(tag, false, `绑卡失败: ${JSON.stringify(bindRes)}`, member.phone); return; }
     sleep(2);
 
     const wallets = getUserWithdrawWallets(member.token);
@@ -250,7 +260,7 @@ function runTC3(adminToken, adminData, classification, dictList, rec) {
     const pass = check(null, {
         [`${tag}: IFSC前缀${prefix}命中多条时，bankName应保持为提交的bankCode对应银行"${expectedBankName}"`]: () => actualBankName === expectedBankName
     });
-    rec(tag, pass, `提交bankCode=${NEUTRAL_BANK_CODE} IFSC=${ifsc}(${verifiedIfsc ? '真实' : '未确认'}，多条命中) → 实际bankName="${actualBankName}"（期望"${expectedBankName}"）`);
+    rec(tag, pass, `提交bankCode=${NEUTRAL_BANK_CODE} IFSC=${ifsc}(${verifiedIfsc ? '真实' : '未确认'}，多条命中) → 实际bankName="${actualBankName}"（期望"${expectedBankName}"）`, member.phone);
 }
 
 // ============================================================
@@ -272,11 +282,13 @@ function runTC4(adminToken, adminData, tc1Result, rec) {
 
     let pass = null;
     let detail = '';
+    let memberPhone = null;
     try {
         const member = registerFreshMember(adminData, tag);
         if (!member) {
             pass = false; detail = '注册会员失败';
         } else {
+            memberPhone = member.phone;
             const ifsc = verifiedIfsc || buildIfsc(prefix);
             const cardNo = randomDigits(18, true);
             const bindRes = addFrontBankCardRaw(member.token, NEUTRAL_BANK_CODE, '', cardNo, ifsc);
@@ -297,7 +309,7 @@ function runTC4(adminToken, adminData, tc1Result, rec) {
         console.log(`[${tag}] 恢复银行 code=${bankRecord.code} 为启用状态(state=1)，避免影响其他测试`);
         setBankState(adminToken, bankRecord.code, 1, true);
     }
-    rec(tag, pass, detail);
+    rec(tag, pass, detail, memberPhone);
 }
 
 // ============================================================
@@ -331,18 +343,18 @@ function runTC5(adminToken, adminData, tc1Result, rec) {
     const cardNo = randomDigits(18, true);
     const neutralIfsc = buildIfsc(UNKNOWN_IFSC_PREFIX);
     const bindRes = addFrontBankCardRaw(member.token, NEUTRAL_BANK_CODE, '', cardNo, neutralIfsc);
-    if (!bindRes.ok) { rec(tag, false, `初次绑卡失败: ${JSON.stringify(bindRes)}`); return; }
+    if (!bindRes.ok) { rec(tag, false, `初次绑卡失败: ${JSON.stringify(bindRes)}`, member.phone); return; }
     sleep(2);
     const wallets = getUserWithdrawWallets(member.token);
     const wallet = wallets.find((w) => w.accountNo === cardNo);
-    if (!wallet) { rec(tag, false, '绑卡后查不到钱包'); return; }
+    if (!wallet) { rec(tag, false, '绑卡后查不到钱包', member.phone); return; }
     console.log(`[${tag}] 初次绑卡(无关银行) bankName="${wallet.bankName}" ifscCode="${wallet.ifscCode}"`);
 
     const verifyCode = sendToGetVerCode(1, 15, member.phone, adminToken, null, null, true);
-    if (!verifyCode) { rec(tag, null, '获取验证码失败，跳过'); return; }
+    if (!verifyCode) { rec(tag, null, '获取验证码失败，跳过', member.phone); return; }
 
     const fields = fetchFormFieldList(200010, member.token);
-    if (fields.length === 0) { rec(tag, null, 'GetFormFieldList(200010) 返回为空，跳过'); return; }
+    if (fields.length === 0) { rec(tag, null, 'GetFormFieldList(200010) 返回为空，跳过', member.phone); return; }
 
     const newIfsc = verifiedIfsc || buildIfsc(prefix);
     const formFields = buildFieldsByTypeCode(fields, {
@@ -351,7 +363,7 @@ function runTC5(adminToken, adminData, tc1Result, rec) {
         PhoneEmailCaptcha: verifyCode
     });
     const submitRes = signAndPost({ formId: 200010, workOrderTypeId: 11, formFields }, '/api/WorkOrder/Submit', true, member.token, tag);
-    if (!submitRes || submitRes.code !== 0) { rec(tag, false, `工单提交失败: ${JSON.stringify(submitRes)}`); return; }
+    if (!submitRes || submitRes.code !== 0) { rec(tag, false, `工单提交失败: ${JSON.stringify(submitRes)}`, member.phone); return; }
     console.log(`[${tag}] ✅ 工单提交成功(提交新IFSC=${newIfsc})，开始轮询回查（工单处理疑似异步，最多等待12秒）`);
 
     const maxAttempts = 6;
@@ -370,7 +382,7 @@ function runTC5(adminToken, adminData, tc1Result, rec) {
         [`${tag}: 工单提交新IFSC=${newIfsc}后，最多等待12秒内ifscCode应持久化为该值且bankName应按规则纠正为"${expectedBankName}"`]:
             () => ifscPersisted && actualBankName === expectedBankName
     });
-    rec(tag, pass, `工单提交新IFSC=${newIfsc} → 轮询最多${maxAttempts}次(每次间隔2秒)后 ifscCode="${actualIfsc}" bankName="${actualBankName}"（期望ifscCode="${newIfsc}" bankName="${expectedBankName}"）；${ifscPersisted ? '最终生效' : '12秒内始终未生效'}`);
+    rec(tag, pass, `工单提交新IFSC=${newIfsc} → 轮询最多${maxAttempts}次(每次间隔2秒)后 ifscCode="${actualIfsc}" bankName="${actualBankName}"（期望ifscCode="${newIfsc}" bankName="${expectedBankName}"）；${ifscPersisted ? '最终生效' : '12秒内始终未生效'}`, member.phone);
 }
 
 // ============================================================
@@ -389,15 +401,15 @@ function runTC6(adminToken, adminData, tc1Result, rec) {
     const member = registerFreshMember(adminData, tag);
     if (!member) { rec(tag, null, '注册会员失败'); return; }
     const userId = getUserId(adminToken, member.phone);
-    if (!userId) { rec(tag, null, '查不到userId'); return; }
+    if (!userId) { rec(tag, null, '查不到userId', member.phone); return; }
 
     const cardNo = randomDigits(18, true);
     const bindRes = addFrontBankCardRaw(member.token, NEUTRAL_BANK_CODE, '', cardNo);
-    if (!bindRes.ok) { rec(tag, null, `初次绑卡失败: ${JSON.stringify(bindRes)}`); return; }
+    if (!bindRes.ok) { rec(tag, null, `初次绑卡失败: ${JSON.stringify(bindRes)}`, member.phone); return; }
     sleep(2);
     const wallets = getUserWithdrawWallets(member.token);
     const wallet = wallets.find((w) => w.accountNo === cardNo);
-    if (!wallet) { rec(tag, null, '绑卡后查不到钱包'); return; }
+    if (!wallet) { rec(tag, null, '绑卡后查不到钱包', member.phone); return; }
 
     const newIfsc = verifiedIfsc || buildIfsc(prefix);
     const updatePayload = {
@@ -413,7 +425,7 @@ function runTC6(adminToken, adminData, tc1Result, rec) {
     };
     const updateRes = tenantRequest('/api/Users/UpdateUserWallet', updatePayload, { token: adminToken, isDesk: false, forceTenant: true });
     if (!updateRes || updateRes.msgCode !== 0) {
-        rec(tag, null, `UpdateUserWallet调用失败: ${JSON.stringify(updateRes)}`);
+        rec(tag, null, `UpdateUserWallet调用失败: ${JSON.stringify(updateRes)}`, member.phone);
         return;
     }
     sleep(2);
@@ -423,7 +435,7 @@ function runTC6(adminToken, adminData, tc1Result, rec) {
     const actualBankName = walletAfter && walletAfter.bankName;
     const corrected = actualBankName === expectedBankName;
     rec(tag, null, `后台UpdateUserWallet提交IFSC前缀=${prefix} → 实际bankName="${actualBankName}"；` +
-        (corrected ? '✅与前台绑卡/工单一致，同样触发了强制纠正' : '⚠️未触发纠正，后台直接编辑绕开了这条规则'));
+        (corrected ? '✅与前台绑卡/工单一致，同样触发了强制纠正' : '⚠️未触发纠正，后台直接编辑绕开了这条规则'), member.phone);
 }
 
 // ============================================================
@@ -452,23 +464,23 @@ function runTC7(adminToken, adminData, tc1Result, dictList, rec) {
     const ifsc = verifiedIfsc || buildIfsc(prefix);
     const cardNo = randomDigits(18, true);
     const bindRes = addFrontBankCardRaw(member.token, NEUTRAL_BANK_CODE, '', cardNo, ifsc);
-    if (!bindRes.ok) { rec(tag, false, `初次绑卡失败: ${JSON.stringify(bindRes)}`); return; }
+    if (!bindRes.ok) { rec(tag, false, `初次绑卡失败: ${JSON.stringify(bindRes)}`, member.phone); return; }
     sleep(2);
     let wallets = getUserWithdrawWallets(member.token);
     let wallet = wallets.find((w) => w.accountNo === cardNo);
-    if (!wallet) { rec(tag, false, '绑卡后查不到钱包'); return; }
+    if (!wallet) { rec(tag, false, '绑卡后查不到钱包', member.phone); return; }
     console.log(`[${tag}] 初次绑卡后 bankName="${wallet.bankName}"（期望="${expectedBankName}"）`);
 
     // 找另一家明确不同的、启用中的银行Y，用于"修改银行名称"工单
     const anotherBank = dictList.find((r) => r.code !== bankRecord.code && r.name !== bankRecord.name && r.state === 1);
-    if (!anotherBank) { rec(tag, null, '字典里找不到另一家可用于工单改名的银行'); return; }
+    if (!anotherBank) { rec(tag, null, '字典里找不到另一家可用于工单改名的银行', member.phone); return; }
     console.log(`[${tag}] 提交"修改银行名称"工单，把银行名改成另一家："${anotherBank.name}"(code=${anotherBank.code})`);
 
     const verifyCode = sendToGetVerCode(1, 15, member.phone, adminToken, null, null, true);
-    if (!verifyCode) { rec(tag, null, '获取验证码失败，跳过'); return; }
+    if (!verifyCode) { rec(tag, null, '获取验证码失败，跳过', member.phone); return; }
 
     const fields = fetchFormFieldList(200405, member.token);
-    if (fields.length === 0) { rec(tag, null, 'GetFormFieldList(200405) 返回为空，跳过'); return; }
+    if (fields.length === 0) { rec(tag, null, 'GetFormFieldList(200405) 返回为空，跳过', member.phone); return; }
 
     const formFields = buildFieldsByTypeCode(fields, {
         BankName: `${anotherBank.code}|${anotherBank.name}`,
@@ -476,7 +488,7 @@ function runTC7(adminToken, adminData, tc1Result, dictList, rec) {
         PhoneEmailCaptcha: verifyCode
     });
     const submitRes = signAndPost({ formId: 200405, workOrderTypeId: 12, formFields }, '/api/WorkOrder/Submit', true, member.token, tag);
-    if (!submitRes || submitRes.code !== 0) { rec(tag, false, `工单提交失败: ${JSON.stringify(submitRes)}`); return; }
+    if (!submitRes || submitRes.code !== 0) { rec(tag, false, `工单提交失败: ${JSON.stringify(submitRes)}`, member.phone); return; }
     console.log(`[${tag}] ✅ 工单提交成功，立即回查`);
     sleep(2);
 
@@ -490,7 +502,7 @@ function runTC7(adminToken, adminData, tc1Result, dictList, rec) {
         : becameY
             ? '📋现象=已改成Y（工单生效，未被IFSC规则覆盖）'
             : '📋现象=既不是X也不是Y，需要人工核查';
-    rec(tag, null, `工单改名提交目标="${anotherBank.name}" → 回查实际bankName="${actualBankName}"；${phenomenon}`);
+    rec(tag, null, `工单改名提交目标="${anotherBank.name}" → 回查实际bankName="${actualBankName}"；${phenomenon}`, member.phone);
 }
 
 /** 容错JSON解析：http.batch拿到的原始响应体可能解析失败，不应让整个TC8崩掉 */
@@ -526,24 +538,24 @@ function runTC8(adminToken, adminData, classification, rec) {
     const member = registerFreshMember(adminData, tag);
     if (!member) { rec(tag, null, '注册会员失败'); return; }
     const userId = getUserId(adminToken, member.phone);
-    if (!userId) { rec(tag, null, '查不到userId'); return; }
+    if (!userId) { rec(tag, null, '查不到userId', member.phone); return; }
 
     const cardNo = randomDigits(18, true);
     const initialIfsc = buildIfsc(UNKNOWN_IFSC_PREFIX);
     const bindRes = addFrontBankCardRaw(member.token, NEUTRAL_BANK_CODE, '', cardNo, initialIfsc);
-    if (!bindRes.ok) { rec(tag, null, `初次绑卡失败: ${JSON.stringify(bindRes)}`); return; }
+    if (!bindRes.ok) { rec(tag, null, `初次绑卡失败: ${JSON.stringify(bindRes)}`, member.phone); return; }
     sleep(2);
     const wallets = getUserWithdrawWallets(member.token);
     const wallet = wallets.find((w) => w.accountNo === cardNo);
-    if (!wallet) { rec(tag, null, '绑卡后查不到钱包'); return; }
+    if (!wallet) { rec(tag, null, '绑卡后查不到钱包', member.phone); return; }
     console.log(`[${tag}] 初次绑卡(无关银行) bankName="${wallet.bankName}" ifscCode="${wallet.ifscCode}"`);
 
     // 验证码/表单字段定义必须在并发发起前串行拿到（短信发送+查询本身有延迟，
     // 不能和下面的并发请求混在一起）
     const verifyCode = sendToGetVerCode(1, 15, member.phone, adminToken, null, null, true);
-    if (!verifyCode) { rec(tag, null, '获取验证码失败，跳过'); return; }
+    if (!verifyCode) { rec(tag, null, '获取验证码失败，跳过', member.phone); return; }
     const fields = fetchFormFieldList(200010, member.token);
-    if (fields.length === 0) { rec(tag, null, 'GetFormFieldList(200010) 返回为空，跳过'); return; }
+    if (fields.length === 0) { rec(tag, null, 'GetFormFieldList(200010) 返回为空，跳过', member.phone); return; }
 
     const ifscA = findRealIfscForPrefix(prefixA) || buildIfsc(prefixA);
     const ifscB = findRealIfscForPrefix(prefixB) || buildIfsc(prefixB);
@@ -604,7 +616,7 @@ function runTC8(adminToken, adminData, classification, rec) {
     try {
         responses = http.batch([workOrderReq, updateReq]);
     } catch (e) {
-        rec(tag, null, `http.batch并发请求异常: ${e.message}`);
+        rec(tag, null, `http.batch并发请求异常: ${e.message}`, member.phone);
         return;
     }
     const workOrderResp = tryParseJson(responses[0].body);
@@ -624,7 +636,7 @@ function runTC8(adminToken, adminData, classification, rec) {
         : consistentWithB
             ? `📋现象=最终以后台UpdateUserWallet(入口2)为准，bankName/ifscCode一致指向"${bankB.name}"`
             : `⚠️现象=既不完全是A也不完全是B（finalIfsc="${finalIfsc}" finalBankName="${finalBankName}"），疑似竞态导致bankName和ifscCode分别来自两次不同写入，数据不一致`;
-    rec(tag, null, `工单提交IFSC=${ifscA}(目标"${bankA.name}")并发后台UpdateUserWallet提交IFSC=${ifscB}(目标"${bankB.name}") → 最终ifscCode="${finalIfsc}" bankName="${finalBankName}"；${phenomenon}`);
+    rec(tag, null, `工单提交IFSC=${ifscA}(目标"${bankA.name}")并发后台UpdateUserWallet提交IFSC=${ifscB}(目标"${bankB.name}") → 最终ifscCode="${finalIfsc}" bankName="${finalBankName}"；${phenomenon}`, member.phone);
 }
 
 // ============================================================

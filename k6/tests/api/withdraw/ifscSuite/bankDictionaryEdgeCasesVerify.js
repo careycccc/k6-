@@ -32,6 +32,10 @@
  *   - B09a/B09b"签名篡改应被拒绝"实际验证的是"random格式不合法应被
  *     拒绝"，不是真的在测签名篡改——见下方 rawPost() 旁的注释。
  *
+ * 2026-11-28 说明：本脚本所有用例都是纯后台操作（GetPageList/UpdateState），
+ * 不涉及会员注册/登录，"一个会员一个用例"的约束不适用于这个文件——需要
+ * 按会员维度查结果的话看 ifscAutoMatchVerify.js / ifscFormatAndFieldValidationVerify.js。
+ *
  * 运行方式：
  *   k6p -e TENANT_ID=3004 bankDictionaryEdgeCasesVerify.js
  */

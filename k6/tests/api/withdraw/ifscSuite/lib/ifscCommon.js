@@ -95,18 +95,26 @@ export function buildFieldsByTypeCode(fields, valuesByTypeCode) {
 }
 
 /**
- * 创建一个结果收集器：rec(name, pass, detail) 记录一条，summarize() 统一打印汇总。
+ * 创建一个结果收集器：rec(name, pass, detail, member) 记录一条，summarize() 统一打印汇总。
  * pass: true=通过 / false=不符合预期 / null=仅记录现象，不预设对错
+ * member: 该用例实际使用的会员账号标识（一般传 member.phone）。每条用例独立
+ *         registerFreshMember 时都应该把这个会员传进来，这样最终汇总才能
+ *         按"哪个会员跑了哪条用例"追溯；纯后台操作、或还没走到注册会员那
+ *         一步就提前return的场景可以不传，汇总里会显示"会员=无"。
  */
 export function createResultRecorder() {
     const results = [];
-    const rec = (name, pass, detail) => {
-        results.push({ name, pass, detail });
-        console.log(`[${name}] ${pass === null ? '📋' : pass ? '✅' : '❌'} ${detail}`);
+    const rec = (name, pass, detail, member) => {
+        results.push({ name, pass, detail, member });
+        const memberTag = member ? `[会员:${member}]` : '';
+        console.log(`[${name}]${memberTag} ${pass === null ? '📋' : pass ? '✅' : '❌'} ${detail}`);
     };
     const summarize = () => {
-        console.log(`\n========== 全部结果汇总 ==========`);
-        results.forEach((r) => console.log(`${r.name}: ${r.pass === null ? '📋记录' : r.pass ? '✅通过' : '❌不符合预期'} - ${r.detail}`));
+        console.log(`\n========== 全部结果汇总（用例 | 会员 | 结果 | 说明/原因） ==========`);
+        results.forEach((r) => {
+            const statusText = r.pass === null ? '📋记录' : r.pass ? '✅通过' : '❌不符合预期';
+            console.log(`${r.name} | 会员=${r.member || '无'} | ${statusText} | ${r.detail}`);
+        });
     };
     return { rec, results, summarize };
 }
