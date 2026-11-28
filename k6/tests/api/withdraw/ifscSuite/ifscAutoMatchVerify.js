@@ -1,15 +1,26 @@
 /**
  * 印度银行卡绑定 IFSC 自动校验规则验证
  *
- * 需求背景（2026-11-27，经多轮真实抓包反复校正确认的规则）：
+ * 需求背景（2026-11-27，经多轮真实抓包反复校正确认的规则；2026-11-28 再次
+ * 更正——见下方"2026-11-28 更正"说明）：
  *   会员提交银行卡绑定时填的 ifscCode，后端会用其前4位银行代码去查
  *   "商户自己的"银行字典（/api/Bankdictionary/GetPageList）里名称匹配的记录：
- *     - 唯一命中且该银行启用(state=1) → 不管前端/会员提交了什么 bankCode，
- *       强制用这条字典记录的银行名覆盖保存（防篡改/自动纠正）。
- *     - 完全没命中 / 命中多条（同一IFSC前4位可能被多家印度合作社银行/农村
- *       银行borrow，字典里对应不止一家平台银行名）/ 唯一命中但该银行被禁用
- *       (state=0) → 这三种情况统一按前端/管理端提交的值原样保存，不做任何
- *       自动纠正。
+ *     - 完全没命中 → 按前端/会员提交的值原样保存，不做任何自动纠正。
+ *     - 命中（不管是唯一命中还是命中多条）且该银行启用(state=1) → 不管
+ *       前端/会员提交了什么 bankCode，强制用字典记录的银行名覆盖保存
+ *       （防篡改/自动纠正）。命中几条不影响这条规则——哪怕命中多条（同一
+ *       IFSC前4位可能被多家印度合作社银行/农村银行borrow），只要银行本身
+ *       是启用状态，照样纠正。
+ *     - 命中但该银行被禁用(state=0) → 按提交值原样保存，不纠正（唯一命中
+ *       的情况见TC4；暂未遇到过"多条命中但全部禁用"的真实数据，未单独测）。
+ *
+ * 2026-11-28 更正：TC3最初（2026-11-27）把"命中多条仍被纠正"当成一个后端
+ * 实现缺陷来验证，预期是"应该按提交值原样保存"——这是对需求的误解（以为
+ * "唯一/多条/无命中"是三个互斥分支）。用户确认实际业务规则是：只要IFSC
+ * 能匹配上字典（不管命中1条还是多条），银行本身状态正常就应该纠正——
+ * "命中多条"从来不是一个需要单独豁免的例外。TC3已改成按更正后的规则验证
+ * （命中多条+银行启用 → 应该被纠正），之前写的"根因排查"分析和据此整理的
+ * 反馈文案都已过时，不代表真实缺陷，不要再据此反馈给后端。
  *
  * 这套规则有3个入口会真正触发：
  *   1) 会员前台首次绑卡 /api/Withdraw/AddUserWithdrawWallet
@@ -41,7 +52,9 @@
  *        绑定成功时是否仍然按前缀强制纠正（说明系统只校验前4位，不要求完整
  *        IFSC是真实存在的支行）
  *   TC2 IFSC前缀完全无命中   → 应按提交的bankCode原样保存
- *   TC3 IFSC前缀命中多条     → 应按提交的bankCode原样保存
+ *   TC3 IFSC前缀命中多条且银行启用 → 应强制纠正为字典银行名（和TC1同一条
+ *       规则，只是命中条数不同——验证"命中几条"不影响是否纠正这个结论，
+ *       2026-11-28更正：之前误以为这条应该原样保存）
  *   TC4 唯一命中但银行被禁用 → 应按提交的bankCode原样保存（测完恢复银行状态）
  *   TC5 工单改IFSC(typeId=11) → 轮询最多12秒内应成功持久化（疑似异步，不是
  *       立即同步生效，见TC5内注释）
@@ -210,36 +223,33 @@ function runTC2(adminToken, adminData, classification, dictList, rec) {
 }
 
 // ============================================================
-// TC3 IFSC前缀命中多条 → 应按提交的bankCode原样保存
+// TC3 IFSC前缀命中多条且银行启用 → 应强制纠正为字典银行名
 //
-// 2026-11-27 根因排查（对照实验，已验证，非猜测）：
-//   最初怀疑"命中多条仍被纠正"是因为多条记录里有的state=0被误判成了
-//   "唯一命中"——用诊断脚本查了SBIN对应的2条"STATE BANK OF INDIA"记录，
-//   结果两条state都是1（都启用），这个假设被排除。
-//   换了个对照实验：把这2条记录都临时禁用(state=0)后再提交同样的
-//   IFSC=SBIN0000001，结果bankName变成了"按提交值原样保存"（没被纠正）；
-//   恢复state=1后又变回"被纠正成STATE BANK OF INDIA"。唯一变量就是state，
-//   这证明后端的判断逻辑实际上是二分类：「state=1命中数=0 → 不纠正，
-//   state=1命中数>=1（不区分1条还是多条） → 纠正」——"多条命中应该原样
-//   保存"这条规则在后端实现里**压根没有生效**，后端把"唯一命中"和"多条
-//   命中"两种情况统一按"有命中就纠正"处理了，只有"完全无命中(0条)"才
-//   不纠正。至于多条里具体选中哪一条的名字去纠正（本例固定是
-//   "STATE BANK OF INDIA"，因为两条记录name完全一样，无法进一步区分选中
-//   的是code=INR10150还是1001那条——会员前台GetUserWithdrawWallet返回的
-//   钱包对象也没有bankCode字段，没法从这个入口分辨），留给后端同学看代码
-//   确认，本次只能确认到"命中数>=1就会纠正"这个结论。
+// 2026-11-28 更正（之前的版本把这条测反了）：
+//   2026-11-27最初以为"命中多条仍被纠正"是bug，预期应该"按提交值原样
+//   保存"——当时还专门做了对照实验（禁用SBIN对应的2条记录后bankName确实
+//   变成不纠正，恢复后又变回纠正），证明了后端是"命中数>=1就纠正"的
+//   二分类逻辑，但误把这个结论当成"缺陷"来报。用户确认实际业务规则本来
+//   就是这样：只要IFSC能匹配上字典（不管命中1条还是多条），银行本身状态
+//   正常就应该纠正，"命中多条"根本不是一个需要豁免的例外。之前那版的
+//   "根因排查"注释和据此整理的反馈文案已经过时，不代表真实缺陷。
+//   本TC现在按更正后的预期验证：命中多条+银行启用 → 也应该被纠正，
+//   跟TC1（唯一命中+启用）走的是完全同一条规则，只是命中条数不同——
+//   用来确认"命中几条"确实不影响是否纠正这个结论。
 // ============================================================
-function runTC3(adminToken, adminData, classification, dictList, rec) {
+function runTC3(adminToken, adminData, classification, rec) {
     const tag = 'TC3';
-    console.log(`\n========== [${tag}] 命中多条 → 应按提交值原样保存 ==========`);
-    const multiEntries = Object.entries(classification.multi);
+    console.log(`\n========== [${tag}] 命中多条且银行启用 → 应强制纠正为字典银行名 ==========`);
+    const multiEntries = Object.entries(classification.multi).filter(([, bankRecords]) => bankRecords.some((r) => r.state === 1));
     if (multiEntries.length === 0) {
-        console.warn(`[${tag}] ⏭️ 字典里没有找到"命中多条"的前缀，跳过`);
-        rec(tag, null, '无可用的多条命中前缀');
+        console.warn(`[${tag}] ⏭️ 字典里没有找到"命中多条且至少一条启用"的前缀，跳过`);
+        rec(tag, null, '无可用的多条命中且启用的前缀');
         return;
     }
     const [prefix, bankRecords] = multiEntries[0];
-    console.log(`[${tag}] 选用前缀=${prefix}（命中${bankRecords.length}条: ${bankRecords.map((r) => r.code).join(',')}）`);
+    const enabledRecord = bankRecords.find((r) => r.state === 1) || bankRecords[0];
+    const expectedBankName = enabledRecord.name;
+    console.log(`[${tag}] 选用前缀=${prefix}（命中${bankRecords.length}条: ${bankRecords.map((r) => r.code).join(',')}） → 期望纠正为"${expectedBankName}"`);
 
     const member = registerFreshMember(adminData, tag);
     if (!member) { rec(tag, false, '注册会员失败'); return; }
@@ -247,8 +257,6 @@ function runTC3(adminToken, adminData, classification, dictList, rec) {
     const verifiedIfsc = findRealIfscForPrefix(prefix);
     const ifsc = verifiedIfsc || buildIfsc(prefix);
     console.log(`[${tag}] 使用IFSC=${ifsc}（${verifiedIfsc ? 'Razorpay确认真实存在' : '⚠️未能确认真实性，格式合法但是随机分行码'}）`);
-    const submittedBankRecord = dictList.find((r) => r.code === NEUTRAL_BANK_CODE);
-    const expectedBankName = submittedBankRecord ? submittedBankRecord.name : null;
     const cardNo = randomDigits(18, true);
     const bindRes = addFrontBankCardRaw(member.token, NEUTRAL_BANK_CODE, '', cardNo, ifsc);
     if (!bindRes.ok) { rec(tag, false, `绑卡失败: ${JSON.stringify(bindRes)}`, member.phone); return; }
@@ -258,7 +266,7 @@ function runTC3(adminToken, adminData, classification, dictList, rec) {
     const wallet = wallets.find((w) => w.accountNo === cardNo);
     const actualBankName = wallet && wallet.bankName;
     const pass = check(null, {
-        [`${tag}: IFSC前缀${prefix}命中多条时，bankName应保持为提交的bankCode对应银行"${expectedBankName}"`]: () => actualBankName === expectedBankName
+        [`${tag}: 提交bankCode=${NEUTRAL_BANK_CODE}+IFSC前缀${prefix}(命中多条)后，bankName应被强制纠正为"${expectedBankName}"`]: () => actualBankName === expectedBankName
     });
     rec(tag, pass, `提交bankCode=${NEUTRAL_BANK_CODE} IFSC=${ifsc}(${verifiedIfsc ? '真实' : '未确认'}，多条命中) → 实际bankName="${actualBankName}"（期望"${expectedBankName}"）`, member.phone);
 }
@@ -661,7 +669,7 @@ export default function (data) {
     sleep(1);
     runTC2(adminToken, adminData, classification, dictList, rec);
     sleep(1);
-    runTC3(adminToken, adminData, classification, dictList, rec);
+    runTC3(adminToken, adminData, classification, rec);
     sleep(1);
     runTC4(adminToken, adminData, tc1Result, rec);
     sleep(1);
