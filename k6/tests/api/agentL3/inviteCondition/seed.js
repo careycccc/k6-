@@ -14,7 +14,7 @@ import { loginByPasswordRetry } from '../../common/auth.js';
 import { hybridRecharge } from '../../recharge/rechargeService.js';
 import { getAccountBalance } from '../../balance/balance.test.js';
 import { getBetToken } from '../../runbet/betToken.js';
-import { getNowBetNumber } from '../../runbet/issueNumber.js';
+import { isBet } from '../../runbet/issueNumber.js';
 import { betWingo } from '../../runbet/bet.js';
 import { TAG, req } from './api.js';
 
@@ -83,16 +83,14 @@ export function doRecharge(adminToken, userId, account, amount) {
     return { ok, amount: r && r.amount };
 }
 
-/** 取可投注期号。不用 issueNumber.js 的 isBet（它在封盘窗口会无限递归 sleep(7)） */
-function fetchIssue(gameToken, gameCode, gameBaseUrl, minLeftMs) {
-    for (let i = 0; i < 4; i++) {
-        const info = getNowBetNumber(gameToken, gameCode, gameBaseUrl);
-        if (!info) return null;
-        const left = info.endTime - Date.now();
-        if (left >= minLeftMs) return info.issueNumber;
-        sleep(Math.min(12, Math.ceil(left / 1000) + 2));
-    }
-    return null;
+/**
+ * 取可投注期号。2026-12-01更: 期号接口换成只返回已结算历史的 GetHistoryIssuePage，
+ * 不再有 endTime，_minLeftMs 已无法生效(保留参数位只为不动调用方)；新版 isBet()
+ * 自带有限次数的稳定性确认，不会再无限递归。
+ */
+function fetchIssue(gameToken, gameCode, gameBaseUrl, _minLeftMs) {
+    const betInfo = isBet(gameToken, gameCode, gameBaseUrl);
+    return betInfo && betInfo.canBet ? betInfo.issueNumber : null;
 }
 
 /**
