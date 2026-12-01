@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "agent-browser": {
+      "command": "npx",
+      "args": ["agent-browser", "mcp"]
+    }
+  }
+}
