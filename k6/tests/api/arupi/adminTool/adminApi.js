@@ -76,28 +76,44 @@ export function listSellMembers(token, { page = 1, size = 50, keyword = '' } = {
 }
 
 /**
- * 获取某个卖方会员的卖出页面数据（余额/默认UPI收款信息），对应 GET /sell/page-data。
- * @returns {{balance: number, defaultPaymentInfoId: number, defaultUpiId: string}|null}
+ * 获取某个卖方会员的卖出页面数据（余额/限额/收款UPI列表），对应 GET /sell/page-data。
+ * @returns {object|null} 接口原始 data（balance、memberMinimumSellAmount、maxSellAmount、
+ *   ongoingOrderCount、defaultPaymentInfoId/defaultUpiId/defaultPaymentInfoLinkStatus、paymentInfoList 等）
  */
 export function getSellPageData(token, sellMemberId, environment = ENVIRONMENT, merchantProfileId = MERCHANT_PROFILE_ID) {
   const tag = 'AdminGetSellPageData';
   const url = `${ADMIN_BASE_URL}/sell/page-data?sellMemberId=${sellMemberId}&environment=${environment}&merchant_profile_id=${merchantProfileId}`;
   const response = http.get(url, { headers: authHeaders(token) });
   const json = parseJsonBody(response, tag);
-  if (!isSuccess(json)) {
+  if (!isSuccess(json) || !json.data) {
     console.error(`[${tag}] 获取卖出页面数据失败: sellMemberId=${sellMemberId}, status=${response.status}, code=${json && json.code}`);
     return null;
   }
-  const data = json.data;
-  if (!data || !data.defaultPaymentInfoId || !data.defaultUpiId) {
-    console.warn(`[${tag}] sellMemberId=${sellMemberId} 没有可用的默认UPI收款信息`);
-    return null;
+  return json.data;
+}
+
+// 收款UPI的 linkStatus（2026-12-02 对照实验确认）：
+//   1 = KYC账号已链接，后台前端 SellDialog 只允许选这种
+//   0 = KYC账号未链接（掉线），后端直接回 "Selling failed"，换金额也没用
+//   2 = 普通UPI（非KYC），不需要链接，能正常卖出
+const LINK_STATUS_LINKED = 1;
+const LINK_STATUS_PLAIN = 2;
+
+/**
+ * 从页面数据里挑一个能卖出的收款UPI：优先已链接的KYC账号，其次普通UPI，同级里优先默认收款；
+ * 只剩未链接的KYC账号时返回 null（这种会员卖出必然失败，应该跳过）。
+ * @returns {{upiId: number, upiAddress: string, linkStatus: number}|null}
+ */
+export function pickSellableUpi(pageData) {
+  const list = (pageData.paymentInfoList || []).slice();
+  if (pageData.defaultPaymentInfoId && !list.some((p) => p.id === pageData.defaultPaymentInfoId)) {
+    list.push({ id: pageData.defaultPaymentInfoId, upiId: pageData.defaultUpiId, linkStatus: pageData.defaultPaymentInfoLinkStatus });
   }
-  return {
-    balance: data.balance,
-    defaultPaymentInfoId: data.defaultPaymentInfoId,
-    defaultUpiId: data.defaultUpiId
-  };
+  const pick = (status) =>
+    list.find((p) => p.id === pageData.defaultPaymentInfoId && p.linkStatus === status) ||
+    list.find((p) => p.linkStatus === status);
+  const picked = pick(LINK_STATUS_LINKED) || pick(LINK_STATUS_PLAIN);
+  return picked && picked.upiId ? { upiId: picked.id, upiAddress: picked.upiId, linkStatus: picked.linkStatus } : null;
 }
 
 /**

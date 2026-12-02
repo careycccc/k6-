@@ -13,14 +13,16 @@
  *     { member_id, amount, upiId, upiAddress, sellMemberId, orderType:"BATCH",
  *       environment, merchant_profile_id }
  *
- * 管理员账号密码属于真实凭据（哪怕只是SIT环境），不写进代码/样例文件，必须通过环境变量传入：
- *   ARUPI_ADMIN_USERNAME=xxx ARUPI_ADMIN_PASSWORD=xxx
+ * 管理员账号密码属于真实凭据（哪怕只是SIT环境），不写进代码/样例文件。
+ * 优先级：命令行 -e ARUPI_ADMIN_USERNAME/ARUPI_ADMIN_PASSWORD > 项目根目录 .env 里的同名键。
  */
+
+import { getEnvValue } from '../../../../config/envFileLoader.js';
 
 export const ADMIN_BASE_URL = __ENV.ARUPI_ADMIN_BASE_URL || 'http://ar-wallet-test.arbpay.xin/api/v1';
 
-export const ADMIN_USERNAME = __ENV.ARUPI_ADMIN_USERNAME || '';
-export const ADMIN_PASSWORD = __ENV.ARUPI_ADMIN_PASSWORD || '';
+export const ADMIN_USERNAME = __ENV.ARUPI_ADMIN_USERNAME || getEnvValue('ARUPI_ADMIN_USERNAME', '');
+export const ADMIN_PASSWORD = __ENV.ARUPI_ADMIN_PASSWORD || getEnvValue('ARUPI_ADMIN_PASSWORD', '');
 
 /** 对应后台"当前商户环境/商户画像"——目前实测登录后默认就是这一组 */
 export const ENVIRONMENT = __ENV.ARUPI_ADMIN_ENVIRONMENT || 'SIT';
