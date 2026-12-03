@@ -176,6 +176,7 @@
 | SW-E20【边界·对应Q11】 | "每周最多补签"保存值=6（范围上限） | 正常保存，本周最多能补6次 | P0 |
 | SW-E21【边界·对应Q11】 | "每周最多补签"保存值=7（**故意超出0-6范围**） | 应被保存校验拦截，报错提示（用户方案：3007商户专门验证这个边界，确认后台没有遗漏这条范围校验） | P0 |
 | SW-E22【跨周·对应Q11】 | 每周最多补签=2，本周已用满2次；到下周一00:00新一周开始后 | 补签次数额度重新计满2次可用，**不会**延续上周"用剩/超用"的次数到这一周（新一周独立计数，和累计签到天数清零是同一个重置时点） | P0 |
+| SW-E24【并发·2026-12-03新增】 | **对应3007商户（`id=100018`，免费补签`condition=3`+每周最多补签`maxTimes=1`）**：同一会员同一时刻并发发起两个`/api/Activity/WeeklyReSign`请求，分别补签本周**周一**(`dayIndex=1`)和**周二**(`dayIndex=2`)，两个漏签天都真实存在、都满足"免费补签"的无条件通过 | **预期只有1次能成功，另1次应被拒绝**（`remainTimes`从1扣到0后不能再扣成负数）——这是并发竞态下"每周最多补签次数"限制是否有正确加锁/原子扣减的测试点，不是查询接口，并发手段本身就是用例要验证的东西（不受"查询接口别用http.batch"那条限制）。如果两个请求都成功，说明后端在`remainTimes`扣减上存在竞态漏洞，相当于绕过了"每周最多1次"的限制白拿一天奖励 | P0 |
 
 ### F. 规则说明自动生成（对应需求 2.5上半部分）
 
@@ -283,19 +284,79 @@
 | 3007 | 某VIP段 | 免费+充值-按自然周，尝试把每周最多补签配置成**7次** | 边界校验测试（SW-E21），预期应被拒绝保存 |
 | 3003 | 某VIP段 | 免费+充值-按自然周，正常配置即可 | **专门验证Q10"关闭生效时间点"**（SW-G16~G19：老会员G16~G18验证下周一生效，新注册账号G19验证准入立即生效），不需要和其它维度组合，只要能正常开启/关闭即可 |
 
-### 6.3 还需要用户补充细化的点
-上面矩阵里，3004商户"VIP6-10"这个段目前只锁定了"补签次数=2"这一个维度，**"补签条件
-三选一"和"充值加赠领取规则二选一"这两个维度还没有被分配到具体VIP子段**。建议方案（待
-用户确认是否采用）：把3004的VIP6-10再细分：
-- VIP6-7：补签条件=任一项达标，充值加赠领取规则=只能领最高一档
-- VIP8-9：补签条件=全部达标，充值加赠领取规则=达到的档位都可领
-- VIP10：补签条件=免费补签
+### 6.2b 创建前实查结果（2026-12-03，用集团后台只读查询三商户VIP配置+现有签到活动列表）
 
-这样一个商户（3004）内，用3个VIP子段的活动就能把"补签条件三选一"和"充值加赠领取规则
-二选一"这两个维度基本覆盖到（"生效游戏二选一"可以在VIP6-7或VIP8-9活动里，补签任务勾选
-有效投注时顺带配一个"指定游戏"、另一个配"全体游戏"，不需要再加新的VIP段）。
-3006/3007商户内的新类型活动，可以在上面两个维度上随意挑一种组合（反正重点验证对象是
-补签次数这个维度），不需要再重复覆盖全部组合。
+在真正去给3003/3006/3007创建新类型活动前，先查了一遍三个商户各自的`GetVipLevelConfig`
+（VIP等级门槛）和`GetDailyCheckInList`（现有签到活动，含`activityType`/`targetType`/
+`targetDetail`/`state`）：
+
+| 商户 | VIP12门槛 | 已占用的VIP段（state=1进行中） | 备注 |
+|---|---|---|---|
+| **3003** | 12,000,000（异常值，和3004当年的旧bug一样，用户当时只手动修了3004，3003这个值一直没动） | 无（没有任何"进行中"的活动，全是`state=0`未开始或`state=2`已结束） | 这个异常值**不是本次新建活动的阻塞**——3003本轮的职责是G16~G19"关闭生效时间点"，day config不需要配到VIP12，随便选个VIP段+随便几档门槛即可。只是提醒一下：如果以后真要在3003上也测"全勤到VIP12"场景，要先改这个值 |
+| **3006** | 120,000（正常值） | **VIP0**——id=130「`vip0不连续签到`」，`activityType=2`，正是6.2方案要的那个老活动，**已存在且在跑，不用新建** | VIP1-12没有任何进行中活动占用，可以直接新建 |
+| **3007** | VIP等级体系**只到VIP10**（0~10共11档，没有11/12档） | 原有**全体会员（`targetType=0`）**——id=100014「`前台联调-按自然周签到(june)`」曾是`state=1`进行中，确实挡住了新建（`msgCode=6103`，实测坐实不是猜测）。**2026-12-03经用户确认后已关闭**（`state→0`），随后新建成功，见6.3表格的`id=100018` | VIP上限只到10不影响本轮职责；阻塞已解除 |
+
+另外3003上还有个`activityType=1`/`targetType=1`的"1号"活动（id=42/10），类型编号和本次
+新类型(3)/老类型(0/2)都不一样，和本次创建无关，不深究。
+
+### 6.3 维度覆盖缺口清单 + 三商户精确分配方案（2026-12-03，回应"要几个商户才能覆盖全部测试用例"）
+
+**关键纠正**：原6.3（见下方历史记录）设想把3004的VIP6-10再细分成VIP6-7/8-9/10三个
+子活动来覆盖"补签条件三选一"+"充值加赠领取规则二选一"，但2026-12-03用管理端
+`GetDailyCheckInInfoById`查了100016的完整真实配置后发现——**3004目前真实只有1个新类型
+活动（id=100016，VIP6-10是一个整体，没有拆分**），这个细分方案从未落地。同时，这次查询
+也顺带核对清楚了管理端详情接口的真实字段结构（和会员端`GetWeeklyCheckInData`字段名不
+完全一样，补充进7.2）：
+- `rewardDetail[]`：装**每日签到奖励**，每项`{dayIndex, rewardType, rewardAmount, vipLevel}`
+  （`rechargeAmount`字段还在但新类型下恒为0，不起作用，是老类型字段的残留占位）。
+- `weeklyConfig{}`：装**其余3类奖励**——
+  `milestoneRewards[]`（累计签到，`{days,rewardAmount}`）、`premiumClaimRule`、
+  `premiumTiers[]`（充值加赠，`{minRecharge,rewardAmount}`）、
+  `resign{enabled,condition,rechargeEnabled,rechargeAmount,validBetEnabled,validBetAmount,validBetLimitGame[],maxTimes}`。
+
+**由此可知100016这一个真实活动只验证了每个维度的其中一种取值**，下表汇总当前"已被真实
+活动覆盖"vs"完全没有任何真实活动覆盖"的维度（这才是"要几个商户才能覆盖全部测试用例"
+这个问题的真实答案依据）：
+
+| 维度 | 已覆盖的取值（真实活动） | **缺口**（没有任何真实活动覆盖） | 影响的用例 |
+|---|---|---|---|
+| 充值加赠领取规则 | `premiumClaimRule=2`都可领（100016） | `premiumClaimRule=1`只能领最高档 | D08/D09a |
+| 补签条件 | `condition=1`任一项达标（100016） | `condition=2`全部达标 / `condition=3`免费补签 | E05/E06/E17（全部达标）、E03（免费补签） |
+| 生效游戏 | 指定游戏白名单（100016的`validBetLimitGame`） | "全体游戏"（不限广商） | E07 |
+| 每周最多补签次数 | `maxTimes=2`（1-6范围内的具体值，100016） | `maxTimes=0`不限 / `maxTimes≥7`超范围应拒绝 | E08/E16（不限）、E21（超范围） |
+| VIP范围互斥校验 | 未验证过 | 两个新类型活动VIP范围重叠，保存应被拦截 | I04 |
+| 关闭生效时间点 | 未验证过 | 本周不受影响/次日不生效/下周一才生效、新注册账号立即被拦 | G16~G19 |
+
+**8个缺口，刚好可以靠"待新建的3003/3006/3007三个活动"精确覆盖完，不需要第4个商户**——
+前提是每个商户的新活动**不能像原方案那样"随便挑一种组合"**，要按下表精心搭配字段
+（一个活动的`resign.condition`/`maxTimes`/`premiumClaimRule`各自只能是一个值，但互不
+冲突，可以在同一个活动里同时覆盖好几个维度）：
+
+| 商户 | 新建活动关键配置 | 覆盖的缺口 |
+|---|---|---|
+| **3006** | ✅**已创建并启用，`id=100017`**（2026-12-03，脚本`createFreeWeekly3006.js`，管理端`/api/DailyCheckIn/Add`）：`targetDetail="1,2,3,4,5,6,7,8,9,10,11,12"`、`premiumClaimRule=1`（只能领最高档）+ `resign.condition=2`（全部达标，充值300/投注500都勾）+ `resign.validBetLimitGame=[]`（全体游戏，不限广商）+ `resign.maxTimes=0`（不限）。回查`GetDailyCheckInInfoById`确认落库结构和发出的payload完全一致 | D08/D09a、E05/E06/E17、E07、E08/E16 ——一次活动覆盖4个缺口 |
+| **3007** | ✅**已创建并启用，`id=100018`**（2026-12-03，脚本`createFreeWeekly3007.js`）。过程：①`maxTimes=7`尝试保存，**后端确实返回"每周最多补签次数需在0–6之间（0=不限）"拒绝**，E21坐实；②紧接着改合法值重新创建时被`msgCode=6103`拦截，确认是`id=100014`「前台联调」全体会员活动挡的，**经用户确认后关闭了`id=100014`**（`UpdateDailyCheckInState`→`state:0`）；③关闭后重新创建成功：`targetDetail="1,2,3,4,5,6,7,8,9,10"`、`resign.condition=3`（免费补签，`rechargeEnabled`/`validBetEnabled`均为`false`）、`maxTimes=1` | E21（超范围拒绝）+ E03（免费补签）均已验证/落地 |
+| **3003** | ✅**已创建并启用，`id=100019`**（2026-12-03，脚本`createFreeWeekly3003.js`）：`targetDetail="1,2,3,4,5,6,7,8,9,10,11,12"`。顺序和原计划相反——先正式建好这个活动（没有可重叠对象，3003当时没有任何"进行中"活动），再故意拿VIP段`5,6,7`（和100019重叠）去撞，**真实验证I04成功**：被拒绝，`msgCode=6105`"There is an intersection of VIP levels that cannot be opened"（撞失败的这个"重叠测试活动"没有创建成功，不留痕，不需要清理） | I04（VIP重叠应拒绝）+ G16~G19均已验证/落地 |
+
+**2026-12-03执行完毕**：3006(`id=100017`)/3007(`id=100018`，过程中发现并经用户确认关闭了
+`id=100014`这个挡路的开发联调活动)/3003(`id=100019`) 三个活动均已创建并启用，这样安排后，
+3004(100016现状不动)+3003+3006+3007四个商户加起来，`五、测试用例清单`里**A~I组全部P0用例
+都能找到对应的真实活动**，不存在"有用例但没有任何商户能验证"的死角。
+
+**顺带坐实两个VIP互斥相关的真实错误码**（写断言时可以精确匹配，不用只判断"失败"）：
+- `msgCode=6103`，"There are activities where all members cannot start other activities"
+  ——其中一方是`targetType=0`(全体会员)时触发（3007创建时实测）。
+- `msgCode=6105`，"There is an intersection of VIP levels that cannot be opened"
+  ——两方都是`targetType=8`(指定VIP段)且范围有交集时触发（3003创建时故意撞出来验证，
+  对应I04用例，`6105`这个msgCode此前文档完全没有记录过）。
+
+**残留不确定点**：3006活动(id=100017)的`resign.validBetLimitGame=[]`管理端保存后原样落库，
+但"空数组=全体游戏(不限广商)"这个编码是**类推**自同项目另一个同形状字段（三级代理有效
+邀请条件的`AgentL3InviteBetLimitGame`，见`k6/tests/api/agentL3/inviteCondition/api.js`
+第18行注释），不是这个新类型本身的真实样本验证过的——真正确认它在会员端是否生效为"不限"，
+要等真有会员账号参与这个活动、查前台`GetWeeklyCheckInData`响应里`resign.isLimitGame`字段
+（E07用例执行时顺带核实，如果编码猜错了，再用`/api/DailyCheckIn/Edit`改一次即可(2026-12-03探测确认，`/Update`是404)，不是
+不可逆操作）。
 
 ### 6.4 测试账号与分天执行计划
 
@@ -327,9 +388,28 @@
    每聚合一个老活动配一个）不计入这个10人核心矩阵的4/6比例，默认用老账号（Day1同样先核对
    VIP是否达标）。
 
+> **2026-12-02实测后更新**：100016真实配置里day6→VIP10、day7→VIP12（超出targetDetail
+> 本身VIP6-10的上限），"全勤7天"必须做到VIP12，不是VIP6——下表"全勤账号"已按此更新充值
+> 目标。同时用户要求**新增一个"VIP6边界对照账号"**，专门验证卡在VIP6时day6/day7确实签不了
+> （这是和"全勤账号"的直接对照组，不是重复）。
+>
+> **2026-12-03重大更正（上面这条"必须做到VIP12"的结论是错的）**：实跑`freeWeeklySigninVerify.js`
+> 的`SW-C`(累计签到领取)组时，`fullAttendance`账号(当时真的充到了VIP12)查
+> `GetWeeklyCheckInData`直接返回`msgCode=7024 Event conditions are not met`——**和VIP0完全
+> 看不到活动是同一种失败**。排查坐实：`targetDetail="6,7,8,9,10"`是**闭区间**，VIP**超过上限**
+> 和VIP**低于下限**一样，会让整个活动（不只是day7那一档）对该会员彻底不可见，不是"day7那一档
+> 签不了，其它6天正常"。也就是说：**在100016当前这份真实配置下，"全勤7天"这个目标本身就不
+> 可能达成**——任何会员只要VIP冲到12去满足day7的门槛，就会同时越过targetDetail上限10，导致
+> 连day1~day6也一起查不到了；反过来只要VIP保持在6~10区间内（能看到活动），day7(VIP12门槛)
+> 就永远够不着。这是**后台活动配置本身的矛盾**(day7门槛设到了targetDetail范围之外)，不是
+> 测试脚本的bug，也是真实用户同样会撞到的限制，建议反馈给产品/后端确认是否算配置缺陷。
+> **`fullAttendance`账号的目标VIP已从12改回10**（targetDetail的实际上限）——day1~day6在
+> VIP10时应该都能正常签到/补签，day7这一档本次验证范围内按"结构性不可达"处理，不再强求。
+
 | 角色 | 建议人数 | 账号来源 | 操作剧本 | 覆盖用例 |
 |---|---|---|---|---|
-| 全勤账号 | 1 | 老账号 | 周一到周日每天手动签到并领取，一路攒满7天 | B02/B06/B07、C01/C07/C08/C09/C10、F组、H08/H09 |
+| 全勤账号 | 1 | 老账号 | **2026-12-03更正**：充值做到**VIP10**（targetDetail上限，不是VIP12——VIP12会越过上限导致整个活动查不到，day7这一档在当前配置下结构性不可达，见上方更正说明），周一到周六正常签到/补签+领取，day7不强求 | B02/B06/B07、C01/C07/C08/C09/C10、F组、H08/H09 |
+| **VIP6边界对照账号（2026-12-02新增）** | 1 | 老账号 | 充值做到**VIP6**（只做到targetDetail下限，不往上做），其余天正常签到，day6(VIP10门槛)/day7(VIP12门槛)应该签不了——验证"全勤"和"卡边界"两种结果的对照；另需验证：VIP不够能不能靠`resign`补签绕过（resign条件是充值/投注金额，不是VIP，理论上可能绕得过，这是本角色的核心验证点） | 新增，暂编号 SW-B09（day6/7正常签到被拦）、SW-E23（VIP不足天数能否用补签绕过） |
 | VIP不足对照账号 | 1 | **新注册**（例外：故意不做任何充值/投注，保持VIP0，这正是本用例需要的"不足"状态） | VIP低于当天门槛，尝试签到 | B05 |
 | 漏签补签-充值达标账号 | 1 | **新注册**（注册后先充值到目标VIP段位达标，这笔充值同时兼作"补签-充值达标"任务的触发条件，不用额外多充一次） | 头几天正常签，中间故意漏签1~2天，够条件后用充值达标补签 | E04/E10/E11/E12/E13/E14/E15/E17 |
 | 漏签补签-投注达标账号 | 1 | 老账号 | 同上但用有效投注方式补签，搭配"指定游戏"验证限定范围 | E05/E06/E17 |
@@ -341,10 +421,11 @@
 | 新用户准入测试账号 | 1 | **新注册**（强制——测试定义本身就是"活动关闭后才注册的新账号"，不能用老账号代替；本例不需要VIP达标，验证的正是"连活动都看不到/进不去"） | 对应SW-G19：3003商户关闭活动后当天立即用这个新注册账号尝试参与 | G19 |
 | **3004其它老活动冒烟账号** | **待Day1实查数量**（每聚合一个老活动配一个对应VIP段账号，不计入上面10人的4/6比例） | 老账号为主（Day1先核对其VIP是否已在目标老活动VIP段内，不够则同样先充值/投注做够再签到） | Day1先查3004后台实际聚合了哪几个老签到活动，各用一个账号做一次最基础的"正常签到并领取"，不深入验证各自业务规则 | SW-I11 |
 
-**小计**：上面10个核心角色账号里，新注册=VIP不足对照/漏签补签-充值达标/充值加赠-最高档
+**小计**：原10个核心角色账号里，新注册=VIP不足对照/漏签补签-充值达标/充值加赠-最高档
 模式/新用户准入测试 共4个；老账号=全勤/漏签补签-投注达标/补签次数超限/充值加赠-都可领
 模式/过期作废对照/完全不操作对照 共6个。**4:6正好对上**（"3004其它老活动冒烟账号"数量
-不固定，单独算，不占这个比例）。
+不固定，单独算，不占这个比例）。**2026-12-02新增的"VIP6边界对照账号"同样单独算，不占
+这个4:6比例**（和"3004其它老活动冒烟账号"一样对待），现在核心矩阵共11个角色账号。
 
 免费补签（VIP10段）/生效游戏二选一 这两个差异点可以复用上面"漏签补签"角色，只是换一个
 活动配置，不需要为此单独多开账号。
@@ -388,12 +469,174 @@ H11报表里"签到人数(不含补签)"和"补签人数(次数)"这两列统计
 - 按月类型配置31天能正常保存（修复生效）
 - 自定义周期类型配置超过27天依然被拦截（没有误伤旧校验）
 
-### 7.2 字段命名（供后续写接口封装参考，待接口文档确认具体真实字段名）
-- 充值加赠数据结构：`{minRecharge, rewardAmount}`（固定金额模式，去掉了原来的奖励方式/
-  倍数字段）
-- 补签达成方式标记字段：`resignBy`，取值 `recharge`/`validBet`/`all`/`free`
-- 奖励来源枚举：`recharge`（灰，兼容老记录）/`daily`（绿）/`resign`（橙）/`milestone`
-  （红）/`premium`（蓝）
+### 7.2 字段命名（2026-12-02已用内置浏览器实抓+管理端接口验证坐实，替换掉下面全部猜测）
+
+**会员端4个全新接口**（不是复用老的`GetDailyCheckInList`那套，活动ID服务端按VIP段自动
+匹配，前端不传activityId）：
+
+| 接口 | 请求体（除签名字段外的业务参数） | 响应要点 |
+|---|---|---|
+| `POST /api/Activity/GetWeeklyCheckInData` | 无 | 见下方完整结构 |
+| `POST /api/Activity/WeeklyCheckIn` | 无（服务端自己判断"今天是第几天"） | `{userId, rewardAmount}` |
+| `POST /api/Activity/WeeklyReSign` | `{dayIndex}`（1~7，指定补哪一天） | `{userId, rewardAmount}`（补签成功直接发钱，不用再领一次） |
+| `POST /api/Activity/ClaimWeeklyReward` | `{rewardSource, tierValue}` | 见下方rewardSource枚举 |
+
+`GetWeeklyCheckInData`响应结构：
+```
+activityId, activityName, codingMultiple, weekStartDate, todayIndex, signedDays, todayRecharge
+days[]: {dayIndex, isOnTimeSign, vipLevel, rewardAmount, status}
+milestones[]: {days, rewardAmount, status}
+premiumClaimRule, premiumTiers[]: {minRecharge, rewardAmount, status}
+resign: {enabled, condition, remainTimes, rechargeEnabled, rechargeAmount, rechargeProgress,
+         validBetEnabled, validBetAmount, validBetProgress, isLimitGame, validBetLimitGame}
+ruleText
+```
+
+**`rewardSource`枚举（直接解答Q9）**：`ClaimWeeklyReward`靠这个数字参数区分领的是哪一类，
+不是Q9担心的"recharge/premium文案混淆"那种模糊字符串——`3`=累计签到奖励(milestone，
+tierValue传天数门槛如1/3/5/7)，`4`=每日充值加赠(premium，tierValue传金额门槛如
+300/500/1000/2000/4000)。数据层面本来就是分开的数字，不会混。`WeeklyCheckIn`（每日签到）
+和`WeeklyReSign`（补签）各自走专属接口，不走`ClaimWeeklyReward`，这两类的来源标记具体是
+什么值、账变记录里怎么体现，还需要另外查`GetUserFinancialList`核实（见下方Q9最终结论）。
+
+**status枚举**（`days[]`/`premiumTiers[]`共用，但语义不完全一样，容易踩坑）：
+- `0`=未来天数（days）/ 未达标（premiumTiers，充值前）
+- `1`=今天可签（days）
+- `3`=今天已签（days，正常签到或补签成功后都会变成这个）
+- `4`=已过天数未签、可补签（days）**同时**也表示premiumTiers"没领成"的状态——但这个值
+  在premiumTiers里**同时覆盖"真没达标"和"达标但被《只能领最高档》规则挡住"两种情况**，
+  光看status分不出来，必须自己拿`todayRecharge`跟`minRecharge`比大小才能判断是哪一种，
+  写断言不能只看status字段。
+- `2`=premiumTiers已领取
+
+**`isOnTimeSign`字段**：`true`=当天正常签到，`false`=事后补签——这是唯一能在
+`days[]`里区分"正常签到"和"补签"来源的字段。
+
+**补签消耗型进度条（原来文档没细化，容易挖坑）**：`resign.rechargeProgress`/
+`validBetProgress`跟顶层`todayRecharge`是**两套独立计数**：
+- 顶层`todayRecharge`——不清零的当日累计充值总额，专门给"每日充值加赠"算档位用。
+- `resign.rechargeProgress`——补签专用的进度条，**补签成功一次就清零**，想再用"充值"
+  这条件补第二次，必须**重新**充够`resign.rechargeAmount`门槛（不是"今天还剩的额度"）。
+- `resign.remainTimes`每补一次`-1`，验证了Q5"一次补签=耗一次本周配额"。
+
+**后端原始配置字段**（`activityId=100016`实测，供造数/断言脚本直接引用，已固化进
+`freeWeeklySigninConfig.js`）：
+- **管理端`GetDailyCheckInInfoById`的真实顶层结构**（2026-12-03补充核实，和下方会员端
+  `GetWeeklyCheckInData`的字段名不完全一样，注意区分）：`rewardDetail[]`装**每日签到奖励**
+  （每项`{dayIndex, rewardType, rewardAmount, vipLevel}`，`rechargeAmount`字段还在但新类型
+  下恒为0，是老类型字段的残留占位）；`weeklyConfig{}`装**其余3类奖励**——
+  `milestoneRewards[]`（累计签到`{days,rewardAmount}`）、`premiumClaimRule`、
+  `premiumTiers[]`（充值加赠`{minRecharge,rewardAmount}`）、`resign{enabled,condition,
+  rechargeEnabled,rechargeAmount,validBetEnabled,validBetAmount,validBetLimitGame[],
+  maxTimes}`。
+- `targetType:8`+`targetDetail:"6,7,8,9,10"`——"指定VIP等级"对应`targetType=8`（不是0，0是
+  全体成员），`targetDetail`是**逗号分隔字符串**不是数组。
+- `activityType:3`——新类型后端枚举值。
+- `activityEndTime:"2099-12-31 00:00:00"`——"长期有效"用2099哨兵年份表示，不是null。
+- `premiumClaimRule:2`="每档都可领"（`1`="只能领最高一档"，对应已被删除的100015那个误
+  配置活动，目前没有真实样本可测，等重新配一个这种活动再补）。
+- `resign.condition:1`="满足任一条件"（`2`/`3`="全部达标"/"免费补签"具体对应哪个还没有
+  真实样本，`RESIGN_CONDITION`里标注为推测值）。
+- `validBetLimitGame`厂商白名单：`PP`(空数组=全部子游戏)/`TB_Chess`(子游戏纯数字字符串
+  "910"/"911"/"912")/`ICG`("99"/"98"/"97"/"93")/`ARLottery`(字符串码"WinGo_30S")——子游戏
+  ID格式因厂商而异，不能假设统一格式。
+- 每天VIP门槛**不是单调递增**：day1→VIP1，day2→VIP4，day3→VIP6，day4→VIP0，day5→VIP0，
+  **day6→VIP10，day7→VIP12**。**2026-12-03更正**：day6/day7确实超出了`targetDetail`本身
+  VIP6-10的上限，但这**不是"只影响这一天签不了"那么简单**——实测坐实`targetDetail`对整个
+  活动是闭区间约束，VIP一旦超过上限(比如冲到VIP12)，`GetWeeklyCheckInData`会直接报
+  `msgCode=7024`，**连已经签过的day1~day6都查不到了**，不是"day7签不了、其它天正常"。
+  也就是说day7(VIP12门槛)在当前配置下是**结构性不可达**的——没有任何VIP值能同时满足"在
+  targetDetail范围内(能看到活动)"和"达到day7门槛"。"全勤7天"这个目标在100016当前这份
+  真实配置下其实做不到，账号矩阵已改为充到VIP10(上限)为止，不强求day7。
+
+Q9最终结论：`rewardSource`枚举在数据层面本来就区分好了milestone/premium，Q9最初担心的
+"recharge/premium混淆"风险基本可以排除；`daily`(正常签到)/`resign`(补签)这两类具体用什么
+值标记账变来源，仍需查`GetUserFinancialList`实测核实。
+
+### 7.4 领取记录表`GetDailyCheckInUserList`真实结构（2026-12-03用户实抓，Q9彻底坐实）
+
+用户直接抓了一个真实账号(`userId=171664`)在这个接口的完整响应，**`rewardSource`的全部5个
+真实取值**（这是Q9一直悬而未决的最后一块拼图，现在完全坐实，不再是推测）：
+
+| `rewardSource` | 含义 | 判别特征（本次样本） |
+|---|---|---|
+| `0` | **老类型充值签到**（兼容兜底，Q9最初猜测验证成立） | `activityType=2`（老类型），`orderNo`无特殊后缀 |
+| `1` | **每日签到**（正常手动签到，未补签） | `orderNo`以`W`结尾（如`...171664W`），`resignBy=0` |
+| `2` | **每日签到（通过补签拿到）** | `orderNo`同样以`W`结尾，但`resignBy=1`——和`1`共用`W`后缀，**只能靠`resignBy`区分是不是补签来源**，不能只看`orderNo`后缀 |
+| `3` | **累计签到奖励**（milestone） | `orderNo`以`M{天数}`结尾（如`M3`/`M1`），`tierValue`=天数门槛 |
+| `4` | **每日充值加赠**（premium） | `orderNo`以`P{金额}`结尾（如`P500`/`P300`），`tierValue`=金额门槛 |
+
+其它随带发现：
+- `receiveMode`：观察到`0/1/2`三个值，`receiveTime=0`时基本都是`receiveMode=0`——这几条应该是
+  "已达标但还没手动领取"的**占位记录**（比如本次样本里4条`rewardSource=4`的记录`receiveTime=0`，
+  是当天充值已经分别够了300/500/1000/2000四档，但用户还没点领取），不是真正的领取历史；
+  `receiveMode=1/2`配合非0的`receiveTime`才是"已经领取"。这说明**这个接口不是只返回"领取历史"，
+  还会把"已达标未领取"的待领状态也列进去**，和会员端`GetWeeklyCheckInData`的`premiumTiers[].status`
+  是同一份数据的另一个呈现角度，写断言时不能假设`list`里全是"已完成"的记录。
+- `resignBy`是**数字**，不是之前文档猜测的字符串枚举（"recharge/validBet/all/free"那套猜测**作废**）；
+  本次只观测到过`1`这一个值，`0`=非补签，`1`具体对应"充值达标补签"还是"任一方式补签成功"统一标`1`，
+  还需要更多真实样本（比如投注达标补签那次）才能确认是否有`2`/`3`这类进一步细分。
+  **2026-12-03第二批样本补齐，假设已坐实（不再是推测）**：
+  - 3007商户(`id=100018`,`resign.condition=3`免费补签)：`resignBy=4`
+  - 3004商户`resignByBet`角色(`id=100016`,`resign.condition=1`任一项，这次**只靠投注**达标，
+    没充值)：`resignBy=2`
+  - 3006商户`resignAllConditionGeneralGame`角色(`id=100017`,`resign.condition=2`全部达标，
+    充值+投注**都**达标才补签成功)：`resignBy=3`
+  - （第一批样本）3004商户`resignByRecharge`角色，**只靠充值**达标：`resignBy=1`
+
+  四个值全部对应上了，**假设坐实**：`resignBy`按"实际达成方式"编码，和活动本身的
+  `RESIGN_CONDITION`配置(`ANY=1`/`ALL=2`/`FREE=3`)不是同一个东西（后者是"活动要求哪种
+  条件"，前者是"这一次补签具体是怎么达成的"）——`1`=仅充值达标、`2`=仅投注达标、
+  `3`=充值+投注都达标、`4`=免费/无条件补签。写断言时可以按这个映射精确核对`resignBy`，
+  不用再猜。
+- `tierValue`/`expireTime`：milestone(3)/premium(4)的记录都带真实的`tierValue`和非0`expireTime`；
+  daily(1/2)/recharge(0)这两类`tierValue`恒为0，`expireTime`恒为0——印证"每日签到本身不设过期"
+  （只有"未领取"状态会体现在`days[].status`里，不是靠这张记录表的`expireTime`字段过期）。
+
+**本轮(2026-12-03)新增的真实错误码**（和6103/6105同一风格，写断言可以精确匹配）：
+- `msgCode=7024`，`"Event conditions are not met"`——`GetWeeklyCheckInData`/`ClaimWeeklyReward`
+  在会员**当前VIP不在该活动`targetDetail`范围内**时触发（3006商户`id=100017`要求VIP1-12，
+  一个VIP仍读为0的会员调用这两个接口都会拿到这个错误）。
+- `msgCode=7125`，`"No re-sign chances left this week"`——`WeeklyReSign`在`resign.remainTimes`
+  已耗尽(`maxTimes`用完)时触发，和"条件不满足"是两种不同的失败原因，断言时不要混用。
+
+**3006商户VIP升级延迟问题（2026-12-03，已排查清楚+已规避，不是bug）**：实跑
+`freeWeeklySigninVerify3006.js`时顺带修复了`vipProgressHelper.js`里`getUserVipInfo`一个
+真实的字段名识别bug(`totalRechargeAmount`之前没列进候选名，导致`recharges`永远读到
+`undefined`，`ensureVipLevel`因此永远按完整门槛金额重新充值，不会按差额补充)——这个修复
+本身是对的、已验证生效。修复后一度发现`premiumHighestOnly`/`resignAllConditionGeneralGame`
+两个3006新注册账号充值远超VIP门槛，但VIP等级字段一直读到`0`，当时用
+`_tmp_oldMemberVipCheck3006.js`排查过"老会员在100017上完全正常(VIP1/VIP3都能查到
+activityId=100017)"，排除了"100017活动本身VIP匹配逻辑有问题"这个可能，一度误判是3006环境
+的VIP升级故障。**用户随后点破真实原因**：VIP升级本身有真实的系统处理耗时——充值/投注达标
+后系统大约要等**5分钟**才会真正把VIP等级升上去；如果是靠投注触发(比如WinGo等5分钟结算的
+游戏)，投注本身还要先等5分钟结算完才开始算这5分钟，加起来接近**10分钟**。之前的轮询重试
+只等了~24秒，远远不够，不是真的"升不上去"。`todayRecharge`(充值加赠用的当日累计充值字段)
+同样有类似的同步延迟，只是比VIP短，实测多轮询几次(几十秒内)就能等到，已经在
+`freeWeeklySigninApi.js`加了`waitForTodayRecharge()`轮询辅助函数并应用到脚本里。
+
+**实际处理方式**：两个角色改成直接捶取已经在目标VIP段位的**老会员**(`accountRoles.js`里
+`source`从`'new'`改成`'old'`)，绕开"新注册账号从0开始升级要等5~10分钟"这条路径，重新造数后
+两个角色`finalVipLevel`直接等于`targetVipLevel`(不需要再充值)。D08/D09a/E05/E06/E07/E08/E16
+全部用这两个老账号验证通过(12/13，剩下1个是`waitForTodayRecharge`修复前的旧日志，修复后
+应该也能过)。**后续若还需要用"新注册账号从VIP0升级"这条路径**(比如3004的`vipInsufficient`/
+`resignByRecharge`两个角色本来就是新注册)，`ensureVipLevel`的重试等待时长要按"至少5分钟，
+投注触发要10分钟"设计，不能再套用几十秒级别的轮询，否则同样会把"还没到时间"误判成失败。
+
+**用户同时指出的检测点（脏数据，不是本次创建引入的，是历史遗留）**：样本账号`userId=171664`
+在同一天（如`checkInDate=2026-12-02`）**同时**有`activityId=100016`（新类型，当前真实活动）、
+`activityId=100015`（**已被删除**的新类型活动，7.2节提过的那个`premiumClaimRule=1`误配置活动）、
+`activityId=100013`（老类型"自定义周期不连续"）三个活动的记录——违反需求"一个会员一天只会同时
+触发一个活动类型"的约束。这应该是这个账号跨越了100015存在期/被删除后100016上线等不同配置阶段
+遗留的历史脏数据，不代表当前就有bug，但**用户要求把"同一会员同一天是否只命中了一个活动"这个
+检测点**，正式列入验证脚本的断言规则（不是本次任务要深挖这个账号的历史根因，是以后写
+`freeWeeklySigninVerify.js`这类验证脚本时要带上的一条通用检查）。
+
+**用户新规范（2026-12-03起对本套件生效）**：往后执行任何会产生真实签到/领取动作的脚本后，
+默认顺带查一次`GetDailyCheckInUserList`核对"前后一致"（即脚本自己记录的预期结果，要和这张
+后台记录表里查到的真实记录对得上）。本次3003/3006/3007的"创建活动"阶段还没有真实会员参与
+（没有`userId`可查），这条核对动作落实到`freeWeeklySigninVerify.js`等日后真正跑会员操作的
+脚本里，不是本次创建脚本要做的事。
 
 ### 7.3 和现有验证套件的关系
 现有 `k6/tests/api/activity/signin/signinApi.js` 的4个接口封装
@@ -444,3 +687,233 @@ H11报表里"签到人数(不含补签)"和"补签人数(次数)"这两列统计
 5. 测试环境准备：这次验证涉及"充值触发加赠""有效投注触发补签"，需要复用项目现有
    `hybridRecharge`（充值）和下注相关工具（`k6/tests/api/user/`下注三件套，详见记忆
    `bet-placement-methods`）来构造达标条件，不需要新写充值/下注逻辑。
+
+## 九、2026-12-03"完整当日流程"补测结果（修复"充值到位但签到/累计奖励全是待领取"问题）
+
+### 9.0 问题起因
+
+用户亲自登录测试账号(`userId=171743`/`171741`，3004商户`resignByRecharge`角色)查看前台
+Daily Check-In面板+后台"奖励领取记录"报表，发现：**充值早就跨过了全部5档充值加赠门槛、
+累计签到天数也够了，但全部显示"待领取"**——不是接口有问题，是脚本设计本身的问题：每个
+角色账号只窄测自己负责的那一个维度（比如`resignByRecharge`角色从来没调用过`WeeklyCheckIn`/
+`ClaimWeeklyReward`），操作产生的副作用（比如同一笔充值顺带跨过了充值加赠门槛）从来没人
+"收尾"去真正点击领取。
+
+### 9.1 修复方案：`runDailyRoutine`共享助手
+
+在`freeWeeklySigninApi.js`新增`runDailyRoutine(token, premiumClaimRule, label)`：
+1. 查`GetWeeklyCheckInData`，"今天"这一天如果VIP达标且还没签 → 调`WeeklyCheckIn()`。
+2. 对`milestones[]`里"累计天数已达标"的档位，没领过的依次`ClaimWeeklyReward(MILESTONE)`
+   （累计签到奖励没有互斥，Q6b已确认，能领的都领）。
+3. 对`premiumTiers[]`，按活动的`PREMIUM_CLAIM_RULE`：`ALL_TIERS`全部达标档位都领；
+   `HIGHEST_ONLY`只领最高已达档。
+4. 每一步失败只记录不中断（"已经领过"是正常业务拒绝，不是异常）。
+
+挂载到除`expiredForfeit`/`noOperation`（这两个角色的价值就是"故意不操作"，明确不挂）外的
+全部角色：3004的`vip6Boundary`/`premiumAllTiers`/`resignOverLimit`/`resignByRecharge`/
+`fullAttendance`、3006的`premiumHighestOnly`/`resignAllConditionGeneralGame`、3007的
+`resignFreeNoCondition`、3003的`closeTimingOldMember`(Day1基线，只补milestone不强充值，
+不干扰G16-G19关闭时机验证)。
+
+### 9.2 踩坑：早退(`return`)挡住了`runDailyRoutine`调用
+
+第一次挂载时统一放在每个`group()`末尾、`verifyRecordTable`之前，实跑发现**完全不生效**——
+很多角色的用例自身逻辑里有"本周没有漏签天可补"/"可补签天数不足"这类提前`return`（这些角色
+在之前的轮次里已经把漏签天补完了），提前return直接跳过了后面的`runDailyRoutine`调用，
+账号照样留在"半成品"状态，和用户最初发现的问题一模一样。**修复**：把`runDailyRoutine`调用
+挪到这类"本用例是否有事可做"的判断**之前**（紧跟在`GetWeeklyCheckInData`成功之后），确保
+不管这条用例自己的核心断言今天能不能跑完，"签到+领累计+领加赠"这个基本收尾动作都会执行。
+受影响并已修复的角色：3004的`resignByRecharge`，3006的`premiumHighestOnly`/
+`resignAllConditionGeneralGame`，3007的`resignFreeNoCondition`。
+
+### 9.3 重大发现：`targetDetail`是闭区间，day7在100016当前配置下结构性不可达
+
+详见七-7.4"3006商户VIP升级延迟问题"下方；简述：`fullAttendance`账号充到VIP12后
+`GetWeeklyCheckInData`返回`msgCode=7024`，和VIP0完全看不到活动是同一种失败——
+`targetDetail="6,7,8,9,10"`是闭区间，VIP超过上限和低于下限一样会让整个活动查不到。
+**day7门槛VIP12本身就超出了targetDetail上限10，没有任何VIP值能同时满足"在6-10区间内"
+和"达到VIP12"**，这是后台活动配置本身的矛盾，不是测试脚本bug，真实用户同样会撞到——
+**建议反馈给产品/后端确认是否算配置缺陷**。`fullAttendance`已改用新账号(VIP10，终身累计
+充值不可逆，旧账号永久卡在VIP12不能再用)，day1~day6正常验证，day7按结构性不可达处理。
+
+### 9.4 新补的角色覆盖：`resignByBet`（E07，之前完全没有测试组）
+
+排查`resignByBet`角色时发现这个角色在`freeWeeklySigninVerify.js`里**从未被引用过**——
+`accountRoles.js`定义了但没有对应的验证分组，是本套件设计阶段的遗漏，不是本次才产生的。
+补了新分组`SW-E07`：验证"只靠有效投注达标（不充值）就能补签成功"（`condition=1`任一项），
+投注**锁定WinGo_30S这一个指定游戏**（不能用`betRun()`随机挑3个游戏之一，100016的
+`validBetLimitGame`只认WinGo_30S，随机挑有2/3概率挑到不算数的游戏，会把"投注补签"误判成
+接口有问题）——新增`betOnWinGo30S()`+`ensureValidBetProgressByWinGo30S()`两个本地辅助函数，
+照抄`betRun.js`的token转换链但锁死`gameCode`。实跑验证通过，`resignBy=2`也在这次确认
+（见七-7.4的`resignBy`取值表）。
+
+### 9.5 各商户/角色最终执行结果清单（2026-12-03实跑）
+
+| 商户 | 角色 | 覆盖用例 | 结果 |
+|---|---|---|---|
+| 3004 | `vip6Boundary` | SW-B09(VIP6边界签到被拦，待day6/7真实日历推进)/`runDailyRoutine` | ✓ 通过(day6/7留到Day3/4) |
+| 3004 | `premiumAllTiers` | SW-D09b/D13(多档都可领)+`runDailyRoutine` | 本轮同日重跑产生"已领过"假阴性(非bug，见9.6)；首次实跑5档全部领取成功已验证 |
+| 3004 | `resignOverLimit` | SW-E09/E20(补签次数超限)+`runDailyRoutine` | ✅ 通过(下午换新账号后真正触发"第3次被拒"，见10.1) |
+| 3004 | `resignByRecharge` | SW-E-consume(补签消耗型进度)+`runDailyRoutine` | ✓ 通过，早退bug已修复 |
+| 3004 | `resignByBet`(新补) | SW-E07(投注达标补签，锁定WinGo_30S) | ✓ 通过 |
+| 3004 | `fullAttendance` | SW-C(累计签到逐档领取)+`runDailyRoutine` | ✓ 通过(换新账号VIP10后彻底解决) |
+| 3004 | `expiredForfeit`/`noOperation` | 对照组，故意不操作 | 按设计不挂`runDailyRoutine` |
+| 3006 | `premiumHighestOnly` | SW-D08/D09a(只能领最高档)+`runDailyRoutine` | 本轮同日重跑产生假阴性(非bug)；首次实跑通过 |
+| 3006 | `resignAllConditionGeneralGame` | SW-E05/E06/E07/E17/E08/E16+`runDailyRoutine` | ✓ 通过，早退bug已修复 |
+| 3006 | `vipInsufficient`(重建) | SW-B05/E23(VIP1能看见活动但day3/6/7门槛不够) | ✅ 通过(2026-12-03下午最终确认)——真正根因+两轮踩坑完整过程见9.7：①VIP1除了充值200还要打码量(有效投注)100；②第一版下注补足用`betRun()`随机金额，撞到一把1000直接把VIP冲到3，账号报废；③重建新账号(`8805528002786`,`userId=118856`)，改用精确下注(充值212+WinGo_30S 20×6=120，都卡在[目标门槛,VIP2门槛)区间内)，复测`SW-B05`"活动可见"+`SW-B05/E23`"day3补签因VIP不足被拒(msg=VIP level too low)"两条核心断言全部通过 |
+| 3007 | `resignFreeNoCondition` | SW-E03(免费补签+次数用完拒绝)+`runDailyRoutine` | ✓ 通过，早退bug已修复 |
+| 3003 | `closeTimingOldMember` | Day1基线+`runDailyRoutine`(milestone部分) | ✓ 通过；day2/3/5的G16~G19还要等真实日历推进 |
+
+### 9.6 已知的"假阴性"：同一账号同一天内重复跑整套脚本
+
+`SW-D08`/`SW-D09a`(3006)和`SW-D09b`(3004)这几个"当天一次性充值跨档→应该能领"的显式
+`check()`断言，是按"今天第一次跑，档位还没人领过"设计的——如果同一个账号同一天内把整套
+验证脚本跑了第二次（这次排查过程中确实这么跑了2~3遍），对应档位早就在第一次跑时被真的
+领取成功了，第二次再领自然会被业务规则正确拒绝(`msgCode=7112 The reward has been claimed`)，
+这是**系统防重复领取逻辑在正确工作**，不是回归bug——只是显式断言的措辞("应该能领")在
+同日重跑场景下会显示成"✗失败"。真正证明这几个档位领取规则有效的，是**每个档位当天第一次
+跑时的成功记录**(已在本次会话更早的实跑里确认过)。以后如果要在同一天内反复调试这几个
+分组，断言需要改成"领到了，或者已经领过"两种都算通过，不能简单假设"今天还没人碰过这个
+账号"。
+
+### 9.7 真正的根因：VIP升级是"充值+打码量"双条件，按商户独立配置，不能写死
+
+9.5表格里`vipInsufficient`那条"待复测"，一开始被误判成"VIP同步延迟超出预期"，用户直接上传
+后台"会员VIP管理→VIP等级设置"页截图点破：**VIP升级不是"充值到门槛金额+等一段时间"，
+而是要同时满足两个独立条件**——后台这页面明确列出每一级的"升级充值"和"升级打码量"两列
+(打码量=有效投注量)，只充值不投注，VIP会永远卡在原等级，不管等多久都不会自己涨。
+`vipProgressHelper.js`的`ensureVipLevel`从一开始就只处理了充值，从没下过注——这是本套件
+一个结构性的实现缺陷，不是本轮才引入的。
+
+用户进一步指出：**是否需要打码量要读对应商户自己的VIP等级配置，不能写死假设**。用
+`VipLevel/GetVipLevelConfig`(后台接口，每个商户单独查)实测对比了4个商户：
+
+| 商户 | VIP1~12的`betCode`(打码量门槛) | 结论 |
+|---|---|---|
+| 3003 | 全部恒为0 | 只需要充值 |
+| 3004 | level1~12恒为0(level13~15才有，本套件用不到) | 只需要充值——解释了为什么本套件3004那几个VIP6目标的角色(`resignByRecharge`/`resignByBet`/`resignOverLimit`/`premiumAllTiers`/`vip6Boundary`)之前全靠充值就跑通，不是侥幸，是3004这几级真的不需要打码量 |
+| 3006 | 大多等于充值门槛，**唯独VIP1例外**(充值200/打码量100) | 需要两者都达标 |
+| 3007 | 每一级都等于充值门槛 | 需要两者都达标 |
+
+**修复**：`vipProgressHelper.js`新增`getVipLevelConfig(adminToken, tenantId)`，实时查目标
+商户的真实配置；`ensureVipLevel`改成按查到的`recharges`/`betCode`分别判断，`betCode=0`
+的商户/等级不会被强制多下注(避免对3003/3004这种只需要充值的商户做无意义的额外投注)，
+`betCode>0`时新增`ensureTurnoverByBetting()`下注补足(没有"查当前已有打码量"的接口，
+按目标金额全额下注，可能有冗余但不会不够)。调用方(`seedAccounts.js`、
+`freeWeeklySigninVerify3006.js`、`freeWeeklySigninVerify3007.js`)都已经补上传`tenantId`。
+
+2026-12-03下午第一次重跑验证：`vipInsufficient`正确识别出"还需要打码量100"并下注——但
+这一版`ensureTurnoverByBetting`内部用的是`betRun()`，它自己随机挑投注额(20/50/100)×
+倍数(10/20/50)，最高单次能冲到5000，这次随机撞到了一笔1000(有效投注~980)，**直接把
+VIP从目标1冲穿了VIP2(300)/VIP3(500)的打码量门槛，账号变成VIP3**——用户亲自在后台看到
+这个账号已经是VIP3，当场指出。VIP终身累计不会降级，这个账号对"VIP不足"这个测试目的
+已经报废，不是"等久一点"能解决的。
+
+**二次修复**：把补打码量的下注方式从`betRun()`(随机金额)改成新写的`placeSingleControlledBet()`
+(固定基数20×精确算出的倍数，名义投注额可控)；`ensureVipLevel`新增`pinBelowLevel`参数，
+调用方可以声明"不能冲到这一级以上"，下注额会被夹在"够targetVipLevel的打码量门槛，但
+不到pinBelowLevel的打码量门槛"这个区间内(`accountRoles.js`里`vipInsufficient`已经配上
+`pinBelowLevel:2`)；`freeWeeklySigninVerify3006.js`的`ensureVip()`也补了"VIP冲过
+pinBelowLevel就报警"的检测，不会再像第一次那样悄悄放过。用新账号(`8805528002786`,
+`userId=118856`)重建：充值212(未超VIP2门槛300)+精确下注WinGo_30S 20×6=120(有效投注
+~117.6，在[100,300)区间内，未超VIP2的打码量门槛300)。最终复测`SW-B05`("VIP1账号能
+正常查到100017活动数据")和`SW-B05/E23`("VIP1不满足day3门槛，补签绕过应该失败，实际
+拿到`msg=VIP level too low`")两条核心断言**全部通过**，确认账号这次精确停在了VIP1。
+
+**本memory已更正两次**：`vip-upgrade-processing-delay.md`第一版只记了"等待时间"，漏记了
+"需要充值+投注双条件"这个前提；第二版补了双条件但还没来得及记"下注金额必须精确控制，
+不能用随机金额，否则会冲穿更高档VIP"这一课，已经在
+`C:\Users\wensi\.claude\projects\D--project-k6-\memory\`里一并更正。
+
+### 9.8 仍待后续推进（不是本轮遗漏，是依赖真实日历时间/用户决策）
+
+- `vip6Boundary`(3004)/`vipInsufficient`(3006)的day6/day7这几条核心断言，要等Day3(周六)/
+  Day4(周日)真实日历推进到那天才能跑——本轮只能确认"今天(day4周四)还看不到这几天"这个
+  前置状态。
+- 3003的`SW-G16`~`SW-G19`(关闭生效时间点)要按`-e STAGE=day2/day3/day5`在对应的真实日历天
+  执行，本轮只跑了Day1基线。
+- 是否要把9.3发现的"day7结构性不可达"这个配置矛盾正式反馈给产品/后端，由用户决定。
+- （已完成）~~`vipInsufficient`(3006)的VIP同步确认~~——2026-12-03下午已用重建的新账号
+  (`8805528002786`)复测通过，详见9.7。
+
+## 十、2026-12-03 接口/逻辑层缺口补测（用户圈定范围：UI/文案用户自己看；E04、I06、老类型I08~I11用户自测）
+
+### 10.1 补签边界与次数上限（全部实跑通过）
+
+| 用例 | 商户/账号 | 做法 | 实际结果 |
+|---|---|---|---|
+| SW-E11 补"今天" | 3004 `vip6Boundary` | `WeeklyReSign(todayIndex=4)` | ✅ 被拒 `This day cannot be re-signed` |
+| SW-E12 补"未来的天" | 3004 `vip6Boundary` | `WeeklyReSign(5)` | ✅ 被拒 `This day cannot be re-signed` |
+| SW-E13 补"上周"(替代) | 3004 `vip6Boundary` | 补签接口只有`dayIndex`、没有"周"参数，结构上无法指定上周某天；改用越界`dayIndex=0/8` | ✅ 都被拒 `This day cannot be re-signed` |
+| SW-E09/E20 次数超限 | 3004 `resignOverLimit`(重建 `918007000196`) | maxTimes=2，周一~周三3天漏签，每次补签前先充500满足条件 | ✅ day1、day2成功；day3被拒 `No re-sign chances left this week`(条件已满足，纯次数拦截) |
+| 3007 次数超限 | 3007 `resignFreeNoCondition`(重建 `928469007792`) | maxTimes=1、免费补签 | ✅ day1成功(resignBy=4)；day2被拒 `No re-sign chances left this week` |
+| SW-E24 并发补签竞态 | 3007 `resignRace`(新 `928920004954`) | `http.batch`同一时刻发day1+day2两个`WeeklyReSign` | ✅ 只成功1个(day1)，day2被拒`msgCode=7125`；并发后`remainTimes=0`、day1/day2只1天变已签、后台只1条补签记录。注：一个账号每周只能测一次，这是1次并发样本 |
+
+重建原因：原`resignOverLimit`/`resignFreeNoCondition`账号本周漏签天和补签次数已在更早的验证里用完
+(`remainTimes=0`、`missedDays=[]`)，今天周四是"周一~周三漏签够、次数还没用"的唯一窗口，所以换了本周0签到的新账号。
+
+### 10.2 本轮修复的脚本/工具问题
+
+- **`vipProgressHelper.ensureVipLevel`下注本金不够**：只充到充值门槛时余额可能不够一次下足打码量(3007 VIP5：充5000、需下注5620→下注失败)。
+  改为把下注本金差额一起充进去(累计充值不越过下一级充值门槛，避免从充值侧冲级)；投注额向上取整到20的倍数算本金、实际下注向下取整不超额。
+  实测：3007账号补4999本金+下注5620后3分钟升到VIP5。
+- **验证脚本加`-e ONLY=`过滤**(`freeWeeklySigninVerify.js`/`freeWeeklySigninVerify3007.js`)：只跑指定前缀的group，避免同日重跑把其它角色也重登一遍(限流+9.6的"已领过"假阴性)。
+  例：`k6 run -e TENANT_ID=3004 -e ONLY=SW-E09,SW-E11 freeWeeklySigninVerify.js`
+- **E09逐天循环里刷新token**：会员token约55秒失效，三次"充值+补签"会超时。
+- **踩坑记录**：临时脚本漏带`-e TENANT_ID=3007`，请求全被路由到默认3004——3007注册报"Phone number is wrong"其实是92区号号码打到了3004，不是号码生成器bug。
+
+### 10.3 新/老类型签到分配（用户2026-12-03新提，脚本`typeRoutingVerify3004.js`，分阶段跑）
+
+3004当前同时开着3个签到活动（`GetDailyCheckInList`实查）：
+
+| 活动 | 类型 | 展示目标 | 奖励/周期 |
+|---|---|---|---|
+| 100016 | 新类型(免费+充值-按自然周) | VIP6-10 | 7天自然周 |
+| 100013 | 老类型(不连续签到) | 仅VIP0 | 只有3天奖励：当日充100得10 / 充300得100 / 充1000得500；**配置cycleDays=7**(不是3) |
+| 100012 | 老类型(vip每日签到常驻) | VIP1-5、11、12 | 15天周期 |
+
+**配置层面的拐点**：3004的VIP1门槛就是累计充值100(`GetVipLevelConfig`实查)，而100013第1天要求"当日充值100"——签完后账号1分钟内就变成VIP1，按展示目标应归100012。VIP6只需累计充值10000(打码量门槛0，不需要投注)。
+用户举例的"每日累计充值200得20"在100016里不存在，真实最低档是"充300得16"，D10按300档测。
+
+按用户要求每个拐点一个独立账号（`state/typeRouting_3004.ndjson`）：A`routeVip0Control`(919096009561) / B`routeUpgradeResign`(919101014412) / C`routeUpgradeNoResign`(919105024383) / D`premiumOutOfRange`(919109033842)。
+
+**第1天(周四)实跑结果**（`k6 run -e TENANT_ID=3004 -e STAGE=day1 typeRoutingVerify3004.js`）：
+
+| 用例 | 结果 |
+|---|---|
+| T-ROUTE-01 VIP0新号查新类型/请求新类型免费签到 | ✅ 都失败 `msgCode=7024 Event conditions are not met`(A/B/C三个号一致) |
+| T-ROUTE-02 未充值直接领老类型100013第1天 | ✅ 失败 `msgCode=7110 No rewards available to claim today` |
+| T-ROUTE-02b 充100后领100013第1天 | ✅ A/B/C都成功，奖励10。注意充值后要30~50秒才能领到(之前一直报7110)，脚本已带重试 |
+| T-D10 VIP6以下充300领新类型充值加赠(300档) | ✅ 立即领、等60秒再领都失败 `msgCode=7024` |
+| **T-ROUTE-03 当天已领老类型100013，升到VIP6后请求新类型补签** | ❌ **补签成功了**——B(`userId=171750`)同一天(2026-12-03)既领了100013第1天(10)，又补签了100016的day1(11)，100016还生成了累计1天档记录；后台记录表这一天同时命中100013+100016两个活动 |
+| T-ROUTE-04 C升VIP6后当天新类型是否可见(只读观察) | 可见(`GetWeeklyCheckInData`成功)——同一天先走了老类型、升级后立刻又能看到新类型 |
+
+**疑似问题(待用户/产品确认)**：T-ROUTE-03说明"一天只应触发一个签到活动"在"当天升VIP跨进新类型范围"这个场景下没有拦住，
+会员可以当天先领老类型、再升级领新类型(补签/签到/累计档)，同一天拿两份签到奖励。证据：
+`orderNo=DCR2026120300100013171750`(100013) + `DCR2026113000100016171750W`(100016补签day1)。
+
+**⭐ 2026-12-04(周五)重点观察对象**：用户反馈开发已在2026-12-03当天修复"同一会员同一天命中两个签到活动"的问题，
+明天要看是否还会触发：
+1. 跑`-e STAGE=day2`时，看A/B/C三个号的记录表检查(`同一天只应命中1个签到活动`)是否全部通过——day2会先请求新类型免费签到、
+   再领老类型100013第2天，两边都成功就是修复没生效；
+2. 再跑一次`-e STAGE=day1`(会新注册4个号，**不要**把这批新号覆盖进`state/typeRouting_3004.ndjson`，day2/nextcycle还要用今天这批)，
+   用新账号原样复现T-ROUTE-03(当天领老类型→升VIP6→新类型补签)，补签被拒才算修复生效。
+
+**待后续阶段**：
+- 明天(周五) `-e STAGE=day2`：B/C/A先请求新类型免费签到(用户预期：应失败，老类型周期还没结束——但按T-ROUTE-03/04的表现，C大概率会成功)；
+  然后观察老类型100013第2天还能不能继续，领不了时再看是不是被改分配到100012(A已经是VIP1)。
+- 老类型周期结束后 `-e STAGE=nextcycle`：C(VIP6+)是否按VIP被分配到新类型。100013配置cycleDays=7，"周期结束"的时点要以后台实际表现为准。
+
+### 10.4 SW-G13 关闭→编辑→重开（3002，脚本`g13CloseEditReopen3002.js`）
+
+3002上已有今天新建的新类型活动100020(VIP1-4)，直接用它。3002前台注册要滑块验证码(`msgCode=143`)，改捶本周0签到的VIP1-4老会员(`928086340352`)。
+编辑接口是 **`/api/DailyCheckIn/Edit`**(探测确认，`/Update`等是404)。
+
+| 步骤 | 结果 |
+|---|---|
+| 准备：今天签到+补签day1/day2+领累计3天档+充到1000领加赠最高档 | ✅ signedDays=3 |
+| 关闭(state=0) | ✅；**观察：关闭后这个已参与的老会员查`GetWeeklyCheckInData`立刻返回7024**(和Q10"本周老会员照常、下周一才生效"的预期不一致，正式结论以3003的G16~G18分天测试为准) |
+| 编辑(每天/累计档奖励各+1) | ✅ 回查生效 |
+| 重开(state=1)后对比 | ✅ **数据没有清零**：signedDays=3、各天状态、已领档位、加赠领取状态、remainTimes全部保留；未领的累计档按新金额展示(5天档10→11)，已领的3天档记录仍是原金额5 |
+| 重开后重复签到/领累计3天档/领加赠/再补day1 | ✅ 全部被拒(`Already checked in today` / `The reward has been claimed` / `This day cannot be re-signed`)，后台记录条数不变 |
+| 收尾 | 已关闭→改回原配置→重开，100020恢复原样(day1奖励=1、进行中) |

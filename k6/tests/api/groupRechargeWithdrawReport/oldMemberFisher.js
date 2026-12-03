@@ -36,17 +36,23 @@ function listOf(res) {
  *   payload(目前只支持packageId渠道过滤)——多渠道造数场景要按渠道去查老账号，不能像
  *   之前那样不分渠道随机抽。传了之后必须用forceTenant=true(第6参数)调sendRequest，
  *   否则默认走集团路由，拿不到明文手机号。
+ * @param {boolean} [forceTenant=true] - 2026-12-03新增：默认true保持这个函数原有行为
+ *   (传商户自己账号的token，走商户自己域名)不变，不影响已经在用它的其它脚本
+ *   (accountSeedRunner.js/dailyRunner.js等)。用户明确指出"所有后台都走集团，集团
+ *   直接可以切换商户"——不应该为每个商户单独维护一套独立管理员账号去查权限，
+ *   freeWeeklySuite/seedAccounts.js改传false+集团token，走集团路由(tenantId走
+ *   httpClient内部resolveApiRoute自动按当前-e TENANT_ID=带上，不用额外传)。
  * @returns {Array<{userId:number, account:string, packageId:number, packageName:string}>} 实际抽到的
  *   数量可能小于count(会员总数不够时)；packageId/packageName直接取自GetPageList原始记录，供调用方
  *   确认"抽到的老账号真的属于目标渠道"，不需要再额外查一次。
  */
-export function fishOldMembers(adminToken, excludeAccounts, count, extraFilter = {}) {
+export function fishOldMembers(adminToken, excludeAccounts, count, extraFilter = {}, forceTenant = true) {
     const excludeSet = excludeAccounts instanceof Set ? excludeAccounts : new Set(excludeAccounts);
     const candidates = [];
     const maxPages = 15;
     for (let page = 1; page <= maxPages && candidates.length < count * 3; page++) {
         const payload = { userType: [0], pageNo: page, pageSize: 100, orderBy: 'Desc', ...extraFilter };
-        const res = sendRequest(payload, '/api/Users/GetPageList', TAG, false, adminToken, true);
+        const res = sendRequest(payload, '/api/Users/GetPageList', TAG, false, adminToken, forceTenant);
         const list = listOf(res);
         if (!list.length) break;
         for (const u of list) {
@@ -74,13 +80,15 @@ export function fishOldMembers(adminToken, excludeAccounts, count, extraFilter =
  * @param {string} adminToken
  * @param {string} account
  * @param {number} userId
+ * @param {boolean} [forceTenant=true] - 同fishOldMembers的forceTenant，默认true保持
+ *   原有行为不变，freeWeeklySuite/seedAccounts.js改传false走集团路由
  * @returns {{token:string|null, passwordWasReset:boolean}}
  */
-export function loginOrResetFished(adminToken, account, userId) {
+export function loginOrResetFished(adminToken, account, userId, forceTenant = true) {
     let token = loginByPasswordRetry(account, STANDARD_PASSWORD, 2);
     if (token) return { token, passwordWasReset: false };
 
-    const resetResp = sendRequest({ userId, password: STANDARD_PASSWORD }, '/api/Users/UpdatePassword', TAG, false, adminToken, true);
+    const resetResp = sendRequest({ userId, password: STANDARD_PASSWORD }, '/api/Users/UpdatePassword', TAG, false, adminToken, forceTenant);
     console.log(`[${TAG}] userId=${userId}(${account}) 标准密码登录失败，后台重置密码: ${JSON.stringify(resetResp)}`);
     sleep(3);
     token = loginByPasswordRetry(account, STANDARD_PASSWORD, 2);
