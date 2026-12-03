@@ -6,7 +6,7 @@ import { AdminLogin } from '../login/adminlogin.test.js';
 import { sleep } from 'k6';
 
 /***
- * k6p -e TENANT_ID=3101 -e UID=112675 l6AgentReport.test.js
+ * k6p -e TENANT_ID=3004 -e UID=171619 l6AgentReport.test.js
  */
 
 // ============================================================

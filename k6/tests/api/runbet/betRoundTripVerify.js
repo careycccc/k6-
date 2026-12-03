@@ -56,7 +56,7 @@ import { loginByPasswordRetry } from '../common/auth.js';
 import { getFrontUserInfo } from '../user/userManagement.js';
 import { hybridRecharge } from '../recharge/rechargeService.js';
 import { getBetToken } from './betToken.js';
-import { getNowBetNumber } from './issueNumber.js';
+import { isBet } from './issueNumber.js';
 import { betWingo } from './bet.js';
 import { getCapableGames } from './gameCapability.js';
 
@@ -70,7 +70,6 @@ const ROUNDS = parseInt(__ENV.ROUNDS || '1', 10);
 const SETTLE_WAIT_SEC = parseInt(__ENV.SETTLE_WAIT_SEC || '65', 10);
 const QUERY_RETRY = parseInt(__ENV.QUERY_RETRY || '3', 10);
 const QUERY_INTERVAL_SEC = parseInt(__ENV.QUERY_INTERVAL_SEC || '20', 10);
-const ISSUE_MIN_MS = parseInt(__ENV.ISSUE_MIN_MS || '6000', 10);
 
 const GAMES_ARG = (__ENV.GAMES || '').split(',').map((s) => s.trim()).filter(Boolean);
 
@@ -88,16 +87,11 @@ function contentFor(gameCode) {
     return 'BigSmall_Big'; // WinGo / TrxWinGo / LuckyWinGo
 }
 
-/** 取可投注期号，剩余时间不足则等待重试，最多4次（跟 gameBetProbe.js 一致） */
+/** 取可投注期号（跟 gameBetProbe.js 一致：直接用 isBet，它自带有限次数的稳定性确认） */
 function fetchIssue(gameToken, gameCode, gameBaseUrl) {
-    for (let i = 0; i < 4; i++) {
-        const info = getNowBetNumber(gameToken, gameCode, gameBaseUrl);
-        if (!info) return { ok: false, reason: '取期号失败(接口无数据)' };
-        const left = info.endTime - Date.now();
-        if (left >= ISSUE_MIN_MS) return { ok: true, issueNumber: info.issueNumber, leftMs: left };
-        sleep(Math.min(10, Math.ceil(left / 1000) + 2));
-    }
-    return { ok: false, reason: `连续4次剩余时间都不足 ${ISSUE_MIN_MS}ms` };
+    const betInfo = isBet(gameToken, gameCode, gameBaseUrl);
+    if (!betInfo || !betInfo.canBet) return { ok: false, reason: '取期号失败或暂不可投注' };
+    return { ok: true, issueNumber: betInfo.issueNumber };
 }
 
 /**

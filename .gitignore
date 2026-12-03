@@ -132,3 +132,7 @@ k6/playwrith/游戏投注核对报告_*.md
 
 # 服务账号密钥，勿提交
 docs/serviceAccountKey.json
+
+# ARUPI(卖单拆单)压测用的真实账号池/金额池(含真实手机号，不提交)；
+# 提交的只有 *.sample.ndjson / *.sample.txt 占位样例
+k6/tests/api/arupi/state/

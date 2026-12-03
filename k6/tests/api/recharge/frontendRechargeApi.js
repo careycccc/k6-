@@ -11,6 +11,26 @@ const apiRechargeCategoryList = '/api/Recharge/GetRechargeCategoryList';
 const apiDepositRecharge = '/api/Recharge/DepositRecharge';
 const apiGoodsDepositRecharge = '/api/Recharge/GoodsDepositRecharge';
 const apiSubmitCertificate = '/api/Recharge/SubmitCertificate';
+const apiGetLocalRechargeOrderDetail = '/api/Recharge/GetLocalRechargeOrderDetail';
+
+/**
+ * 查询本地充值订单详情 (前台)
+ * 2026-11-30 新增：用于「水平越权(IDOR)」专项验证——该接口请求体只有
+ * orderNo + createTime，不含任何 userId/memberId 字段，身份只靠 Authorization
+ * token。此函数本身不做任何归属判断，只负责发请求，越权与否由调用方结合
+ * 后台查询结果判断。
+ * @param {string} token - 前台用户 token（用哪个账号的 token 测，就传哪个）
+ * @param {string} orderNo - 订单号
+ * @param {number} createTime - 订单创建时间（毫秒时间戳）
+ * @param {boolean} [forceTenant=false]
+ * @returns {object|null} 成功时直接是 data（订单详情：amount/rechargeState/certificates等）；
+ *   被拒绝/查无此单时是完整响应体（含 msgCode/msg）
+ */
+export function getLocalRechargeOrderDetail(token, orderNo, createTime, forceTenant = false) {
+    const tag = 'GetLocalRechargeOrderDetail';
+    const payload = { orderNo, createTime };
+    return sendRequest(payload, apiGetLocalRechargeOrderDetail, tag, true, token, forceTenant);
+}
 
 /**
  * 获取充值分类列表
@@ -123,9 +143,12 @@ export function depositRecharge(token, payload) {
  * @param {string} token              - 前台用户 token
  * @param {number} rechargeGoodsId    - 商品(金额)id，对应 goodsList[].id
  * @param {number} rechargeCategoryId - 充值方式id，对应 supportCategories[].id
+ * @param {object} [extraFields={}]   - 2026-11-30 新增：参数篡改专项验证用，额外塞入请求体
+ *   的字段（放在标准字段之后展开，同名字段会覆盖标准值，比如传 {amount: 500} 或
+ *   {userId: 123} ）。正常业务调用不传这个参数，不影响现有调用方。
  * @returns {object|null} 解析后的响应体（含 code/msgCode），无响应返回 null
  */
-export function goodsDepositRecharge(token, rechargeGoodsId, rechargeCategoryId) {
+export function goodsDepositRecharge(token, rechargeGoodsId, rechargeCategoryId, extraFields = {}) {
     const tag = 'GoodsDepositRecharge';
     const timeData = getTimeRandom();
 
@@ -143,7 +166,8 @@ export function goodsDepositRecharge(token, rechargeGoodsId, rechargeCategoryId)
         language: timeData.language,
         random: timeData.random,
         signature: '',
-        timestamp: timeData.timestamp
+        timestamp: timeData.timestamp,
+        ...extraFields
     };
 
     if (token) {

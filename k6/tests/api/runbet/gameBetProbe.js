@@ -44,7 +44,7 @@ import { getFrontUserInfo } from '../user/userManagement.js';
 import { hybridRecharge } from '../recharge/rechargeService.js';
 import { getAccountBalance } from '../balance/balance.test.js';
 import { getBetToken } from './betToken.js';
-import { getNowBetNumber } from './issueNumber.js';
+import { isBet } from './issueNumber.js';
 import { betWingo } from './bet.js';
 
 const TENANT_ID = __ENV.TENANT_ID || '3004';
@@ -52,8 +52,6 @@ const PASSWORD = __ENV.PASSWORD || 'qwer1234';
 const ACCOUNT = __ENV.ACCOUNT || '';
 const RECHARGE = parseInt(__ENV.RECHARGE || '5000', 10);
 const AMOUNT = parseInt(__ENV.AMOUNT || '100', 10);
-// 期号剩余多少毫秒才敢下注（短周期游戏调大，默认6秒）
-const ISSUE_MIN_MS = parseInt(__ENV.ISSUE_MIN_MS || '6000', 10);
 const TAG = 'GameBetProbe';
 
 const ALL_GAMES = [
@@ -83,21 +81,13 @@ function contentFor(gameCode) {
 }
 
 /**
- * 取可投注期号。不用 issueNumber.js 的 isBet：那个在期号剩余不足7秒时会无限递归
- * sleep(7) 重试，一个坏游戏能把整轮探测卡死。这里最多试 3 次。
+ * 取可投注期号。2026-12-01更: 新版 issueNumber.js 的 isBet() 已经自带有限次数的
+ * 稳定性确认重试(不会再无限递归卡死)，这里直接用它，只是转换一下返回形状。
  */
 function fetchIssue(gameToken, gameCode, gameBaseUrl) {
-    for (let i = 0; i < 4; i++) {
-        const info = getNowBetNumber(gameToken, gameCode, gameBaseUrl);
-        if (!info) return { ok: false, reason: '取期号失败(接口无数据)' };
-        const left = info.endTime - Date.now();
-        // 剩余时间要够走完"下注请求"这一跳，否则下注落地时该期已结算(msgCode 404
-        // The current period is settled)——这是时序问题，不代表游戏不能投。
-        // 1分钟一期的游戏(WinGo_1M/MotoRace_1M)尤其容易踩，用 ISSUE_MIN_MS 调大窗口。
-        if (left >= ISSUE_MIN_MS) return { ok: true, issueNumber: info.issueNumber, leftMs: left };
-        sleep(Math.min(10, Math.ceil(left / 1000) + 2));
-    }
-    return { ok: false, reason: `连续4次剩余时间都不足 ${ISSUE_MIN_MS}ms` };
+    const betInfo = isBet(gameToken, gameCode, gameBaseUrl);
+    if (!betInfo || !betInfo.canBet) return { ok: false, reason: '取期号失败或暂不可投注' };
+    return { ok: true, issueNumber: betInfo.issueNumber };
 }
 
 /** 直接试 GetGameUrl，用来看非 ARLottery 厂商能不能通过现有方式打开（能打开也不代表能下注） */
@@ -218,7 +208,7 @@ export default function (data) {
         const r = betWingo(gameCode, AMOUNT, 1, content, issue.issueNumber, tokenInfo.token, tokenInfo.gameBaseUrl);
         if (r && r.code === 0 && r.msgCode === 0) {
             row.step = '下注'; row.ok = true;
-            row.detail = `期号=${issue.issueNumber} 内容=${content} 金额=${AMOUNT} 下注时该期剩余${issue.leftMs}ms`;
+            row.detail = `期号=${issue.issueNumber} 内容=${content} 金额=${AMOUNT}`;
         } else {
             row.step = '下注';
             row.detail = `内容=${content} 失败: ${r ? 'code=' + r.code + ' msgCode=' + r.msgCode + ' msg=' + r.msg : '无响应'}`;

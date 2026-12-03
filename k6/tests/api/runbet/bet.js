@@ -12,8 +12,15 @@ import http from 'k6/http';
 import { getTimeRandom } from '../../utils/utils.js';
 import { SignedHttpClient } from '../../../libs/utils/signature.js';
 
+/* global BigInt */
+
 /**
  * 执行 WinGo 投注
+ *
+ * 2026-12-01补：期号改成"最近已结算期号+1"推算(见 issueNumber.js)后，实测 30 秒一期的
+ * 游戏在新一期开奖后有约 2~4 秒才进历史列表——这个窗口里推算出的期号其实刚封盘，
+ * 服务端回 "The current period is settled"(注单被拒、没有落库)。这种情况把期号再
+ * +1 重试一次即可，放在这里所有调用方一起受益。
  * @param {string} gameCode - 游戏代码 (WinGo_5M, WinGo_30S, TrxWinGo_10M)
  * @param {number} amount - 投注金额
  * @param {number} betMultiple - 投注倍率
@@ -24,6 +31,16 @@ import { SignedHttpClient } from '../../../libs/utils/signature.js';
  * @returns {object} 投注响应
  */
 export function betWingo(gameCode, amount, betMultiple, betContent, issueNumber, betToken, gameBaseUrl) {
+    const result = postBet(gameCode, amount, betMultiple, betContent, issueNumber, betToken, gameBaseUrl);
+    const settled = result && typeof result.msg === 'string' && result.msg.toLowerCase().includes('settled');
+    if (!settled || !/^\d+$/.test(String(issueNumber))) return result;
+
+    const nextIssueNumber = (BigInt(issueNumber) + 1n).toString();
+    console.log(`[Bet] 期号 ${issueNumber} 已封盘(历史列表入表延迟)，改用下一期 ${nextIssueNumber} 重试一次`);
+    return postBet(gameCode, amount, betMultiple, betContent, nextIssueNumber, betToken, gameBaseUrl);
+}
+
+function postBet(gameCode, amount, betMultiple, betContent, issueNumber, betToken, gameBaseUrl) {
     // 动态推断 API 参数，支持 K3, TrxWinGo, WinGo 等全系列
     const prefix = gameCode.split('_')[0];
     const apiArg = prefix + 'Bet';
