@@ -984,15 +984,21 @@ pinBelowLevel就报警"的检测，不会再像第一次那样悄悄放过。用
 2. **今天出问题的几个账号，明天实际归属哪个活动**：`171770`(T-ROUTE-03补签bug账号)、`171775`(全路径探测第2次)、`171776`(修复后复测)——这3个账号今天都已升到VIP6(达标新类型门槛)。查后台记录表`getDailyCheckInUserList`看明天新产生的签到记录`activityId`，或直接调签到接口看命中哪个活动：
    - **VIP达标(6+)的预期**：应该归属新活动`100016`，不应该再去签老活动`100013`。
    - **用户补充的判断规则**：如果账号VIP没有达到新类型门槛，应该继续维持老活动，不受影响——可以用`171769`(routeVip0Control，一直没升级，VIP0)作为对照，确认它明天依然在老活动`100013`路径上，没有被误路由到新活动。
-3. **用VIP锁定/解锁接口模拟"VIP降级"跨天场景**(2026-12-04用户新提供，核心场景)：
-   - **新接口(项目之前没有封装，已在`vipProgressHelper.js`新增`lockVipLevel(adminToken, userId, vipLevel, tenantId)`/`unlockVipLevel(adminToken, userId, tenantId)`两个函数，基于`tenantRequest`，签名/random/timestamp自动处理，不用手填)**：
-     - 锁定：`/api/Users/LockVipLevel`，payload业务字段`{userId, vipLevel}`。
-     - 解锁：`/api/Users/UnLockVipLevel`，payload业务字段`{userId}`。
-   - **场景**：账号今天VIP6已经签了新类型(100016)成功 → 用`lockVipLevel`把它锁到VIP5 → **必须紧接着调`unlockVipLevel`解锁**(用户强调：今天降级会进入锁定状态，不解锁的话明天不管怎么充值/投注VIP都不会再变化，会被永久锁死)。
-   - **明天(12-05)预期**：VIP降到5(锁定要第二天才生效)后，查新类型`100016`应该不能参与(低于VIP6门槛)；应该能参与"VIP每日签到(常驻)"这个老活动(用户提到的活动标识是`vip每日签到(常驻)_1793359157294`，初步判断对应`100012`——VIP1-5/11-12那个老活动，但具体对应哪个activityId明天要在后台核实一次，不要凭名字猜)。如果明天新类型`100016`仍然能参与，说明VIP降级后的路由有问题。
-   - **用户建议可选的小实验**：找一个今天还没做任何签到的账号，锁VIP后立即查一次签到结果，验证"锁定要第二天才生效"这条规则本身是否准确(锁定当下VIP数值是否立即变化)。
-   - **需要用实测搞清楚的疑点(本文件记录，待明天验证)**：今天"锁定VIP5"后立即"解锁"，这个"降级到VIP5"的效果本身会不会连同"解锁"一起被撤销(即明天查VIP可能还是6，不是5)？——还是"解锁"只是取消"持续锁定状态"，不影响已经排队要生效的这次降级？这两种可能都存在，需要明天用这个账号的实测结果反推，不能假设。
-   - **执行账号**：建议新注册一个专门做这个实验的干净账号(不要复用`171770`/`171775`/`171776`这几个已经承载"同一天混用bug"证据的账号，避免互相干扰)，流程：充值到VIP6→签到新类型100016第1天→`lockVipLevel(adminToken, userId, 5, '3004')`→立即`unlockVipLevel(adminToken, userId, '3004')`→记下账号信息→明天登录查归属。
+3. **用VIP锁定/解锁接口模拟"VIP降级"跨天场景**(2026-12-04，核心场景，脚本`vipDowngradeCrossDayProbe.js`)：
+
+   **新接口封装**：`vipProgressHelper.js`新增`lockVipLevel(adminToken, userId, vipLevel, tenantId, forceTenant=false)`/`unlockVipLevel(adminToken, userId, tenantId, forceTenant=false)`，基于`tenantRequest`，`/api/Users/LockVipLevel`{userId,vipLevel}、`/api/Users/UnLockVipLevel`{userId}，签名/random/timestamp自动处理。**k6踩坑**：`open()`只能在init阶段(模块顶层)调用，不能放进`export default function()`内部的分支函数里，已修正。
+
+   **STAGE=today(新注册账号)已证明此路不通**：新账号在**注册瞬间**，系统就按当时VIP等级(默认VIP0)把"今天"锁定归属到对应活动(100013)了，生成一条"**待领取**"记录——`getDailyCheckInUserList`这个查询接口查不到"待领取"状态的记录(这是本次发现的查询工具盲点，之前判断"记录表是空的"是误判，实际后台能查到待领取记录，截图实证)，之前当天不管怎么充值升VIP，签新类型100016都报7024，**不是bug，是"注册瞬间锁定归属"这个机制的正常体现**。
+
+   **改用STAGE=existing，复用171750/171751这两个day2已经真实签到成功新类型100016的老账号，结果完全验证了用户给出的业务规则**(`checks_total=7, checks_succeeded=100%`)：
+   - **171750(今天验证)**：锁定前VIP=6 → `lockVipLevel`锁VIP5成功 → **立即查VIP=5(锁定后VIP数值立即变化，用户说法完全印证)** → `unlockVipLevel`解锁成功 → **锁定+解锁后立即查`GetWeeklyCheckInData`仍然`success=true, todayIndex=5`(今天归属不变，哪怕VIP已经降到5)** → 立即再签`WeeklyCheckIn`失败，但`msgCode=7123 msg=Already checked in today`(**失败原因明确是"今天已签到"，不是VIP不够**)——完整证实了"VIP数值立即变但今天的活动归属要到明天才重新计算"这条用户给出的规则。
+   - **171751(明天验证)**：同样锁VIP5(立即生效)+立即解锁，全部成功，保持干净留到明天(`STAGE=tomorrow`)。账号信息已落盘`state/vipDowngradeCrossDayProbe.ndjson`(role=`vipDowngradeTomorrowB`)。
+
+   **⏳待办(12-05明天)**：用171751跑`STAGE=tomorrow`，预期VIP应已降到5，查新类型`100016`应该`success=false`(VIP5<6门槛)，查老活动`100012`(vip每日签到常驻，已在后台截图确认VIP1-5/11-12)应该能正常参与——这是对"归属按VIP段每天重新计算"这个核心机制的最终验证。脚本已经写好`stageTomorrow`逻辑，直接跑即可。
+
+   **附带观察(非本次主线，先记录不深挖)**：
+   - 171750的记录表里有一条`rewardSource=2(DAILY_RESIGN) dayIndex=1 checkInDate=2026-12-03`的补签记录——但`typeRoutingVerify3004.js`的T-ROUTE-03断言"171750当天补签应失败"是check通过的(接口返回`success:false`)。接口报失败但后台记录表却有这条补签记录，是否意味着"接口返回失败但数据其实已经变更"，需要另开时间单独核实，不影响本次降级实验的核心结论。
+   - 171751的记录表出现了`rewardSource=4(PREMIUM)`/`rewardSource=3(MILESTONE)`记录，但脚本全程没有主动调用过这两类接口——再次印证了之前"附带发现"(充值过程会自动结算满足条件的充值加赠/累计签到档位)不是偶然个例，是比较普遍的系统行为。
 
 ### 10.4 2026-12-03 二次梳理出的10个清单外场景及用户决定
 
