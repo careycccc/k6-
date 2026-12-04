@@ -102,17 +102,32 @@ function recharge(acct, adminToken, amount, label) {
     return !!(r && r.success);
 }
 
-/** 在指定WinGo族游戏精确下一注(基数20×倍数，向下取整不超额) */
-function betOnGame(token, gameCode, wager) {
-    const tokenInfo = getBetToken(token, gameCode);
-    if (!tokenInfo || !tokenInfo.token) return false;
-    const betInfo = isBet(tokenInfo.gameToken, gameCode, tokenInfo.gameBaseUrl);
-    if (!betInfo.canBet) return false;
+/**
+ * 在指定WinGo族游戏精确下一注(基数20×倍数，向下取整不超额)。
+ * 2026-12-04加重试：拿期号(isBet.issueNumber)到真正发起betWingo请求之间有网络延迟，
+ * 恰好撞上期号切换(WinGo_30S每30秒一期，窗口很短)会报"The issue number does not
+ * exist"——每次重试都重新走getBetToken+isBet拿最新期号，不能复用上一次拿到的旧期号。
+ */
+function betOnGame(token, gameCode, wager, maxAttempts = 3) {
     const multiple = Math.max(1, Math.floor(wager / 20));
-    const r = betWingo(gameCode, 20, multiple, 'BigSmall_Big', betInfo.issueNumber, tokenInfo.token, tokenInfo.gameBaseUrl);
-    const ok = !!(r && r.code === 0 && r.msgCode === 0);
-    logger.info(`[下注] ${gameCode} 20×${multiple}=${20 * multiple}: ok=${ok}`);
-    return ok ? 20 * multiple : false;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        const tokenInfo = getBetToken(token, gameCode);
+        if (!tokenInfo || !tokenInfo.token) {
+            logger.warn(`[下注] ${gameCode} 第${attempt}次拿不到下注token`);
+            continue;
+        }
+        const betInfo = isBet(tokenInfo.gameToken, gameCode, tokenInfo.gameBaseUrl);
+        if (!betInfo.canBet) {
+            logger.warn(`[下注] ${gameCode} 第${attempt}次canBet=false`);
+            continue;
+        }
+        const r = betWingo(gameCode, 20, multiple, 'BigSmall_Big', betInfo.issueNumber, tokenInfo.token, tokenInfo.gameBaseUrl);
+        const ok = !!(r && r.code === 0 && r.msgCode === 0);
+        logger.info(`[下注] ${gameCode} 第${attempt}次 issueNumber=${betInfo.issueNumber} 20×${multiple}=${20 * multiple}: ok=${ok}${ok ? '' : ` msg=${r?.msg}`}`);
+        if (ok) return 20 * multiple;
+        sleep(2);
+    }
+    return false;
 }
 
 /** 核对账变：动作后新增的账变里，金额等于expectedAmount的应该恰好expectedCount条；返回这些账变 */
