@@ -125,15 +125,15 @@ export function weeklyReSign(userToken, dayIndex) {
 }
 
 /**
- * 同一会员同一时刻并发补签多天（SW-E24竞态用例）：用k6的http.batch一次性并行发出，签名/路由/
+ * 同一会员同一时刻并发发出多个会员端写请求（竞态用例）：用k6的http.batch一次性并行发出，签名/路由/
  * 请求头和httpClient.post完全同一套，只是不逐个等响应。这是写接口的竞态验证，并发手段本身就是
  * 被测对象，不受"查询接口别用http.batch"那条限制。
  * @param {string} userToken 会员token
- * @param {number[]} dayIndexes 要同时补签的天
- * @returns {Array<{dayIndex:number, success:boolean, msgCode?:number, msg?:string, data?:object}>}
+ * @param {string} api 会员端接口路径
+ * @param {object[]} payloadList 每个请求各自的业务参数(签名公共字段自动补)
+ * @returns {Array<{success:boolean, msgCode?:number, msg?:string, data?:object}>} 与payloadList一一对应
  */
-export function weeklyReSignConcurrent(userToken, dayIndexes) {
-    const api = '/api/Activity/WeeklyReSign';
+export function callMemberApiConcurrent(userToken, api, payloadList) {
     const route = resolveApiRoute(api, true, false);
     const headers = {
         ...httpClient.defaultHeaders,
@@ -142,10 +142,10 @@ export function weeklyReSignConcurrent(userToken, dayIndexes) {
         Referrer: route.baseUrl,
         ...route.extraHeaders
     };
-    const requests = dayIndexes.map((dayIndex) => {
+    const requests = payloadList.map((extraPayload) => {
         const timeData = getTimeRandom();
         const signed = httpClient._signIfNeeded({
-            dayIndex,
+            ...extraPayload,
             language: timeData.language,
             random: timeData.random,
             signature: '',
@@ -155,15 +155,57 @@ export function weeklyReSignConcurrent(userToken, dayIndexes) {
             method: 'POST',
             url: route.url,
             body: JSON.stringify(signed),
-            params: { headers, tags: { type: TAG, name: `${TAG}_ReSignConcurrent` } }
+            params: { headers, tags: { type: TAG, name: `${TAG}_Concurrent` } }
         };
     });
     const responses = http.batch(requests);
-    return responses.map((response, i) => {
+    return responses.map((response) => {
         const parsedBody = parseBody(response);
         const ok = !!parsedBody && parsedBody.msgCode === 0;
-        return { dayIndex: dayIndexes[i], success: ok, msgCode: parsedBody?.msgCode, msg: parsedBody?.msg, data: parsedBody?.data };
+        return { success: ok, msgCode: parsedBody?.msgCode, msg: parsedBody?.msg, data: parsedBody?.data };
     });
+}
+
+/** SW-E24：同一时刻并发补签多天 */
+export function weeklyReSignConcurrent(userToken, dayIndexes) {
+    return callMemberApiConcurrent(userToken, '/api/Activity/WeeklyReSign', dayIndexes.map((dayIndex) => ({ dayIndex })))
+        .map((r, i) => ({ dayIndex: dayIndexes[i], ...r }));
+}
+
+/** 同一时刻并发发count次今日签到 */
+export function weeklyCheckInConcurrent(userToken, count) {
+    return callMemberApiConcurrent(userToken, '/api/Activity/WeeklyCheckIn', Array.from({ length: count }, () => ({})));
+}
+
+/** 同一时刻并发领取多笔奖励，claims=[{rewardSource, tierValue}, ...]，可以是同一档重复也可以是不同档 */
+export function claimWeeklyRewardConcurrent(userToken, claims) {
+    return callMemberApiConcurrent(userToken, '/api/Activity/ClaimWeeklyReward', claims)
+        .map((r, i) => ({ ...claims[i], ...r }));
+}
+
+/**
+ * 前台账变流水(用户2026-11-16提供的抓包：/api/User/GetUserFinancialList，按createTime倒序)。
+ * 每条：{id, orderNo, vendorCode, type, subType, amount, backAmount, createTime, remark}。
+ * @returns {Array<object>} 查询失败返回[]
+ */
+export function getUserFinancialList(userToken, pageSize = 30) {
+    const r = callMemberApi(userToken, '/api/User/GetUserFinancialList', { pageNo: 1, pageSize, startUnixTime: 0, endUnixTime: 0 }, 'FinancialList');
+    return r.success ? (r.data?.list || []) : [];
+}
+
+/**
+ * 取"某个时间点之后新增"的账变：先在动作前用getUserFinancialList拿到已有id集合(beforeIds)，
+ * 动作后再查一次取差集——不靠本机时间对齐服务器createTime，避免时钟偏差。
+ * 账变落库不一定是瞬时的，查不到就隔2秒重试，最多4次。
+ */
+export function getNewFinancialEntries(userToken, beforeIds, minCount = 1) {
+    let fresh = [];
+    for (let i = 0; i < 4; i++) {
+        fresh = getUserFinancialList(userToken).filter((e) => !beforeIds.has(e.id));
+        if (fresh.length >= minCount) return fresh;
+        sleep(2);
+    }
+    return fresh;
 }
 
 /**

@@ -92,9 +92,18 @@ export function registerAccountsForTenant(tenantId, registerType = 'phone', coun
             console.log(`[注册服务] 生成的${accountType}(第${attempt}次尝试): ${userName}`);
 
             // 执行注册
+            // 2026-12-04修复：上一次改动曾把finalCountryCode传进phoneRegister的第6个形参位，
+            // 但phoneRegister(userName, data, password, inviteCode, captchaId, deviceOverride,
+            // browserOverride)第6个形参其实是deviceOverride(设备号覆盖值)，不是国家区号——
+            // 区号早已经通过上面generateRandomPhone(finalCountryCode)体现在userName(手机号
+            // 字符串本身)里了，不需要再单独传给phoneRegister。这个手误导致所有走这条路径
+            // 注册的账号deviceId字段被写成了固定的区号字符串(3004=91/3006=880/3007=92等)，
+            // 同租户下所有这样注册出来的账号deviceId其实都相同——如果后端"关联拉黑"的
+            // freezeCategoryType包含设备号维度，拉黑一个账号就可能连带牵连同租户所有其它
+            // 账号。去掉这个多余参数，deviceId恢复默认空字符串(每次注册各自独立，不固定)。
             let response;
             if (registerType === 'phone') {
-                response = phoneRegister(userName, data, password, '', null, finalCountryCode);
+                response = phoneRegister(userName, data, password);
             } else {
                 response = emailRegister(userName, data, password);
             }
