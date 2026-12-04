@@ -116,6 +116,62 @@ export function getVipLevelConfig(adminToken, tenantId) {
 }
 
 /**
+ * 锁定某会员的VIP等级（后台写接口，2026-12-04新增，用来模拟"VIP降级"跨天场景）。
+ * **关键**：锁定不是立即生效的，要**第二天**才会真正把VIP等级数值改成锁定的那一档；
+ * 而且锁定后账号会进入"锁定状态"，必须紧接着调用`unlockVipLevel`解锁，否则账号VIP会被
+ * 永久锁死——之后不管充值/投注多少都不会再变化(这是用户2026-12-04亲自强调的真实业务
+ * 规则，不是猜测)。项目里之前没有这两个接口的封装，签名/random/timestamp由`tenantRequest`
+ * 自动处理，不需要手填。写接口建议传商户自己的adminToken+`forceTenant:true`(集团token
+ * 对写接口是否生效未验证，参考项目里其它写接口反复踩过"token和路由不匹配"的坑)。
+ * @param {string} adminToken
+ * @param {number|string} userId
+ * @param {number} vipLevel 要锁定到的VIP等级
+ * @param {string|number} tenantId
+ * @returns {boolean}
+ */
+export function lockVipLevel(adminToken, userId, vipLevel, tenantId) {
+    try {
+        const resp = tenantRequest('/api/Users/LockVipLevel', { userId: Number(userId), vipLevel: Number(vipLevel) }, {
+            token: adminToken,
+            isDesk: false,
+            tenantId: String(tenantId),
+            forceTenant: true
+        });
+        const ok = !!(resp && resp.msgCode === 0);
+        logger.info(`[${TAG}] 锁定userId=${userId}的VIP到${vipLevel}: ${ok ? '成功' : '失败'}, msgCode=${resp?.msgCode}, msg=${resp?.msg}`);
+        return ok;
+    } catch (error) {
+        logger.error(`[${TAG}] 锁定VIP异常: ${error.message}`);
+        return false;
+    }
+}
+
+/**
+ * 解锁某会员已锁定的VIP等级（后台写接口）。`lockVipLevel`之后**必须**立即调这个，
+ * 不解锁账号VIP会永久锁死。
+ * @param {string} adminToken
+ * @param {number|string} userId
+ * @param {string|number} tenantId
+ * @returns {boolean}
+ */
+export function unlockVipLevel(adminToken, userId, tenantId) {
+    try {
+        const resp = tenantRequest('/api/Users/UnLockVipLevel', { userId: Number(userId) }, {
+            token: adminToken,
+            isDesk: false,
+            tenantId: String(tenantId),
+            forceTenant: true
+        });
+        const ok = !!(resp && resp.msgCode === 0);
+        logger.info(`[${TAG}] 解锁userId=${userId}的VIP: ${ok ? '成功' : '失败'}, msgCode=${resp?.msgCode}, msg=${resp?.msg}`);
+        return ok;
+    } catch (error) {
+        logger.error(`[${TAG}] 解锁VIP异常: ${error.message}`);
+        return false;
+    }
+}
+
+/**
  * 精确下一注，名义投注额尽量贴近`targetWager`，不用随机金额/倍数。
  * 2026-12-03踩坑教训：最早用`betRun()`补打码量，它自己随机挑投注额(20/50/100)×倍数
  * (10/20/50)，最高单次能冲到5000——给`vipInsufficient`(3006,目标VIP1,打码量门槛只要100)
