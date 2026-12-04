@@ -255,13 +255,13 @@ function stageDay2(adminToken) {
     for (const role of ['routeUpgradeNoResign', 'routeUpgradeResign', 'routeVip0Control']) {
         const acct = getAccount(role);
         if (!acct) continue;
-        group(`T-ROUTE-05: ${role} 第2天先请求新类型免费签到应失败(老类型周期还没结束)`, () => {
+        group(`T-ROUTE-05: ${role} 第2天VIP达标后请求新类型免费签到应成功(用户2026-12-04确认：VIP达标后下一次签到自动切新类型，设计如此非bug)`, () => {
             const vip = getUserVipInfo(freshToken(acct));
             const data = getWeeklyCheckInData(freshToken(acct));
             logger.info(`[T-ROUTE-05] ${role} VIP=${vip?.level} 新类型GetData: ${msgOf(data)}, todayIndex=${data.data?.todayIndex}`);
             const sign = weeklyCheckIn(freshToken(acct));
             logger.info(`[T-ROUTE-05] ${role} 新类型WeeklyCheckIn: ${msgOf(sign)}`);
-            check(sign, { [`T-ROUTE-05 ${role} 第2天新类型免费签到应失败(成功=老类型周期未结束就被切到新类型)`]: (r) => r.success === false });
+            check(sign, { [`T-ROUTE-05 ${role} VIP达标后第2天新类型免费签到应成功(设计如此)`]: (r) => r.success === true });
 
             // 观察老类型第2天还能不能继续(账号VIP已变，周期是否锁定在100013)，只记录不断言
             if (day2Cfg && recharge(acct, adminToken, day2Cfg.rechargeAmount, `${role}-day2`)) {

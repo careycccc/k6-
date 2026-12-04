@@ -1,0 +1,4 @@
+{"role":"routeVip0Control","nameCn":"新老类型分配-VIP0对照账号","tenantId":"3004","account":"915566001567","password":"qwer1234","userId":171769,"createdAt":"2026-12-04T07:49:27.795Z"}
+{"role":"routeUpgradeResign","nameCn":"新老类型分配-第1天升VIP6后补签账号","tenantId":"3004","account":"919570019378","password":"qwer1234","userId":171770,"createdAt":"2026-12-04T07:49:31.925Z"}
+{"role":"routeUpgradeNoResign","nameCn":"新老类型分配-第1天升VIP6只读账号(留给第2天/下周期)","tenantId":"3004","account":"918574025529","password":"qwer1234","userId":171771,"createdAt":"2026-12-04T07:49:35.998Z"}
+{"role":"premiumOutOfRange","nameCn":"D10-VIP6以下领新类型充值加赠账号","tenantId":"3004","account":"914578039501","password":"qwer1234","userId":171772,"createdAt":"2026-12-04T07:49:39.972Z"}
