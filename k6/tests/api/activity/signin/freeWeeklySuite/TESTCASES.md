@@ -946,12 +946,12 @@ pinBelowLevel就报警"的检测，不会再像第一次那样悄悄放过。用
 | **Q9答案**：每日签到/累计签到/充值加赠/补签4类奖励的账变`type`全部是`DailyCheckInReward` | ✅ 已回答 |
 | 记录表同一天出现100016(新类型)+100013(老类型) | 事后查明100013那条`receiveTime:0`(系统自动占位，从未真正发放)，手动补领返回`msgCode:7063 "The activity gift pack has expired"`——**占位记录，不是重复发奖**，不算bug复现。脚本已改`checkOneActivityPerDay`只统计`receiveTime>0`的记录 |
 
-**R-GAME 补签"指定游戏"反例**（3004，账号171758）
+**R-GAME 补签"指定游戏"反例**（3004，账号171763，首次账号171758因下注基础设施问题被换掉重跑）
 
 | 断言 | 结果 |
 |---|---|
 | 只在非指定游戏WinGo_1M下注，补签投注进度不涨、补签失败 | ✅ 反例成立 |
-| 正向对照：在指定游戏WinGo_30S下注后投注进度应达标、补签应成功 | ❌ **未能验证**——WinGo_30S下注本身因"期号不存在"失败(基础设施问题，不是业务逻辑bug)。后来给`vipProgressHelper.ensureTurnoverByBetting`加了下注重试(3次/5s)，但这个账号没重跑，正向对照结论暂缺，待后续补跑 |
+| 正向对照：在指定游戏WinGo_30S下注后投注进度应达标、补签应成功 | ✅ **12-04补跑通过**。首次(账号171758)因WinGo_30S下注遇"The issue number does not exist"(拿期号到真正发起下注请求之间的网络延迟撞上了WinGo_30S每30秒一期的切换窗口)失败；给`betOnGame`加了"每次重试都重新拿最新期号"的重试逻辑(3次)后换新账号重跑，5项check全过 |
 
 **R-REV 反向类型切换：当天签新类型后升出范围进老类型**（3004，账号171759）
 
@@ -985,3 +985,5 @@ pinBelowLevel就报警"的检测，不会再像第一次那样悄悄放过。用
    `registerPhoneAccount`的脚本，不止本套件**。
 2. `riskScenariosVerify.js`的`checkOneActivityPerDay`——改为只统计`receiveTime>0`(真实已发放)的
    记录判断"同一天是否命中多个活动"，排除系统自动生成的占位记录。
+3. `riskScenariosVerify.js`的`betOnGame`——加3次重试，每次重新拿最新期号再下注，解决偶发
+   "The issue number does not exist"(拿期号到真正下注之间的延迟撞上WinGo_30S期号切换)。

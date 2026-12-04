@@ -1,4 +1,4 @@
 {"role":"riskConcurrent","nameCn":"并发签到领奖+账变核对账号","tenantId":"3004","account":"913101004074","password":"qwer1234","userId":171757,"sourceActual":"new","createdAt":"2026-12-03T13:05:03.397Z"}
-{"role":"riskResignGameScope","nameCn":"补签指定游戏反例账号","tenantId":"3004","account":"913244015121","password":"qwer1234","userId":171758,"sourceActual":"new","createdAt":"2026-12-03T13:07:25.077Z"}
+{"role":"riskResignGameScope","nameCn":"补签指定游戏反例账号","tenantId":"3004","account":"919810009550","password":"qwer1234","userId":171763,"sourceActual":"new","createdAt":"2026-12-04T04:50:11.857Z"}
 {"role":"riskReverseSwitch","nameCn":"新类型升出范围进入老类型账号","tenantId":"3004","account":"913538021427","password":"qwer1234","userId":171759,"sourceActual":"new","createdAt":"2026-12-03T13:12:19.082Z"}
 {"role":"riskBlacklisted","nameCn":"关联拉黑会员账号","tenantId":"3004","account":"913760039254","password":"qwer1234","userId":171760,"sourceActual":"new","createdAt":"2026-12-03T13:16:01.356Z"}
