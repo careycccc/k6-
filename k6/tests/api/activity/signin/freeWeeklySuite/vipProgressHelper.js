@@ -26,6 +26,7 @@
  * 查到的`betCode`判断是否需要额外下注，`betCode=0`的商户/等级不会被强制多下注。
  */
 
+import { sleep } from 'k6';
 import { httpClient } from '../../../../../libs/http/client.js';
 import { logger } from '../../../../../libs/utils/logger.js';
 import { getTimeRandom } from '../../../../utils/utils.js';
@@ -192,9 +193,13 @@ function ensureTurnoverByBetting(userToken, targetTurnover, label, turnoverCeili
         logger.info(`[${TAG}] ${label} 本次下注额${targetWager}(目标打码量${targetTurnover}，无上限限制)`);
     }
 
-    const betResult = placeSingleControlledBet(userToken, targetWager);
-    if (betResult && betResult.amount) {
-        return { success: true, wagered: betResult.amount };
+    // 刚充值完余额可能还没到账(3006 LocalUSDT实测：充值成功后立即下注失败)，失败隔5秒重试
+    for (let attempt = 1; attempt <= 3; attempt++) {
+        const betResult = placeSingleControlledBet(userToken, targetWager);
+        if (betResult && betResult.amount) {
+            return { success: true, wagered: betResult.amount };
+        }
+        if (attempt < 3) sleep(5);
     }
     logger.warn(`[${TAG}] ${label} 精确下注失败，打码量可能没凑够`);
     return { success: false, wagered: 0 };
