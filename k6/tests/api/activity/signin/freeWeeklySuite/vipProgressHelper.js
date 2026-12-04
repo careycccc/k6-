@@ -121,21 +121,23 @@ export function getVipLevelConfig(adminToken, tenantId) {
  * 而且锁定后账号会进入"锁定状态"，必须紧接着调用`unlockVipLevel`解锁，否则账号VIP会被
  * 永久锁死——之后不管充值/投注多少都不会再变化(这是用户2026-12-04亲自强调的真实业务
  * 规则，不是猜测)。项目里之前没有这两个接口的封装，签名/random/timestamp由`tenantRequest`
- * 自动处理，不需要手填。写接口建议传商户自己的adminToken+`forceTenant:true`(集团token
- * 对写接口是否生效未验证，参考项目里其它写接口反复踩过"token和路由不匹配"的坑)。
+ * 自动处理，不需要手填。默认`forceTenant=false`走集团路由(和`ensureVipLevel`/`hybridRecharge`
+ * 的默认值保持一致——项目惯例"所有后台都走集团"，不要假设写接口需要商户自己账号)，如果
+ * 实测报"Account type does not match"之类的路由错误，再改传`forceTenant:true`用商户token重试。
  * @param {string} adminToken
  * @param {number|string} userId
  * @param {number} vipLevel 要锁定到的VIP等级
  * @param {string|number} tenantId
+ * @param {boolean} [forceTenant=false]
  * @returns {boolean}
  */
-export function lockVipLevel(adminToken, userId, vipLevel, tenantId) {
+export function lockVipLevel(adminToken, userId, vipLevel, tenantId, forceTenant = false) {
     try {
         const resp = tenantRequest('/api/Users/LockVipLevel', { userId: Number(userId), vipLevel: Number(vipLevel) }, {
             token: adminToken,
             isDesk: false,
             tenantId: String(tenantId),
-            forceTenant: true
+            forceTenant
         });
         const ok = !!(resp && resp.msgCode === 0);
         logger.info(`[${TAG}] 锁定userId=${userId}的VIP到${vipLevel}: ${ok ? '成功' : '失败'}, msgCode=${resp?.msgCode}, msg=${resp?.msg}`);
@@ -152,15 +154,16 @@ export function lockVipLevel(adminToken, userId, vipLevel, tenantId) {
  * @param {string} adminToken
  * @param {number|string} userId
  * @param {string|number} tenantId
+ * @param {boolean} [forceTenant=false]
  * @returns {boolean}
  */
-export function unlockVipLevel(adminToken, userId, tenantId) {
+export function unlockVipLevel(adminToken, userId, tenantId, forceTenant = false) {
     try {
         const resp = tenantRequest('/api/Users/UnLockVipLevel', { userId: Number(userId) }, {
             token: adminToken,
             isDesk: false,
             tenantId: String(tenantId),
-            forceTenant: true
+            forceTenant
         });
         const ok = !!(resp && resp.msgCode === 0);
         logger.info(`[${TAG}] 解锁userId=${userId}的VIP: ${ok ? '成功' : '失败'}, msgCode=${resp?.msgCode}, msg=${resp?.msg}`);
