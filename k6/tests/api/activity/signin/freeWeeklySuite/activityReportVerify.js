@@ -17,18 +17,27 @@
  *
  * 2026-12-05用内置浏览器找到报表页面的官方tooltip + 实测数据反推确认的另外3个通用字段(新老类型
  * 都有，之前完全没验证，见sumReportRows函数注释里的完整推导过程)：
- *   - 触达人数(reachCount)：无官方tooltip说明，现有数据源无法验证，只做观察。
+ *   - 触达人数(reachCount)：无官方tooltip说明，**绝对值**现有数据源无法验证，只做观察。
  *   - 参与人数(participationCount)：官方释义="当日点过签到/补签/领取按钮的人数(不论成败)"——"点击
- *     但失败"不会落在"奖励领取记录"明细表里，现有数据源无法验证，只做观察。
+ *     但失败"不会落在"奖励领取记录"明细表里，**绝对值**现有数据源无法验证；只断言了一个逻辑下界
+ *     (参与人数不应小于"确定完成了签到/补签的去重人数"，这个关系必然成立，因为完成动作的人必然
+ *     点击过按钮)。
  *   - 完成人数(completionCount)：官方释义写的是"当日领到任意一项奖励的人数"，但实测发现真实口径
  *     更严格——**只领了milestone/premium、当天没有签到/补签动作的用户不算完成**。已用新类型活动
  *     两天真实数据验证，一天完全吻合、一天有1人边界误差未查明根因，因此只对新类型活动做"完成人数
  *     落在[仅签到补签去重数,任意奖励去重数]区间"的断言，不做精确相等断言；老类型活动这几个字段的
  *     真实口径明显更复杂(疑似涉及"周期累计"而非"当日新增")，不在本轮调研范围内，继续只做观察。
  *
+ * **2026-12-05用户质疑后的重要澄清**：脚本里`logRateFormulasObservationOnly`打印的"比率公式"
+ * 对比(reachRate≈reachCount/loginCount等)**不是业务验证**，分子分母结果全部来自报表接口自身
+ * 同一条记录，查不出reachCount/participationCount本身统计得对不对，只是打观察日志，早先一度把
+ * 这个当作check()断言是过度表述，已改正。触达/参与人数的**绝对值**到目前为止确实没有被验证过，
+ * 这是数据源客观限制(需要登录日志/接口调用日志这类独立数据源才有可能验证)，如实说明，不要被
+ * "已断言下界"或"比率公式自洽"这类措辞误导成"已经验证了"。
+ *
  * 用法(只需要商户ID+时间范围，脚本自动发现该商户下全部签到活动，不需要手动传activityId)：
  *   k6 run -e TENANT_ID=3004 -e START_DATE=2026-12-03 -e END_DATE=2026-12-05 activityReportVerify.js
- *   不传START_DATE/END_DATE时默认只核对"今天"。
+ *   不传START_DATE/END_DATE时默认核对"昨天"(报表至少T+1生成，核对"今天"永远查不到任何报表数据)。
  */
 
 import { check, group } from 'k6';
@@ -244,12 +253,19 @@ function sumReportRows(rows) {
 const RATE_EPSILON = 0.5; // 百分比容忍(报表后端四舍五入到小数点后2位，这里留一点余量)
 
 /**
- * SW-H08：核对reachRate/participationRate/completionRate三个比率的计算公式本身是否正确。
- * 虽然reachCount/participationCount绝对值无法验证，但分子/分母都来自报表接口自身返回的其它
- * 字段，比率公式对不对完全可以断言——能抓出"比率用错了分母"这类bug。
+ * 2026-12-05用户质疑后纠正：这里**不是业务验证**，只是报表接口自身返回的reachCount/loginCount/
+ * reachRate(以及participationCount/completionCount和对应rate)这几个字段之间的算术自洽性检查——
+ * 分子、分母、结果全部来自`GetDailyCheckInTotalReport`接口的**同一条**JSON记录，没有引入任何
+ * 独立于报表接口本身的数据源。换句话说：如果reachCount本身统计错了(比如统计范围/VIP匹配逻辑有
+ * bug，多算或少算了一批会员)，但reachRate是后端用这个同一个(错误的)reachCount自洽算出来存库/
+ * 渲染的，这里的等式照样成立——这个检查只能抓"存库或渲染时除法用错了分子分母"这种最低级的错误，
+ * **完全无法验证reachCount/participationCount/completionCount这些绝对值是否正确反映了业务
+ * 事实**。之前把这个当作SW-H08的"断言"是过度表述，已降级为纯观察日志，不再用check()伪装成验证。
+ * 触达人数/参与人数的绝对值到目前为止没有、也没办法用现有数据源验证——除非能找到"登录日志"或
+ * "接口调用日志(含失败请求)"这类独立于"奖励领取记录"明细表之外的数据源。
  */
-function verifyRateFormulas(dayLabel, actual) {
-    if (actual.loginCount === undefined || actual.reachRate === undefined) return; // 老类型/缺字段时不断言
+function logRateFormulasObservationOnly(dayLabel, actual) {
+    if (actual.loginCount === undefined || actual.reachRate === undefined) return; // 老类型/缺字段时跳过
     const reachRateActual = parseFloat(actual.reachRate);
     const participationRateActual = parseFloat(actual.participationRate);
     const completionRateActual = parseFloat(actual.completionRate);
@@ -257,11 +273,12 @@ function verifyRateFormulas(dayLabel, actual) {
     const participationRateExpected = actual.reachCount > 0 ? (actual.participationCount / actual.reachCount) * 100 : 0;
     const completionRateExpected = actual.participationCount > 0 ? (actual.completionCount / actual.participationCount) * 100 : 0;
 
-    check(null, {
-        [`${dayLabel} 触达率=触达人数/登录人数(SW-H08)`]: () => Math.abs(reachRateActual - reachRateExpected) < RATE_EPSILON,
-        [`${dayLabel} 参与率=参与人数/触达人数(SW-H08)`]: () => Math.abs(participationRateActual - participationRateExpected) < RATE_EPSILON,
-        [`${dayLabel} 完成率=完成人数/参与人数(SW-H08,非官方文案写的/触达人数)`]: () => Math.abs(completionRateActual - completionRateExpected) < RATE_EPSILON
-    });
+    logger.info(
+        `[ActivityReportVerify] ${dayLabel} [仅观察,非业务验证] 报表内部字段自洽性: ` +
+        `reachRate ${reachRateActual}% vs reach/login算出${reachRateExpected.toFixed(2)}%(偏差${Math.abs(reachRateActual - reachRateExpected) < RATE_EPSILON ? '正常' : '异常'}); ` +
+        `participationRate ${participationRateActual}% vs participation/reach算出${participationRateExpected.toFixed(2)}%; ` +
+        `completionRate ${completionRateActual}% vs completion/participation算出${completionRateExpected.toFixed(2)}%`
+    );
 }
 
 function verifyActivity(adminToken, activity, recordsByActivity, effectiveEndDate) {
@@ -332,13 +349,15 @@ function verifyActivity(adminToken, activity, recordsByActivity, effectiveEndDat
                     a.participationCount >= expected.checkInOrResignUserCount
             });
 
-            // SW-H08：触达率/参与率/完成率三个比率公式本身可以断言(见sumReportRows注释里的公式推导)
-            verifyRateFormulas(dayLabel, actual);
+            // 2026-12-05纠正：这不是SW-H08的有效验证，只是报表接口自身字段的算术自洽性观察
+            // (分子分母同源，查不出reachCount/participationCount本身统计得对不对，见函数注释)
+            logRateFormulasObservationOnly(dayLabel, actual);
 
-            // 触达人数/参与人数绝对值——现有"奖励领取记录"数据源无法提供期望值，只能记录观察
+            // 触达人数/参与人数绝对值——现有"奖励领取记录"数据源无法提供期望值，只能记录观察，
+            // 这两个字段的SW-H08仍未被真正验证(除下界断言外)，如实告知，不夸大
             logger.info(
-                `[ActivityReportVerify] ${dayLabel} 触达=${actual.reachCount}(绝对值无法验证,无数据源), ` +
-                `参与=${actual.participationCount}(绝对值无法验证,含点击失败场景；已断言下界+比率公式), ` +
+                `[ActivityReportVerify] ${dayLabel} 触达=${actual.reachCount}(绝对值未验证,无独立数据源), ` +
+                `参与=${actual.participationCount}(绝对值未验证,只断言了下界≥${expected.checkInOrResignUserCount}), ` +
                 `完成=${actual.completionCount}∈[${expected.checkInOrResignUserCount},${expected.anyRewardUserCount}](SW-H09,已断言)`
             );
         }
