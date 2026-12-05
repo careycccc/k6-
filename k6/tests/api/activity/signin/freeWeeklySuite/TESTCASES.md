@@ -1112,6 +1112,46 @@ pinBelowLevel就报警"的检测，不会再像第一次那样悄悄放过。用
 
 **⏳明日(2026-12-06,Day4/周日)待办清单**：
 1. 3003商户真正的`-e STAGE=day3`(SW-G17，验证"关闭次日"老会员是否仍能正常签到——这才是今天因为排期顺延真正要验证的点)。
-2. `vip6Boundary`账号(912026110600,userId=170139)冻结问题的处理结果，视情况重新验证day6(需要先弄清楚冻结原因)。
+2. ~~`vip6Boundary`账号(912026110600,userId=170139)冻结问题~~ 已解决，见10.8节——用户已手动解冻，day6断言重新验证通过(`msgCode=7122 VIP level too low`，`checks_succeeded 100%`)，不再是假阳性。
 3. `resignByRecharge`账号(171743)那条12-03历史脏数据的细节核实。
 4. 继续用`dailyRoutineAdvance.js`推进3004/3006/3007的常规签到(Day4覆盖用例：C09最高档触发、累计签满7天)。
+
+### 10.8 2026-12-05 用户质疑"其他账号去哪了"排查结果 + 全勤账号补签day1/day2
+
+**用户原话**："补day1和day2吧，关键是还有一个问题，你确定你严格按照测试用例进行执行了，为什么今天3004执行的账号就一个131412只是进行了签到，其他的账号去了哪里？还是用例设计有缺陷导致的"
+
+**排查结论：不是用例设计缺陷，是两层执行缺口叠加，用例矩阵本身的角色分工是合理的。**
+
+**1）"其他账号去哪了"——其实都跑了，只是全部报`VIP level too low`失败**
+
+`dailyRoutineAdvance.js`当天确实把`resignByBet`/`resignOverLimit`/`premiumAllTiers`/`resignByRecharge`这4个账号也推进了一遍，日志里都有记录(不是漏跑)。只是它们`targetVipLevel=6`，而100016的day6门槛是VIP10，全部因VIP不够而签到失败——这个失败本身**符合预期**(VIP6确实够不着VIP10)。这几个账号的核心验证点(补签消耗/充值加赠规则本身)已经在Day1~Day4完成，用例原本就没打算让它们撑到day6/day7(那是`fullAttendance`/`vip6Boundary`专门的职责)。
+
+**2）但深挖`days[]`后，发现一个真正的执行缺口**：查这4个账号+`vip6Boundary`的`days[]`，**day5(对应2026-12-04)的门槛统一是`vipLevel=0`**——跟VIP10的`fullAttendance`账号自己的day5门槛完全一样。也就是说day5那天**不管VIP多高多低都该能免费正常签到**，但因为"2026-12-04当天完全没有执行任何每日推进脚本"，这5个账号全部白白错过了这个窗口。今天(day6)它们VIP6签不了是正常的，但这掩盖了"day5被浪费"这个真正该被关注的问题。
+
+副产品发现：`days[]`里出现了一个新状态码`status=5`(此前只记录过`0/1/3/4`)，和`remainTimes=0`(补签次数已耗尽)的账号完全对应——`resignOverLimit`/`resignByRecharge`的day3/day5都是`status=5`，其余`remainTimes>0`的账号对应天是`status=4`。推断`status=5`="已过未签+补签次数已耗尽，不能再补"，区别于`status=4`="已过未签+还能补"。
+
+**3）全勤账号(`fullAttendance`,userId=131412)自己的真实缺口，比"day1和day2"更大——是day1/day2/day3/day5共4天**：
+
+| day | 对应日期 | 补签前状态 |
+|---|---|---|
+| day1 | 2026-11-30(周一) | 未签(status=4) |
+| day2 | 2026-12-01(周二) | 未签(status=4) |
+| day3 | 2026-12-02(周三) | 未签(status=4) |
+| day4 | 2026-12-03(周四) | 已签 ✓ |
+| day5 | 2026-12-04(周五) | 未签(status=4) |
+| day6 | 2026-12-05(周六,今天) | 已签 ✓ |
+
+这个账号的`createdAt`是`2026-12-03T10:04:45`——**它本来就是周四才造的号**，day1/2/3那三天它压根不存在，根本不可能"全勤"。这正好回答了用户之前问的"这个功能是周三提测上来的，为什么找不到一个从周三签到到今天的呢，是用例没设计还是什么原因"——**答案：是造数脚本把"全勤"角色账号造晚了**，活动周期从周一(day1)就开始计算，但这个角色应该在活动刚上线那天就造出来、开始签到，不应该等到周四(day4)才造号；day3→day4这一天没有真正的执行缺口(账号确实不存在)，day5才是纯粹的执行疏漏(账号已存在、VIP也够，但没人去操作)。
+
+**4）已执行：给`fullAttendance`补day1+day2**（`resign.remainTimes=2`，4天缺口最多只能补2天，day3/day5留空补不了）：
+- 充值500 → `WeeklyReSign(dayIndex=1)` → 成功(`msgCode=0`)，记录表新增`dayIndex=1 rewardSource=2(补签) receiveAmount=11 checkInDate=2026-12-05`
+- 再充值500 → `WeeklyReSign(dayIndex=2)` → 成功，记录表新增`dayIndex=2 rewardSource=2(补签) receiveAmount=31 checkInDate=2026-12-05`
+- `resign.remainTimes`从2变成0(本周补签次数已耗尽，`day3`/`day5`永久补不回来了)
+- **细节**：补签记录的`checkInDate`记的是**发起补签请求当天的日期**(2026-12-05)，不是"被补的那一天"的日期(2026-11-30/12-01)——跟`checkRecordTable`里按`checkInDate`分组判断脏数据的逻辑不冲突(这几条`checkInDate`相同但`activityId`都是同一个100016)，但如果以后要按"被补的是哪一天"去核对报表，不能直接拿`checkInDate`字段，要用`dayIndex`。
+- **意外发现**：这次补签过程中(充值累计到1000)，记录表里同时多出2条`rewardSource=4`(充值加赠premium)的记录(`receiveAmount=19`/`16`)，没有显式调用`ClaimWeeklyReward`——说明`WeeklyReSign`接口在满足充值档位条件时会顺带自动发放premium加赠，不需要单独领取，这跟此前"premium需要主动Claim"的认知不完全一致，后续涉及premium的验证要留意这一点。
+
+**5）脚本修正**：`dailyRoutineAdvance.js`新增`VIP6_CAPPED_ROLES`判断，对`resignByBet`/`resignOverLimit`/`premiumAllTiers`/`resignByRecharge`这4个账号因VIP门槛导致的"VIP level too low"失败，额外打印一行`⚪ 预期内结果`说明，和真正的异常失败区分开，避免再造成"看起来像是执行遗漏"的误解。
+
+**6）`vip6Boundary`day6断言重新验证**：用户已手动解冻账号，重跑后登录成功，`尝试今日签到: success=false, msgCode=7122, msg=VIP level too low`，`checks_succeeded 100% (1/1)`——**这次是真正的VIP10门槛生效，不再是登录失败的假阳性**。
+
+**7）尚未处理（留给用户决定，脚本不擅自执行）**：`resignByBet`(remainTimes=1)/`premiumAllTiers`(remainTimes=2)/`vip6Boundary`(remainTimes=2)理论上也可以用补签拿回各自的day5，但补签会消耗它们各自"次数验证"场景后续可能还需要的剩余次数，是否要补、怎么分配，建议由用户决定。

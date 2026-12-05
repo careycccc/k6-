@@ -11,6 +11,22 @@
  * 3003的closeTimingOldMember已经在freeWeeklySigninVerify3003.js的day1/2/3分支里处理，
  * 本脚本不重复。
  *
+ * **2026-12-05重要澄清（用户质疑"为什么只有fullAttendance签到成功"后排查确认）**：
+ * `resignByBet`/`resignOverLimit`/`premiumAllTiers`/`resignByRecharge`这4个账号
+ * `targetVipLevel`只做到VIP6，100016的day6门槛是VIP10——它们今天推进时报
+ * "VIP level too low"是**VIP门槛限制导致的预期内结果**，脚本确实每天都在尝试推进它们
+ * (不是被漏跑)，不代表用例设计有缺陷。这4个账号的核心验证点(补签/充值加赠规则本身)
+ * 在Day1~Day4已经完成，不需要像`fullAttendance`/`vip6Boundary`那样硬撑到day6/day7。
+ *
+ * 但排查过程中发现了一个**真正的执行缺口**：查这5个账号(含vip6Boundary)的`days[]`，
+ * day5(对应2026-12-04)的门槛统一是`vipLevel=0`——不管VIP多高都该能免费正常签到，
+ * 但因为"2026-12-04当天完全没有执行任何每日推进"，这5个账号全部白白错过了这个窗口。
+ * `resignOverLimit`/`resignByRecharge`的`resign.remainTimes`已经是0(之前验证"补签次数
+ * 超限"场景时正常耗尽)，day5这一天已经永久补不回来了；`resignByBet`(remainTimes=1)/
+ * `premiumAllTiers`(remainTimes=2)/`vip6Boundary`(remainTimes=2)理论上还能选择性地
+ * 用补签补回day5，但是否要补、会不会影响这几个账号各自定位的"次数验证"后续走向，
+ * 留给人工决定，本脚本不擅自执行。
+ *
  * 用法：
  *   k6 run -e TENANT_ID=3004 dailyRoutineAdvance.js
  *   k6 run -e TENANT_ID=3006 dailyRoutineAdvance.js
@@ -55,6 +71,11 @@ function checkRecordTable(adminToken, userId, label) {
     return list;
 }
 
+// 这几个账号targetVipLevel只做到VIP6，100016的day6/day7门槛是VIP10/12——它们在day6起
+// 推进必然报"VIP level too low"，这是VIP门槛限制导致的预期内结果，不是脚本漏跑/用例缺陷
+// (2026-12-05用户质疑后排查确认，见文件头部说明)。
+const VIP6_CAPPED_ROLES = new Set(['resignByBet', 'resignOverLimit', 'premiumAllTiers', 'resignByRecharge']);
+
 function advanceAccount(acct, premiumClaimRule, adminToken, label) {
     const token = loginByPasswordRetry(acct.account, acct.password);
     if (!token) {
@@ -64,6 +85,10 @@ function advanceAccount(acct, premiumClaimRule, adminToken, label) {
     const before = getWeeklyCheckInData(token);
     logger.info(`[${label}] 推进前GetData: ${msgOf(before)}, todayIndex=${before.data?.todayIndex}`);
     const routine = runDailyRoutine(token, premiumClaimRule, label);
+    const vipTooLow = (routine?.errors || []).some((e) => /VIP level too low/i.test(e));
+    if (vipTooLow && VIP6_CAPPED_ROLES.has(acct.role)) {
+        logger.info(`[${label}] ⚪ 预期内结果：该角色targetVipLevel=6，今天门槛更高，签不了是VIP限制导致，非异常`);
+    }
     logger.info(`[${label}] runDailyRoutine完成: signedToday=${routine?.signedToday}, milestonesClaimed=${JSON.stringify(routine?.milestonesClaimed)}, premiumsClaimed=${JSON.stringify(routine?.premiumsClaimed)}, errors=${JSON.stringify(routine?.errors)}`);
     checkRecordTable(adminToken, acct.userId, label);
 }
