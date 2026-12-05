@@ -1115,6 +1115,7 @@ pinBelowLevel就报警"的检测，不会再像第一次那样悄悄放过。用
 2. ~~`vip6Boundary`账号(912026110600,userId=170139)冻结问题~~ 已解决，见10.8节——用户已手动解冻，day6断言重新验证通过(`msgCode=7122 VIP level too low`，`checks_succeeded 100%`)，不再是假阳性。
 3. `resignByRecharge`账号(171743)那条12-03历史脏数据的细节核实。
 4. 继续用`dailyRoutineAdvance.js`推进3004/3006/3007的常规签到(Day4覆盖用例：C09最高档触发、累计签满7天)。
+5. **运行`k6 run -e TENANT_ID=3004 -e STAGE=verify expiredForfeitVerify.js`**，验证`expiredForfeit`账号今天(12-05)充值达标但故意不领的300/500两档premium，是否真的因为过期而领不到了(见10.8b节)。
 
 ### 10.8 2026-12-05 用户质疑"其他账号去哪了"排查结果 + 全勤账号补签day1/day2
 
@@ -1148,7 +1149,7 @@ pinBelowLevel就报警"的检测，不会再像第一次那样悄悄放过。用
 - 再充值500 → `WeeklyReSign(dayIndex=2)` → 成功，记录表新增`dayIndex=2 rewardSource=2(补签) receiveAmount=31 checkInDate=2026-12-05`
 - `resign.remainTimes`从2变成0(本周补签次数已耗尽，`day3`/`day5`永久补不回来了)
 - **细节**：补签记录的`checkInDate`记的是**发起补签请求当天的日期**(2026-12-05)，不是"被补的那一天"的日期(2026-11-30/12-01)——跟`checkRecordTable`里按`checkInDate`分组判断脏数据的逻辑不冲突(这几条`checkInDate`相同但`activityId`都是同一个100016)，但如果以后要按"被补的是哪一天"去核对报表，不能直接拿`checkInDate`字段，要用`dayIndex`。
-- **意外发现**：这次补签过程中(充值累计到1000)，记录表里同时多出2条`rewardSource=4`(充值加赠premium)的记录(`receiveAmount=19`/`16`)，没有显式调用`ClaimWeeklyReward`——说明`WeeklyReSign`接口在满足充值档位条件时会顺带自动发放premium加赠，不需要单独领取，这跟此前"premium需要主动Claim"的认知不完全一致，后续涉及premium的验证要留意这一点。
+- **⚠️2026-12-05后续更正**：当时在这里记录的"意外发现：`WeeklyReSign`会顺带自动发放premium，不需要单独领取"**是误判，已撤回**。真实原因是：补完day1/day2后，为了验证`vip6Boundary`解冻情况又紧接着重跑了一次`dailyRoutineAdvance.js`，这次重跑内部对`fullAttendance`调用了`runDailyRoutine`（含`ClaimWeeklyReward`逻辑），是它真正领取了300/500/1000三档，跟补签动作本身毫无关系。充值达标只会让`premiumTiers`里对应档位变成`status:1`(待领取)，**不会自动生成记录表条目/发放到账，必须显式调用`ClaimWeeklyReward`才会真正领取**。详见下方"10.8b"。
 
 **5）脚本修正**：`dailyRoutineAdvance.js`新增`VIP6_CAPPED_ROLES`判断，对`resignByBet`/`resignOverLimit`/`premiumAllTiers`/`resignByRecharge`这4个账号因VIP门槛导致的"VIP level too low"失败，额外打印一行`⚪ 预期内结果`说明，和真正的异常失败区分开，避免再造成"看起来像是执行遗漏"的误解。
 
@@ -1163,3 +1164,22 @@ pinBelowLevel就报警"的检测，不会再像第一次那样悄悄放过。用
 | vip6Boundary(170139) | 2 | 1(还剩1次) |
 
 至此，`fullAttendance`/`resignByBet`/`premiumAllTiers`/`resignByRecharge`/`vip6Boundary`这5个账号的day5缺口全部已知处理完毕（`resignByRecharge`因`remainTimes`在本轮排查前就已是0，day5永久补不回来，是唯一留下的缺口，这是它自身"补签次数超限"验证场景正常耗尽的结果，不需要额外处理）。`vip6Boundary`补day5不影响它day6门槛断言的有效性(day5/day6是两个独立的dayIndex)。
+
+### 10.8b 2026-12-05 用户发现"充值加赠奖励大量待领取未领"+排查+埋点明日过期验证
+
+**用户看后台"奖励领取记录"报表截图后质疑**："这个充值加赠奖励为什么都不领取呢，像这种可以充值加赠奖励的至少要领取1-2次吧"，并要求测试过期规则："新类型的每日签到不会自动发放，只有手动领取，如果今天满足条件了不领取，明天就领取不了，这一点你可以测试一下，找一个昨天和今天都有奖励的账号，然后通过接口领取一下昨天的奖励"。
+
+**1）根因确认**：截图里`170139`(vip6Boundary)/`137409`(premiumAllTiers)/`171235`(resignByBet)这几个账号的"当日充值≥300/500"记录全部"待领取"——是10.8节第7步"补day5"用的临时脚本`_tmpResignDay5ThreeAccounts.js`的疏漏：**只调了`hybridRecharge`+`weeklyReSign`，完全没有调用`claimWeeklyReward`**。充值达标只会让`premiumTiers`里的`status`变成1(待领取)，不会自动发放，这一点和用户说的业务规则完全吻合。
+
+**2）已补领**：对这4个账号(含`fullAttendance`核对)调用`runDailyRoutine`补领，`resignByBet`成功领到milestone3天档+300/500两档premium，`vip6Boundary`/`premiumAllTiers`成功领到300/500两档。
+
+**3）排查过程中一度怀疑的"假成功"已排除**：补领后立即查记录表，500档显示`receiveMode:0,receiveTime:0`(像是没领到)，一度怀疑`ClaimWeeklyReward`接口"返回成功但未落库"。几分钟后单独重新调用一次`claimWeeklyReward(PREMIUM,500)`，返回`msgCode=7112"The reward has been claimed"`(已经领过)，记录表此时也正确显示`receiveMode:2`——**证实只是记录表查询存在几秒到几十秒的同步延迟，不是接口bug**，跟项目里已知的"VIP/todayRecharge写入后查询有延迟"是同一类特性，以后查记录表确认领取结果不能紧跟在claim调用后立即查。
+
+**4）副产品：两个新状态码的实测确认**：
+- `days[].status=2`：**"今天，但账号VIP不达标，不能操作"**——`vip6Boundary`/`resignByBet`等VIP6账号的day6(门槛VIP10)全部是这个值，区别于`status=1`("今天，VIP达标，可签")。
+- `days[].status=5`：已在10.8节确认，"已过未签+补签次数已耗尽，不能再补"，区别于`status=4`。
+- 项目代码`DAY_STATUS`常量目前只定义了0/1/3/4，需要补充2/5两个值（本次先记录实测含义，代码常量定义留待下次一并补充，不在本轮改动范围内）。
+
+**5）排查`resignOverLimit`(171748)/`resignByRecharge`(171743)——没有发现历史"未领取"素材**：两个账号12-03那天的全部milestone/premium记录都已经是`receiveMode:2`(已领)，之前10.7节记录的"resignByRecharge历史脏数据"这次没有核实到（这次`dumpRecordTable`没打印`activityId`字段，仍待后续专门核对）。
+
+**6）用户要求的"过期作废"验证——已埋点，验证结果要等明天**：新建正式脚本`expiredForfeitVerify.js`（两阶段`STAGE=seed`/`STAGE=verify`，专用`expiredForfeit`账号——它本来就是"某天充值达标后故意不领，验证过24点后作废"的定位），今天跑了`STAGE=seed`：给`expiredForfeit`(912026112323/userId=171293)充值500，`premiumTiers`里300/500两档变成`status:1`(待领取)，`checks_succeeded 100%(2/2)`，**故意不调用claim**。`expireTime`换算下来是今晚(商户时区UTC+5:30)24点。**明天(2026-12-06)需要运行`k6 run -e TENANT_ID=3004 -e STAGE=verify expiredForfeitVerify.js`**，断言这两档现在应该报错领不到（脚本已经写好对应的check）。
