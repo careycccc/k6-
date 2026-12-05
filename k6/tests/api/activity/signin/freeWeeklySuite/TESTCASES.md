@@ -1154,4 +1154,12 @@ pinBelowLevel就报警"的检测，不会再像第一次那样悄悄放过。用
 
 **6）`vip6Boundary`day6断言重新验证**：用户已手动解冻账号，重跑后登录成功，`尝试今日签到: success=false, msgCode=7122, msg=VIP level too low`，`checks_succeeded 100% (1/1)`——**这次是真正的VIP10门槛生效，不再是登录失败的假阳性**。
 
-**7）尚未处理（留给用户决定，脚本不擅自执行）**：`resignByBet`(remainTimes=1)/`premiumAllTiers`(remainTimes=2)/`vip6Boundary`(remainTimes=2)理论上也可以用补签拿回各自的day5，但补签会消耗它们各自"次数验证"场景后续可能还需要的剩余次数，是否要补、怎么分配，建议由用户决定。
+**7）用户决定"也补上day5"，已执行完成**：给`resignByBet`/`premiumAllTiers`/`vip6Boundary`三个账号分别充值500→`WeeklyReSign(dayIndex=5)`，三个都`success=true, msgCode=0`，`day5.status`从4变成3(已签)：
+
+| 账号 | 补day5前remainTimes | 补day5后remainTimes |
+|---|---|---|
+| resignByBet(171235) | 1 | 0(已耗尽) |
+| premiumAllTiers(137409) | 2 | 1(还剩1次) |
+| vip6Boundary(170139) | 2 | 1(还剩1次) |
+
+至此，`fullAttendance`/`resignByBet`/`premiumAllTiers`/`resignByRecharge`/`vip6Boundary`这5个账号的day5缺口全部已知处理完毕（`resignByRecharge`因`remainTimes`在本轮排查前就已是0，day5永久补不回来，是唯一留下的缺口，这是它自身"补签次数超限"验证场景正常耗尽的结果，不需要额外处理）。`vip6Boundary`补day5不影响它day6门槛断言的有效性(day5/day6是两个独立的dayIndex)。
