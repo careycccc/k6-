@@ -1,9 +1,17 @@
 /**
  * freeWeeklySuite —— 验证"活动报表"(TESTCASES.md第H节 SW-H08~H14, 需求2.7)的统计口径是否正确。
  *
- * 数据源：`GetDailyCheckInUserList`("奖励领取记录"明细表) —— 不传userId查该商户下指定日期范围/
- * 指定活动的全部会员明细(2026-12-05用内置浏览器实抓确认此接口支持这种用法)，本地按`rewardSource`
- * 聚合算出"期望值"，和`GetDailyCheckInTotalReport`("活动报表"接口)返回的统计行逐项核对。
+ * 数据源：`GetDailyCheckInUserList`("奖励领取记录"明细表，实时) —— 不传userId查该商户下指定日期
+ * 范围的全部会员明细，本地按`rewardSource`/`receiveMode`聚合算出"期望值"，和
+ * `GetDailyCheckInTotalReport`("活动报表"接口，T+1批处理生成)返回的统计行逐项核对。
+ *
+ * **活动清单来自"活动报表"反查，不是"活动列表"的进行中过滤**(2026-12-05用户指出并实测确认的
+ * 关键修正)：旧实现用`getDailyCheckInList`按`activityStatus===1&&state===1`过滤"进行中"活动，
+ * 会漏掉"日期范围内曾产生数据、但现在已关闭/过期"的历史活动——实测3004商户的活动36(vip5-7每日
+ * 签到)就是这种情况。现在反过来：先一次性拉取"不限activityId"的活动报表全量数据(`fetchAllReportRows`，
+ * 注意要完整翻页，3004商户`totalCount=1208`远超过`pageSize=500`，固定取第1页会漏掉59%的数据，
+ * 这也是2026-12-05修正的另一个分页bug)，从日期范围内的行反查出真正涉及的活动ID/名称/类型，
+ * 这才是需要核对的真实范围。"进行中"活动列表仅用于对比提示哪些是历史/已关闭活动。
  *
  * 用户2026-12-05确认的字段释义(写入断言注释，避免以后忘记口径)：
  *   - 签到人数(checkInUserCount) = 当日领取"每日签到奖励"(rewardSource=DAILY)的人数，不含补签
@@ -15,25 +23,39 @@
  *     **3004是premiumClaimRule=2(都可领/多档位)模式，一人一天可能领了多档，金额要把该用户当天
  *     全部premium记录累加，不能只取一笔或最高一档**；3006/3007是HIGHEST_ONLY模式才是"每人每天最多1笔"。
  *
- * 2026-12-05用内置浏览器找到报表页面的官方tooltip + 实测数据反推确认的另外3个通用字段(新老类型
- * 都有，之前完全没验证，见sumReportRows函数注释里的完整推导过程)：
+ * 2026-12-05用内置浏览器找到报表页面的官方tooltip + 实测数据反推确认的另外几个通用字段(新老类型
+ * 都有，之前完全没验证)：
  *   - 触达人数(reachCount)：无官方tooltip说明，**绝对值**现有数据源无法验证，只做观察。
  *   - 参与人数(participationCount)：官方释义="当日点过签到/补签/领取按钮的人数(不论成败)"——"点击
  *     但失败"不会落在"奖励领取记录"明细表里，**绝对值**现有数据源无法验证；只断言了一个逻辑下界
- *     (参与人数不应小于"确定完成了签到/补签的去重人数"，这个关系必然成立，因为完成动作的人必然
- *     点击过按钮)。
- *   - 完成人数(completionCount)：官方释义写的是"当日领到任意一项奖励的人数"，但实测发现真实口径
- *     更严格——**只领了milestone/premium、当天没有签到/补签动作的用户不算完成**。已用新类型活动
- *     两天真实数据验证，一天完全吻合、一天有1人边界误差未查明根因，因此只对新类型活动做"完成人数
- *     落在[仅签到补签去重数,任意奖励去重数]区间"的断言，不做精确相等断言；老类型活动这几个字段的
- *     真实口径明显更复杂(疑似涉及"周期累计"而非"当日新增")，不在本轮调研范围内，继续只做观察。
+ *     (参与人数不应小于"确定完成了签到/补签的去重人数"，这个关系必然成立)。
+ *   - **完成人数(completionCount)/手动领取人数金额(manualReceiveCount/manualReceiveAmount)/派发
+ *     奖励金额(rewardAmount)——最终找到精确口径，已升级为精确断言**：一开始用"rewardSource排除法"
+ *     猜completionCount(排除只领milestone/premium的用户)，大体吻合但总有1人边界误差解释不了；
+ *     后来用户追问"奖励领取记录表的领取状态(待领取/系统发放/手动领取/已作废)不是也能用吗"才想起
+ *     明细记录自带`receiveMode`字段——用内置浏览器hook真实请求payload确认UI筛选"已作废"时传的是
+ *     `receiveMode:3`，反推出0=待领取/2=手动领取/3=已作废。**真正的口径：completionCount =
+ *     manualReceiveCount = receiveMode=2(手动领取成功)的去重人数；manualReceiveAmount =
+ *     receiveMode=2的金额合计；rewardAmount = 不限receiveMode的全部金额合计**——跟rewardSource
+ *     完全无关，比之前的"排除规则"简单直接得多，两天数据全部精确吻合，不再需要区间断言。
+ *     老类型活动这组字段口径明显更复杂(实测100013连续两天报表completionCount都=20，但当天明细
+ *     去重人数分别是23/13，完全对不上，疑似"周期累计"而非"当日新增")——不在本轮调研范围，继续
+ *     只对新类型做这些断言。
+ *   - **额外发现：`GetDailyCheckInUserList`的活动筛选字段是`activityName`，不是`activityId`**
+ *     (之前"activityId无效"的结论没错，但一直没意识到真正的参数名是activityName——同一次hook
+ *     真实payload时才发现UI传的是activityName且筛选对服务端真正生效)。本模块仍不用这个参数做
+ *     "按活动查询"(继续用"查全部后本地按activityId分组"，不依赖"活动名称不重复"这个假设)，但
+ *     已把activityName/receiveMode加进`getDailyCheckInUserList`的opts，供需要精确查询的场景使用。
  *
  * **2026-12-05用户质疑后的重要澄清**：脚本里`logRateFormulasObservationOnly`打印的"比率公式"
  * 对比(reachRate≈reachCount/loginCount等)**不是业务验证**，分子分母结果全部来自报表接口自身
  * 同一条记录，查不出reachCount/participationCount本身统计得对不对，只是打观察日志，早先一度把
  * 这个当作check()断言是过度表述，已改正。触达/参与人数的**绝对值**到目前为止确实没有被验证过，
- * 这是数据源客观限制(需要登录日志/接口调用日志这类独立数据源才有可能验证)，如实说明，不要被
- * "已断言下界"或"比率公式自洽"这类措辞误导成"已经验证了"。
+ * 这是数据源客观限制(需要登录日志/接口调用日志这类独立数据源才有可能验证)，如实说明。
+ *
+ * **2026-12-05用户要求补充的交叉验证**："奖励领取记录"是实时的，"活动报表"是T+1批处理生成的，
+ * 两个数据源对同一个activityId返回的activityName/activityType应该完全一致(这两个字段不随T+1
+ * 延迟变化)——新增`verifyActivityNameTypeConsistency`断言核对，防止两个表的数据有不一致。
  *
  * 用法(只需要商户ID+时间范围，脚本自动发现该商户下全部签到活动，不需要手动传activityId)：
  *   k6 run -e TENANT_ID=3004 -e START_DATE=2026-12-03 -e END_DATE=2026-12-05 activityReportVerify.js
@@ -131,24 +153,52 @@ function enumerateDates(startDate, endDate) {
 }
 
 /**
- * 探测"该商户的活动报表数据实际覆盖到哪一天"(不限activityId查全部，取list里最大的statisticDate)。
- * 2026-12-05发现：不同商户的报表批处理任务进度不同步，有的商户只落后1天(符合T+1预期)，
- * 有的商户(如3006)可能已经停滞2天以上(新老类型活动都一样缺最近几天的数据)——这是测试环境
- * 批处理job本身的延迟/停滞问题，不是业务口径bug，核对脚本必须据此收窄实际核对的日期上限，
- * 否则会把"报表还没生成"误判成"报表数据缺失=bug"。
- * @returns {string|null} 'YYYY-MM-DD'，查不到任何数据时返回null
+ * 分页拉取"不限activityId"的活动报表全量数据(该商户全部活动的全部历史逐日行)。
+ * 2026-12-05发现并修正的分页bug：之前这里固定传pageSize=500、只取第1页，想当然地认为500条
+ * 肯定够用——实测3004商户`totalCount=1208, totalPage=3`，固定500只拿到了约41%的数据！
+ * 如果商户历史活动多/运行时间长，旧实现会系统性漏掉后面的页，导致"从报表反查活动清单"
+ * (discoverActivitiesFromReport)和"最新报表日期"(latestReportDate)都可能不准确。
+ * 整个脚本只在主入口调用一次本函数，后续子逻辑(活动清单发现/各活动逐日核对/SW-H13)全部
+ * 复用这份数据本地过滤，不再对这个"不限activityId"接口重复发起网络请求。
+ * @returns {object[]} 全部report行(list)
  */
-function findLatestReportDate(adminToken) {
-    const allReport = getDailyCheckInTotalReport(adminToken, { pageSize: 500 });
-    const dates = (allReport?.list || []).map((r) => r.statisticDate).filter(Boolean);
-    if (dates.length === 0) return null;
-    return dates.reduce((max, d) => (d > max ? d : max));
+function fetchAllReportRows(adminToken) {
+    let pageNo = 1;
+    const pageSize = 500;
+    let all = [];
+    let totalCount = 0;
+    for (let guard = 0; guard < 50; guard++) {
+        const result = getDailyCheckInTotalReport(adminToken, { pageNo, pageSize });
+        if (!result || !Array.isArray(result.list)) break;
+        totalCount = result.totalCount || totalCount;
+        all = all.concat(result.list);
+        if (!result.totalPage || pageNo >= result.totalPage) break;
+        pageNo++;
+    }
+    logger.info(`[ActivityReportVerify] 活动报表(不限activityId)共拉取${all.length}/${totalCount}行`);
+    return all;
 }
 
-/** 从明细记录本地聚合出"期望的报表统计值" */
+// 明细表"领取状态"字段的真实取值(2026-12-05用内置浏览器hook真实请求payload确认：UI筛选
+// "已作废"时payload带的是receiveMode:3，由此反推确认0/2/3的含义；"系统发放"对应的数值未实测，
+// 新类型活动的autoReceiveCount/autoReceiveAmount恒为0，用不上这个值，暂不定义)
+const RECEIVE_MODE = { PENDING: 0, MANUAL_RECEIVED: 2, FORFEITED: 3 };
+
+/**
+ * 从明细记录本地聚合出"期望的报表统计值"。
+ * 2026-12-05重大修正：之前完成人数(completionCount)/手动领取人数金额(manualReceiveCount/
+ * manualReceiveAmount)都是靠"排除只领milestone/premium的用户"这种rewardSource规则去猜，
+ * 猜对了大部分但总有边界case对不上(12-03那天完成人数13 vs 报表14，manualReceiveAmount
+ * 完全反推不出公式)。真正的答案简单得多：明细记录自带`receiveMode`字段，用内置浏览器hook
+ * 真实请求+实测验证后确认——**manualReceiveCount/manualReceiveAmount/completionCount
+ * 这三个报表字段，统一都是"receiveMode=2(手动领取成功)"这个子集的去重人数/金额合计**，
+ * 跟rewardSource(签到/补签/累计/加赠)完全无关。用这个字段重新统计后两天数据全部精确吻合，
+ * 不再需要之前的区间断言/排除规则猜测。
+ */
 function computeExpected(records) {
-    const anyRewardUsers = new Set(); // 当天产生过任意一条奖励记录(不论来源)的去重用户——明细表能看到的"上界"
-    const checkInOrResignUsers = new Set(); // 当天领了DAILY或DAILY_RESIGN(=真正做了"今日签到/补签"动作)的去重用户——"下界"
+    const anyRewardUsers = new Set(); // 当天产生过任意一条奖励记录(不论状态)的去重用户——对应"派发奖励金额(rewardAmount)"，含待领取/已作废
+    const checkInOrResignUsers = new Set(); // 当天领了DAILY或DAILY_RESIGN(=真正做了"今日签到/补签"动作)的去重用户——仅用于"参与人数"逻辑下界参考，不再是completionCount的判定依据
+    const manualReceivedUsers = new Set(); // receiveMode=2(手动领取成功)的去重用户——精确对应completionCount/manualReceiveCount
     const checkInUsers = new Set();
     const resignUsers = new Set();
     const milestoneUsers = new Set();
@@ -157,11 +207,16 @@ function computeExpected(records) {
     let checkInAmount = 0;
     let milestoneAmount = 0;
     let premiumAmount = 0;
-    let totalRewardAmount = 0; // 不限rewardSource的全部金额合计——对应报表"派发奖励金额(rewardAmount)"
+    let totalRewardAmount = 0; // 不限rewardSource/不限receiveMode的全部金额合计——对应报表"派发奖励金额(rewardAmount)"
+    let manualReceivedAmount = 0; // receiveMode=2的金额合计——精确对应manualReceiveAmount
 
     for (const r of records) {
         anyRewardUsers.add(r.userId);
         totalRewardAmount += r.receiveAmount || 0;
+        if (r.receiveMode === RECEIVE_MODE.MANUAL_RECEIVED) {
+            manualReceivedUsers.add(r.userId);
+            manualReceivedAmount += r.receiveAmount || 0;
+        }
         if (r.rewardSource === REWARD_SOURCE.DAILY) {
             checkInUsers.add(r.userId);
             checkInOrResignUsers.add(r.userId);
@@ -184,6 +239,8 @@ function computeExpected(records) {
         recordCount: records.length,
         anyRewardUserCount: anyRewardUsers.size,
         checkInOrResignUserCount: checkInOrResignUsers.size,
+        manualReceivedUserCount: manualReceivedUsers.size,
+        manualReceivedAmount: Math.round(manualReceivedAmount * 100) / 100,
         checkInUserCount: checkInUsers.size,
         resignUserCount: resignUsers.size,
         resignCount,
@@ -295,7 +352,38 @@ function logRateFormulasObservationOnly(dayLabel, actual) {
     );
 }
 
-function verifyActivity(adminToken, activity, recordsByActivity, effectiveEndDate) {
+/**
+ * 2026-12-05用户要求补充的交叉验证："奖励领取记录"是实时的，"活动报表"是T+1批处理生成的，
+ * 两个数据源对**同一个activityId**的活动名称/活动类型这两个描述性字段(不随时间推移变化，
+ * 不存在"T+1导致暂时不一致"的合理理由，除非活动名称/类型本身被后台编辑修改过)理应完全一致，
+ * 之前完全没有做过这个检查——只是分别从两个接口各自读了activityName/activityType，从未互相
+ * 核对过，万一两个表在某些历史场景下出现过不一致(比如活动改名后，某个表的缓存没更新)，之前的
+ * 脚本是发现不了的。
+ */
+function verifyActivityNameTypeConsistency(label, activity, records, reportRows) {
+    const recordActivityNames = new Set(records.map((r) => r.activityName).filter(Boolean));
+    const recordActivityTypes = new Set(records.map((r) => r.activityType).filter((t) => t !== undefined && t !== null));
+    const reportActivityNames = new Set(reportRows.map((r) => r.activityName).filter(Boolean));
+    const reportActivityTypes = new Set(reportRows.map((r) => r.activityType).filter((t) => t !== undefined && t !== null));
+
+    if (recordActivityNames.size === 0 && reportActivityNames.size === 0) return; // 两边都没有数据，无从比较
+
+    check(null, {
+        [`${label} 奖励领取记录与活动报表的activityName一致(实时表 vs T+1报表)`]: () =>
+            recordActivityNames.size === 0 || reportActivityNames.size === 0 ||
+            (recordActivityNames.size === 1 && reportActivityNames.size === 1 && [...recordActivityNames][0] === [...reportActivityNames][0]),
+        [`${label} 奖励领取记录与活动报表的activityType一致(实时表 vs T+1报表)`]: () =>
+            recordActivityTypes.size === 0 || reportActivityTypes.size === 0 ||
+            (recordActivityTypes.size === 1 && reportActivityTypes.size === 1 && [...recordActivityTypes][0] === [...reportActivityTypes][0])
+    });
+    logger.info(
+        `[ActivityReportVerify] ${label} 两数据源activityName/activityType交叉核对: ` +
+        `奖励领取记录=${JSON.stringify([...recordActivityNames])}/${JSON.stringify([...recordActivityTypes])}, ` +
+        `活动报表=${JSON.stringify([...reportActivityNames])}/${JSON.stringify([...reportActivityTypes])} (activity.id=${activity.id})`
+    );
+}
+
+function verifyActivity(activity, recordsByActivity, allReportRows, effectiveEndDate) {
     const isNewType = activity.activityType === 3;
     const label = `${activity.activityName}(id=${activity.id}, ${isNewType ? '新类型' : '老类型'})`;
 
@@ -304,8 +392,12 @@ function verifyActivity(adminToken, activity, recordsByActivity, effectiveEndDat
         const recordsByDate = groupRecordsByDate(records);
         logger.info(`[ActivityReportVerify] ${label} [${START_DATE},${END_DATE}]范围内共${records.length}条明细记录`);
 
-        const reportResult = getDailyCheckInTotalReport(adminToken, { activityId: activity.id, pageSize: 200 });
-        const rowsByDate = new Map((reportResult?.list || []).map((row) => [row.statisticDate, row]));
+        // 不再对每个活动单独发请求——直接从主入口一次性拉好的全量报表行里本地按activityId过滤，
+        // 既避免重复网络请求，也避免"不限activityId"和"限定activityId"两次查询之间潜在的数据不一致
+        const reportRows = allReportRows.filter((row) => row.activityId === activity.id);
+        const rowsByDate = new Map(reportRows.map((row) => [row.statisticDate, row]));
+
+        verifyActivityNameTypeConsistency(label, activity, records, reportRows);
 
         const skippedDates = [];
         // 2026-12-05发现并修正：checkInUserCount等"人数"字段是每日去重人数，多天简单相加会把
@@ -349,11 +441,11 @@ function verifyActivity(adminToken, activity, recordsByActivity, effectiveEndDat
                 [`${dayLabel} 充值加赠金额一致(SW-H11,多档累加口径)`]: (a) => Math.abs(a.premiumAmount - expected.premiumAmount) < AMOUNT_EPSILON
             });
 
-            // SW-H09：完成人数——2026-12-05已查明真实口径="排除只领milestone/premium、未签到/补签的用户"，
-            // 但仍有个别边界情况未100%查明(见sumReportRows注释)，用区间断言而非精确相等，避免误报
+            // SW-H09：完成人数——2026-12-05找到真正口径：receiveMode=2(手动领取成功)的去重人数，
+            // 不再是之前"排除只领milestone/premium"的猜测规则，两天数据全部精确吻合，升级为精确断言
             check(actual, {
-                [`${dayLabel} 完成人数落在合理区间[仅签到补签去重数,任意奖励去重数](SW-H09)`]: (a) =>
-                    a.completionCount >= expected.checkInOrResignUserCount && a.completionCount <= expected.anyRewardUserCount
+                [`${dayLabel} 完成人数=手动领取(receiveMode=2)去重人数(SW-H09)`]: (a) =>
+                    a.completionCount === expected.manualReceivedUserCount
             });
 
             // SW-H08：参与人数的下界——逻辑上必然成立：凡是完成了签到/补签动作的人，必然点击过
@@ -363,25 +455,17 @@ function verifyActivity(adminToken, activity, recordsByActivity, effectiveEndDat
                     a.participationCount >= expected.checkInOrResignUserCount
             });
 
-            // 2026-12-05用户追问后新增：派发奖励金额/手动领取人数/自动领取——这三个之前完全没碰过，
-            // 实测确认"派发奖励金额"=明细表(不限rewardSource)全部金额合计，精确吻合，可以做强断言；
-            // "手动领取人数"和completionCount数值相同(同一套后端逻辑的两个展示字段)，有同样的边界
-            // 误差，用相同的区间断言；新类型应100%手动领取，自动领取人数/金额应恒为0(SW-H10)
+            // 2026-12-05：派发奖励金额/手动领取人数金额/自动领取——"手动领取人数/金额"同样找到了
+            // receiveMode=2这个精确口径，从"区间断言/口径未查明"全部升级为精确断言
             check(actual, {
-                [`${dayLabel} 派发奖励金额=明细表全部金额合计(SW-H11,无"-"列遗漏)`]: (a) =>
+                [`${dayLabel} 派发奖励金额=明细表全部金额合计(不限状态)(SW-H11,无"-"列遗漏)`]: (a) =>
                     Math.abs(a.rewardAmount - expected.totalRewardAmount) < AMOUNT_EPSILON,
-                [`${dayLabel} 手动领取人数落在合理区间[仅签到补签去重数,任意奖励去重数]`]: (a) =>
-                    a.manualReceiveCount >= expected.checkInOrResignUserCount && a.manualReceiveCount <= expected.anyRewardUserCount,
+                [`${dayLabel} 手动领取人数=receiveMode=2去重人数`]: (a) => a.manualReceiveCount === expected.manualReceivedUserCount,
+                [`${dayLabel} 手动领取金额=receiveMode=2金额合计`]: (a) =>
+                    Math.abs(a.manualReceiveAmount - expected.manualReceivedAmount) < AMOUNT_EPSILON,
                 [`${dayLabel} 新类型自动领取人数应为0(SW-H10)`]: (a) => a.autoReceiveCount === 0,
                 [`${dayLabel} 新类型自动领取金额应为0(SW-H10)`]: (a) => a.autoReceiveAmount === 0
             });
-
-            // "手动领取金额(成本率)"：UI上无官方tooltip，实测反推未找到规律(不等于派发总额，也不等于
-            // 签到+补签+累计的金额合计)，暂未查明真实口径，诚实记录观察值，不编造公式强行断言
-            logger.info(
-                `[ActivityReportVerify] ${dayLabel} 手动领取金额=${actual.manualReceiveAmount}(口径未查明,不等于派发总额${actual.rewardAmount}，` +
-                `也不等于签到补签金额${expected.checkInAmount}或+累计${(expected.checkInAmount + expected.milestoneAmount).toFixed(2)}，只做观察不断言)`
-            );
 
             // 2026-12-05纠正：这不是SW-H08的有效验证，只是报表接口自身字段的算术自洽性观察
             // (分子分母同源，查不出reachCount/participationCount本身统计得对不对，见函数注释)
@@ -392,7 +476,7 @@ function verifyActivity(adminToken, activity, recordsByActivity, effectiveEndDat
             logger.info(
                 `[ActivityReportVerify] ${dayLabel} 触达=${actual.reachCount}(绝对值未验证,无独立数据源), ` +
                 `参与=${actual.participationCount}(绝对值未验证,只断言了下界≥${expected.checkInOrResignUserCount}), ` +
-                `完成=${actual.completionCount}∈[${expected.checkInOrResignUserCount},${expected.anyRewardUserCount}](SW-H09,已断言)`
+                `完成=${actual.completionCount}=receiveMode2去重人数${expected.manualReceivedUserCount}(SW-H09,精确断言)`
             );
         }
         if (skippedDates.length > 0) {
@@ -402,24 +486,17 @@ function verifyActivity(adminToken, activity, recordsByActivity, effectiveEndDat
 }
 
 /** SW-H13：合计行同时存在新老类型活动时，不应该把不同类型的数据混合相加 */
-function verifyTotalRowNotMixed(adminToken, activities) {
+function verifyTotalRowNotMixed(rowsInRange, activities) {
     group('SW-H13: 合计行不应混算新老类型', () => {
-        const allReport = getDailyCheckInTotalReport(adminToken, { pageSize: 500 });
-        if (!allReport || !allReport.summary) {
-            logger.warn('[ActivityReportVerify] SW-H13: 查不到不限activityId的合计行，跳过');
+        if (rowsInRange.length === 0) {
+            logger.warn('[ActivityReportVerify] SW-H13: 日期范围内查不到任何报表行，跳过');
             return;
         }
-        const rowsInRange = (allReport.list || []).filter((row) => row.statisticDate >= START_DATE && row.statisticDate <= END_DATE);
         const bySelfSum = sumReportRows(rowsInRange);
-        const activityIds = new Set(activities.map((a) => a.id));
-        const rowsForKnownActivities = rowsInRange.filter((row) => activityIds.has(row.activityId));
-        logger.info(
-            `[ActivityReportVerify] SW-H13: 不限activityId查询范围内共${rowsInRange.length}行(含其它未知活动)，` +
-            `本地按日期范围汇总=${JSON.stringify(bySelfSum)}；summary接口返回=${JSON.stringify(allReport.summary)}`
-        );
-        check(rowsForKnownActivities, {
+        logger.info(`[ActivityReportVerify] SW-H13: [${START_DATE},${END_DATE}]范围内不限activityId共${rowsInRange.length}行，本地按日期范围汇总=${JSON.stringify(bySelfSum)}`);
+        check(rowsInRange, {
             'SW-H13: 新老类型各自的checkInUserCount/premiumUserCount不应该互相污染(老类型行里这些字段仍应为0)': () =>
-                rowsForKnownActivities.every((row) => {
+                rowsInRange.every((row) => {
                     const activity = activities.find((a) => a.id === row.activityId);
                     const isNewType = activity && activity.activityType === 3;
                     return isNewType || (row.checkInUserCount === 0 && row.resignUserCount === 0 && row.milestoneUserCount === 0 && row.premiumUserCount === 0);
@@ -438,13 +515,36 @@ export default function () {
     const adminToken = groupAdminLogin(GROUP_ADMIN_TEST_WITHDRAW_SUPERVISOR);
     if (!adminToken) { logger.error('[ActivityReportVerify] 后台登录失败'); return; }
 
-    const activityListResult = getDailyCheckInList(adminToken);
-    const activities = (activityListResult?.list || []).filter((a) => a.activityStatus === 1 && a.state === 1);
-    logger.info(`[ActivityReportVerify] 发现${activities.length}个进行中的签到活动: ${activities.map((a) => `${a.id}(${a.activityName})`).join(', ')}`);
+    // 一次性拉取"不限activityId"的活动报表全量数据(带完整分页)，后续全部子逻辑都复用这份数据，
+    // 不再对这个接口重复发起网络请求
+    const allReportRows = fetchAllReportRows(adminToken);
+    const rowsInRange = allReportRows.filter((row) => row.statisticDate >= START_DATE && row.statisticDate <= END_DATE);
+
+    // 2026-12-05用户指出的关键修正：不能用"活动列表"接口的activityStatus/state过滤来决定
+    // 核对哪些活动——那样会漏掉"日期范围内曾产生过数据、但现在已关闭/过期"的历史活动(实测确认
+    // 3004商户的活动36就是这种情况：2026-12-01~12-04范围的报表里有数据，但它早已不在"进行中"
+    // 列表里)。正确做法反过来：先看报表在这个日期范围内实际出现过哪些活动，这才是真正需要核对
+    // 的范围，不依赖活动当前是否仍"进行中"。
+    const activitiesMap = new Map();
+    for (const row of rowsInRange) {
+        if (!activitiesMap.has(row.activityId)) {
+            activitiesMap.set(row.activityId, { id: row.activityId, activityName: row.activityName, activityType: row.activityType });
+        }
+    }
+    const activities = [...activitiesMap.values()];
+    logger.info(`[ActivityReportVerify] [${START_DATE},${END_DATE}]范围内活动报表实际涉及${activities.length}个活动: ${activities.map((a) => `${a.id}(${a.activityName})`).join(', ')}`);
+
+    // 仅做交叉参考：对比"当前进行中的活动列表"，提示哪些是已关闭/历史活动(仅靠报表反查才发现)
+    const inProgressResult = getDailyCheckInList(adminToken);
+    const inProgressIds = new Set((inProgressResult?.list || []).filter((a) => a.activityStatus === 1 && a.state === 1).map((a) => a.id));
+    const historicalActivities = activities.filter((a) => !inProgressIds.has(a.id));
+    if (historicalActivities.length > 0) {
+        logger.info(`[ActivityReportVerify] 其中${historicalActivities.length}个不在"进行中"活动列表里(已关闭/历史活动，仅靠报表反查发现，若用旧逻辑按"进行中"过滤会漏掉): ${historicalActivities.map((a) => `${a.id}(${a.activityName})`).join(', ')}`);
+    }
 
     const recordsByActivity = fetchAllRecordsGroupedByActivity(adminToken);
 
-    const latestReportDate = findLatestReportDate(adminToken);
+    const latestReportDate = allReportRows.map((r) => r.statisticDate).filter(Boolean).reduce((max, d) => (!max || d > max ? d : max), null);
     const effectiveEndDate = latestReportDate && latestReportDate < END_DATE ? latestReportDate : END_DATE;
     if (!latestReportDate || latestReportDate < START_DATE) {
         logger.warn(
@@ -459,8 +559,8 @@ export default function () {
     }
 
     for (const activity of activities) {
-        verifyActivity(adminToken, activity, recordsByActivity, effectiveEndDate);
+        verifyActivity(activity, recordsByActivity, allReportRows, effectiveEndDate);
     }
 
-    verifyTotalRowNotMixed(adminToken, activities);
+    verifyTotalRowNotMixed(rowsInRange, activities);
 }
