@@ -1083,3 +1083,35 @@ pinBelowLevel就报警"的检测，不会再像第一次那样悄悄放过。用
    记录判断"同一天是否命中多个活动"，排除系统自动生成的占位记录。
 3. `riskScenariosVerify.js`的`betOnGame`——加3次重试，每次重新拿最新期号再下注，解决偶发
    "The issue number does not exist"(拿期号到真正下注之间的延迟撞上WinGo_30S期号切换)。
+
+### 10.7 2026-12-05(周六,Day3)每日签到常规推进 + 昨日3条独立待办最终验证
+
+**昨日(12-04)3条待办，今天全部验证完成，结论清晰**（脚本`dec05RecheckYesterdayAccounts.js`+`vipDowngradeCrossDayProbe.js -e STAGE=tomorrow`）：
+
+| 待办 | 今天结果 |
+|---|---|
+| 171776的7024是否只限当天 | ✅ 今天查`GetWeeklyCheckInData`恢复`success=true,todayIndex=6`——**7024确实只限当天，开发的修复确认合格** |
+| 171770/171775(VIP6已达标)今天归属哪个活动 | ✅ 今天查新类型100016都`success=true,todayIndex=6`——**正确归属新活动，符合VIP门槛** |
+| 171769(VIP仍是1，未达标)对照 | ✅ 今天仍`msgCode=7024`——**继续维持老活动，符合"VIP未达标应维持老活动"规则** |
+| 171751(VIP降级跨天)明天验证 | ✅ VIP确实已降到5(锁定第二天生效)；新类型100016变为`success=false,msgCode=7024`(VIP5<6)；老活动100012能正常查到(VIP5在`targetDetail`内)，只是今天没充值所以"无可领奖励"(`msgCode=7110`，正常现象) |
+
+**VIP锁定/降级跨天这整条探测线到此完整闭环，没有发现问题**：锁定后VIP数值立即变化、当天归属不变、第二天归属正确按新VIP重新计算——全部符合预期。
+
+**3003商户排期缺口发现+补救**：用`-e STAGE=day1`核实时发现，昨天(12-04/Day2)该执行的"关闭活动"操作(`STAGE=day2`)实际上**没有被执行**——活动`state`仍是`1`(进行中)，且记录表缺了12-04这天的记录。今天补跑`STAGE=day2`(关闭+SW-G16+SW-G19)，5/5 checks全部通过：关闭前`state=1`→调用关闭成功→关闭后`state=0`；老会员当天签到不受影响(今日已签，不是"活动停用"失败)；新注册账号立即看不到该活动。**代价**：因为"关闭"这个动作今天才真正执行，`STAGE=day3`(SW-G17，"次日"验证)的真正验证点要顺延到明天(2026-12-06)才有意义，今天跑没有价值。
+
+**新增脚本`dailyRoutineAdvance.js`**：统一对10个核心角色账号(排除`expiredForfeit`/`noOperation`/`vipInsufficient(3004)`这3个故意不操作的对照组)调用`runDailyRoutine`做"今日常规推进"，可安全每天重跑(不含任何"只应成立一次"的断言)。今天3004/3006/3007三个商户分别跑了一次：
+
+**3004商户**(`-e TENANT_ID=3004 dailyRoutineAdvance.js`)：
+- `vip6Boundary`的day6核心验证断言字面通过(`✓ day6应该签不了`)，**但排查后发现这是假阳性**——账号(`912026110600`)连续登录失败，查出真正原因是`msgCode=5002 "User has been temporary freeze"`(**账号被临时冻结**，不是密码问题，已用商户token重置密码验证过，重置成功后依然冻结登录不了)。**这意味着今天的day6断言不能作为"VIP10门槛生效"的证据**，需要先解决账号冻结问题才能重新下结论。**⏳待办：需要用户确认这个账号为什么被冻结(是否是系统风控自动触发的)、能否解冻，还是需要重建一个新账号重新走一遍"VIP6边界"的完整验证路径**。
+- `resignByRecharge`账号的记录表核对发现一条**历史脏数据**：`2026-12-03`这天同时命中了`100016`(新类型)和`100013`(老类型)两个活动——这跟之前专门排查过的"同一天混用"是同一类问题，但这是**第一次在这个账号身上发现**，此前没有针对它做过这类排查。⏳待办：需要单独核实这条记录的细节(具体是哪个rewardSource/dayIndex)，确认是不是和之前已经定位的根因同一个问题，还是又一个新的触发路径。
+- 其余角色(`fullAttendance`/`resignByBet`/`resignOverLimit`/`premiumAllTiers`/`resignByRecharge`)推进顺利，登录/签到/记录表核对均正常(除上述两个发现外)。
+
+**3006商户**(`-e TENANT_ID=3006 dailyRoutineAdvance.js`)：`premiumHighestOnly`(VIP1)今天报`VIP level too low`(预期内，day6门槛更高)；`resignAllConditionGeneralGame`正常签到+领milestone5天档；`vipInsufficient`(VIP1对照)今天尝试签到同样`VIP level too low`(预期内)。全部正常，无异常。
+
+**3007商户**(`-e TENANT_ID=3007 dailyRoutineAdvance.js`)：`resignFreeNoCondition`正常签到+领milestone3天档。无异常。
+
+**⏳明日(2026-12-06,Day4/周日)待办清单**：
+1. 3003商户真正的`-e STAGE=day3`(SW-G17，验证"关闭次日"老会员是否仍能正常签到——这才是今天因为排期顺延真正要验证的点)。
+2. `vip6Boundary`账号(912026110600,userId=170139)冻结问题的处理结果，视情况重新验证day6(需要先弄清楚冻结原因)。
+3. `resignByRecharge`账号(171743)那条12-03历史脏数据的细节核实。
+4. 继续用`dailyRoutineAdvance.js`推进3004/3006/3007的常规签到(Day4覆盖用例：C09最高档触发、累计签满7天)。
