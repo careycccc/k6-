@@ -27,7 +27,7 @@
  *   4) 对结果逐个查明文手机号（GetUserDetail 的 account 是脱敏的，要用 GetPageList 按 userId 查）
  *
  * 用法（在本目录内运行）：
- *   k6p -e TENANT_ID=3004 -e DAYS=7 continuousLoginNoRechargeVerify.js
+ *   k6p -e TENANT_ID=3101 -e DAYS=1 continuousLoginNoRechargeVerify.js
  * 参数：
  *   TENANT_ID   租户ID（默认 3004，全站）
  *   DAYS        连续登录天数 N，1-366 整数（默认 7，对应需求文档「连续登录天数」输入框；

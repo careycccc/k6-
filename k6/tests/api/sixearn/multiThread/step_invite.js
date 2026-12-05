@@ -33,6 +33,9 @@ const MAX_REG_ATTEMPTS = parseInt(__ENV.MAX_REG_ATTEMPTS || '6', 10);
 export function setup() {
     const tenantId = __ENV.TENANT_ID || '3004';
     const adminToken = AdminLogin(true, tenantId);
+    // 查用户账号(GetUserAccount)商户管理员账号没权限，必须走集团(见 step3_action.js
+    // 同款注释)。未被集团覆盖的租户会自动降级成商户token，不影响兼容性。
+    const groupToken = AdminLogin(false, tenantId);
     const envConfig = getEnvByTenantId(tenantId);
     if (tenantId !== '3004') Object.assign(ENV_CONFIG, envConfig);
 
@@ -42,16 +45,16 @@ export function setup() {
     const members = getTeamMembersAuto(adminToken, rootId, tenantId);
     console.log(`[Invite] ${teamName} 现有成员 ${members.length} 人`);
 
-    return { adminToken, envConfig, members };
+    return { adminToken, groupToken, envConfig, members };
 }
 
-/** 解析某成员的邀请码：后台批量取账号 → 自动登录 → 前台用户信息取 inviteCode（带缓存） */
-function resolveInviteCode(adminToken, userId, cache) {
+/** 解析某成员的邀请码：后台批量取账号(集团token) → 自动登录(商户token) → 前台用户信息取 inviteCode（带缓存） */
+function resolveInviteCode(adminToken, groupToken, userId, cache) {
     const key = String(userId);
     if (cache[key] !== undefined) return cache[key];
 
     let code = null;
-    const accounts = batchGetUserAccounts(adminToken, [userId], 500, true);
+    const accounts = batchGetUserAccounts(groupToken, [userId], 500, false);
     if (accounts && accounts.length > 0) {
         const token = autoLoginByAccount(accounts[0].account, adminToken, true);
         if (token) {
@@ -67,7 +70,7 @@ export default function (data) {
     const tenantId = __ENV.TENANT_ID || '3006';
     if (tenantId !== '3004') Object.assign(ENV_CONFIG, data.envConfig);
 
-    const { adminToken, envConfig, members } = data;
+    const { adminToken, groupToken, envConfig, members } = data;
     const teamName = __ENV.TEAM_NAME || 'Team';
     const rootInvite = __ENV.ROOT_INVITE || '';
     const count = parseInt(__ENV.INVITE_COUNT || '3', 10);
@@ -89,7 +92,7 @@ export default function (data) {
         let parentInvite = rootInvite;
         if (eligible.length > 0) {
             const m = eligible[Math.floor(Math.random() * eligible.length)];
-            const code = resolveInviteCode(adminToken, m.userId, inviteCache);
+            const code = resolveInviteCode(adminToken, groupToken, m.userId, inviteCache);
             if (code) parentInvite = code;
             else underRoot++;
         } else {
