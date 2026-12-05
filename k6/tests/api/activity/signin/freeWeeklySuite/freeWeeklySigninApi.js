@@ -328,4 +328,4 @@ export function runDailyRoutine(userToken, premiumClaimRule, label = 'DailyRouti
     return summary;
 }
 
-export { getDailyCheckInInfoById, getDailyCheckInUserList } from '../signinApi.js';
+export { getDailyCheckInInfoById, getDailyCheckInUserList, getDailyCheckInTotalReport, getDailyCheckInList } from '../signinApi.js';
