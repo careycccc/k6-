@@ -166,11 +166,17 @@ export function receiveDailyCheckInReward(userToken, activityId, rewardType = 0)
  * 2026-12-05确认：后台"奖励领取记录"tab本身支持不传userId查全部会员的记录（用内置浏览器
  * 实抓确认，不筛选时payload里完全没有userId这个key），用来做"活动报表"核对时需要这种
  * "查全部会员明细"的用法，不只是"查单个会员"。
- * **`activityId`参数已实测确认对这个接口无效**（这个tab的UI上也确实没有"活动ID"精确筛选框，
- * 只有"活动名称"模糊搜索——2026-12-05第一次实现时想当然地假设和GetDailyCheckInTotalReport
- * 一样支持activityId，结果查3个不同活动拿到了完全相同的记录，才发现这个参数被服务端忽略了）。
- * 需要"只要某个活动的记录"时，调用方自己对返回的`list`按`r.activityId`做本地过滤，不要再往
- * payload里塞activityId。
+ * **`activityId`参数对这个接口无效**（这个tab的UI上也确实没有"活动ID"精确筛选框）——但
+ * **2026-12-05纠正**：这不代表这个接口不支持按活动筛选，而是筛选字段名是`activityName`
+ * (活动名称，精确匹配，非模糊搜索)，不是`activityId`！第一次实现时想当然地传了activityId，
+ * 一直以为这个接口"不支持按活动筛选"，直到用内置浏览器hook真实请求payload才发现UI传的其实是
+ * activityName字段——用activityName实测确认筛选对服务端真正生效(查2个不同活动名称拿到了
+ * 完全不同、互不重叠的activityId结果集)。同理还发现`receiveMode`(领取状态:0=待领取,2=手动
+ * 领取,3=已作废，"系统发放"对应的数值未实测确认)这个筛选参数也真正生效。
+ * 不过本模块调用方普遍是"查全部会员的全部活动记录后本地按activityId分组"(参见
+ * freeWeeklySuite/activityReportVerify.js)，这样比"每个活动名称分别查一次"更稳妥——不依赖
+ * "同商户下活动名称不会重复"这个假设，所以这里仍然不把activityId塞进payload；但补上了
+ * activityName/receiveMode两个可选筛选参数，供需要精确查询单个活动/单个状态的调用方使用。
  * 为了不破坏现有调用方（套件里大量脚本都在用`getDailyCheckInUserList(adminToken, userId, start, end)`
  * 这个4参数形式），`userId`保持可选但位置不变。
  * @param {string} adminToken - 管理员token
@@ -180,6 +186,8 @@ export function receiveDailyCheckInReward(userToken, activityId, rewardType = 0)
  * @param {object} [opts]
  * @param {number} [opts.pageNo=1]
  * @param {number} [opts.pageSize=20]
+ * @param {string} [opts.activityName] - 精确匹配活动名称(2026-12-05实测确认对服务端生效，注意不是activityId)
+ * @param {number} [opts.receiveMode] - 领取状态筛选(0=待领取,2=手动领取,3=已作废；2026-12-05实测确认对服务端生效)
  * @returns {object} 签到记录，{list, summary:{userCountTotal, rewardAmountTotal}, pageNo, totalPage, totalCount}
  */
 export function getDailyCheckInUserList(adminToken, userId, startDate, endDate, opts = {}) {
@@ -201,6 +209,12 @@ export function getDailyCheckInUserList(adminToken, userId, startDate, endDate, 
     };
     if (userId !== undefined && userId !== null) {
         payload.userId = String(userId);
+    }
+    if (opts.activityName !== undefined && opts.activityName !== null) {
+        payload.activityName = opts.activityName;
+    }
+    if (opts.receiveMode !== undefined && opts.receiveMode !== null) {
+        payload.receiveMode = opts.receiveMode;
     }
 
     try {
