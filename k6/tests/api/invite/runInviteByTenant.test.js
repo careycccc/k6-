@@ -104,7 +104,7 @@ export function setup() {
   }
 
   // 使用目标租户的管理员登录
-  const adminToken = AdminLogin();
+  const adminToken = AdminLogin(true);
   if (!adminToken) {
     console.error('[Setup] 管理员登录失败');
     throw new Error('管理员登录失败');

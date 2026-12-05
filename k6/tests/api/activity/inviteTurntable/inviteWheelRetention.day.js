@@ -51,6 +51,7 @@ import { getBetToken } from '../../runbet/betToken.js';
 import { betWingo } from '../../runbet/bet.js';
 import { isBet } from '../../runbet/issueNumber.js';
 import { getAccountBalance } from '../../balance/balance.test.js';
+import { getCapableGames } from '../../runbet/gameCapability.js';
 import { extractToken } from '../../../../libs/common/index.js';
 
 // ================= 参数（init 上下文） =================
@@ -120,7 +121,7 @@ function betFixed(loginToken, unit, multiple, userName) {
     const balanceInfo = getAccountBalance(loginToken);
     if (!balanceInfo || balanceInfo.balance < target) return false;
 
-    const games = ['WinGo_5M', 'WinGo_30S', 'TrxWinGo_10M'];
+    const games = getCapableGames(TENANT_ID, ['WinGo_5M', 'WinGo_30S', 'TrxWinGo_10M']);
     const contents = ['BigSmall_Big', 'BigSmall_Small', 'Color_Green', 'Color_Red'];
     for (let i = 0; i < games.length; i++) {
         const gameCode = games[i];
@@ -309,7 +310,7 @@ function runWheelRounds(agentToken, agentPhone, ctx, agentRecord) {
         for (const sub of subs) {
             const subRecord = { account: sub.phone, password: 'qwer1234', userId: sub.userId, tenantId: TENANT_ID, registerDate: today, role: 'sub' };
             emitAcct(subRecord);
-            hybridRecharge({ userToken: sub.token, adminToken, userId: sub.userId, amount: RECHARGE_AMOUNT, frontendFirst: true, remark: `InviteWheelSub-${today}` });
+            hybridRecharge({ userToken: sub.token, adminToken, userId: sub.userId, amount: RECHARGE_AMOUNT, frontendFirst: true, remark: `InviteWheelSub-${today}`, forceTenant: true });
             if (Math.random() < FISSION_RATE) {
                 if (participateWheel(sub.token)) {
                     subRecord.fissionDates = [today];
@@ -380,7 +381,7 @@ export function setup() {
     const envConfig = getEnvByTenantId(TENANT_ID) || ENV_CONFIG;
     if (TENANT_ID !== '3004') Object.assign(ENV_CONFIG, envConfig);
 
-    const adminToken = tenantAdminLogin(TENANT_ID);
+    const adminToken = tenantAdminLogin(TENANT_ID, true);
     if (!adminToken) throw new Error(`[InviteWheel] ❌ 租户 ${TENANT_ID} 管理员登录失败`);
     console.log('[InviteWheel] ✅ 管理员登录成功');
 

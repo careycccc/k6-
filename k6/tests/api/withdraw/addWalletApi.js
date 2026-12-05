@@ -11,9 +11,12 @@ import { randomString as generateRandomString, randomDigits as generateNumberStr
  * 获取银行字典列表
  * @param {string} adminToken - 后台管理员token
  * @param {string} type - 类型（1=银行卡，2=电子钱包等）
+ * @param {boolean} [forceTenant=false] - adminToken 是商户自己登录拿到的（非集团token）时传 true，
+ *   否则集团模式下会被自动路由去集团域名，token/域名错配报 "Account type does not match the
+ *   admin site"（2026-11-07 实测踩坑，见 libs/http/groupRouting.js 顶部注释）
  * @returns {string|null} 返回随机选择的银行代码
  */
-function getBankCode(adminToken, type = '1') {
+export function getBankCode(adminToken, type = '1', forceTenant = false) {
     const api = '/api/Bankdictionary/GetBankDictionarySelect';
     const tag = 'GetBankCode';
 
@@ -21,7 +24,7 @@ function getBankCode(adminToken, type = '1') {
         type: type
     };
 
-    const response = tenantRequest(api, payload, { token: adminToken, isDesk: false });
+    const response = tenantRequest(api, payload, { token: adminToken, isDesk: false, forceTenant });
 
     if (!response || response.msgCode !== 0 || !response.data) {
         console.error(`[${tag}] 获取银行字典失败:`, response);
@@ -179,14 +182,15 @@ function generateUPIFormat() {
  * 添加银行卡
  * @param {string} adminToken - 后台管理员token
  * @param {string} userId - 用户ID
+ * @param {boolean} [forceTenant=false] - 同 getBankCode
  * @returns {boolean}
  */
-export function addUserBank(adminToken, userId) {
+export function addUserBank(adminToken, userId, forceTenant = false) {
     const api = '/api/Users/AddUserWallet';
     const tag = 'AddUserBank';
 
     // 先获取银行代码
-    const bankCode = getBankCode(adminToken, '1');
+    const bankCode = getBankCode(adminToken, '1', forceTenant);
     if (!bankCode) {
         console.error(`[${tag}] ❌ 无法获取银行代码，跳过添加银行卡`);
         return false;
@@ -204,7 +208,7 @@ export function addUserBank(adminToken, userId) {
 
     console.log(`[${tag}] 请求参数:`, JSON.stringify(payload, null, 2));
 
-    const response = tenantRequest(api, payload, { token: adminToken, isDesk: false });
+    const response = tenantRequest(api, payload, { token: adminToken, isDesk: false, forceTenant });
 
     // console.log(`[${tag}] 响应状态码: ${response.status}`);
     // console.log(`[${tag}] 响应msgCode: ${response.msgCode}`);
@@ -224,14 +228,15 @@ export function addUserBank(adminToken, userId) {
  * 添加电子钱包
  * @param {string} adminToken - 后台管理员token
  * @param {string} userId - 用户ID
+ * @param {boolean} [forceTenant=false] - 同 getBankCode
  * @returns {boolean}
  */
-export function addUserWallet(adminToken, userId) {
+export function addUserWallet(adminToken, userId, forceTenant = false) {
     const api = '/api/Users/AddUserWallet';
     const tag = 'AddUserWallet';
 
     // 获取电子钱包代码（type=2）
-    const bankCode = getBankCode(adminToken, '2');
+    const bankCode = getBankCode(adminToken, '2', forceTenant);
     if (!bankCode) {
         console.error(`[${tag}] ❌ 无法获取电子钱包代码，跳过添加电子钱包`);
         return false;
@@ -246,7 +251,7 @@ export function addUserWallet(adminToken, userId) {
 
     console.log(`[${tag}] 请求参数:`, JSON.stringify(payload, null, 2));
 
-    const response = tenantRequest(api, payload, { token: adminToken, isDesk: false });
+    const response = tenantRequest(api, payload, { token: adminToken, isDesk: false, forceTenant });
 
     console.log(`[${tag}] 响应状态码: ${response.status}`);
     console.log(`[${tag}] 响应msgCode: ${response.msgCode}`);
@@ -266,9 +271,10 @@ export function addUserWallet(adminToken, userId) {
  * 添加PIX
  * @param {string} adminToken - 后台管理员token
  * @param {string} userId - 用户ID
+ * @param {boolean} [forceTenant=false] - 同 getBankCode
  * @returns {boolean}
  */
-export function addUserPix(adminToken, userId) {
+export function addUserPix(adminToken, userId, forceTenant = false) {
     const api = '/api/Users/AddUserWallet';
     const tag = 'AddUserPix';
 
@@ -281,7 +287,7 @@ export function addUserPix(adminToken, userId) {
 
     console.log(`[${tag}] 请求参数:`, JSON.stringify(payload, null, 2));
 
-    const response = tenantRequest(api, payload, { token: adminToken, isDesk: false });
+    const response = tenantRequest(api, payload, { token: adminToken, isDesk: false, forceTenant });
 
     console.log(`[${tag}] 响应状态码: ${response.status}`);
     console.log(`[${tag}] 响应msgCode: ${response.msgCode}`);
@@ -301,9 +307,10 @@ export function addUserPix(adminToken, userId) {
  * 添加USDT
  * @param {string} adminToken - 后台管理员token
  * @param {string} userId - 用户ID
+ * @param {boolean} [forceTenant=false] - 同 getBankCode
  * @returns {boolean}
  */
-export function addUserUsdt(adminToken, userId) {
+export function addUserUsdt(adminToken, userId, forceTenant = false) {
     const api = '/api/Users/AddUserWallet';
     const tag = 'AddUserUsdt';
 
@@ -319,7 +326,7 @@ export function addUserUsdt(adminToken, userId) {
 
     console.log(`[${tag}] 请求参数:`, JSON.stringify(payload, null, 2));
 
-    const response = tenantRequest(api, payload, { token: adminToken, isDesk: false });
+    const response = tenantRequest(api, payload, { token: adminToken, isDesk: false, forceTenant });
 
     console.log(`[${tag}] 响应状态码: ${response.status}`);
     console.log(`[${tag}] 响应msgCode: ${response.msgCode}`);
@@ -339,9 +346,10 @@ export function addUserUsdt(adminToken, userId) {
  * 添加UPI
  * @param {string} adminToken - 后台管理员token
  * @param {string} userId - 用户ID
+ * @param {boolean} [forceTenant=false] - 同 getBankCode
  * @returns {boolean}
  */
-export function addUserUpi(adminToken, userId) {
+export function addUserUpi(adminToken, userId, forceTenant = false) {
     const api = '/api/Users/AddUserWallet';
     const tag = 'AddUserUpi';
 
@@ -351,7 +359,7 @@ export function addUserUpi(adminToken, userId) {
         walletType: 5 // 5表示UPI
     };
 
-    const response = tenantRequest(api, payload, { token: adminToken, isDesk: false });
+    const response = tenantRequest(api, payload, { token: adminToken, isDesk: false, forceTenant });
 
     if (!response || response.msgCode !== 0) {
         console.error(`[${tag}] 添加UPI失败:`, response);
@@ -375,8 +383,13 @@ function generateHolderName() {
     return name;
 }
 
-/** msgCode=13 Too frequent access 时退避重试 */
-function addFrontWithdrawWallet(userToken, payload, tag) {
+/**
+ * msgCode=13 Too frequent access 时退避重试，返回原始细节不简化成 boolean——
+ * 「已绑满」(10030银行卡/10031电子钱包/10032USDT/10039UPI) 和「真正绑定成功」
+ * 都是 ok=true，但 alreadyFull 区分开，验证"绑定数量上限"功能必须靠这个字段，
+ * 不能用下面包装出的 addFrontBankCard 等 boolean 版本（那层会把两者都当 true）。
+ */
+function addFrontWithdrawWalletRaw(userToken, payload, tag) {
     console.log(`[${tag}] 请求参数:`, JSON.stringify(payload));
     let response = null;
     for (let attempt = 1; attempt <= 4; attempt++) {
@@ -385,17 +398,27 @@ function addFrontWithdrawWallet(userToken, payload, tag) {
         console.warn(`[${tag}] 访问太频繁，${attempt * 3}s 后重试 (${attempt}/4)`);
         sleep(attempt * 3);
     }
-    // 已绑满（10030 银行卡 / 10031 电子钱包 / 10032 USDT），已有可用钱包，视为成功
-    if (response && [10030, 10031, 10032].includes(response.msgCode)) {
-        console.log(`[${tag}] ✅ 已绑定过，沿用现有钱包`);
-        return true;
+    const msgCode = response && response.msgCode;
+    const msg = response && response.msg;
+    // 已绑满（10030 银行卡 / 10031 电子钱包 / 10032 USDT），已有可用钱包；UPI 达到
+    // 数量上限走的是完全不同的错误码 10039"You have already bound the UPI,
+    // please contact customer service to modify"（2026-11-06 UAT 实测确认，不是
+    // 和前三者同模式的 10033——这里原先按命名规律瞎猜的 10033 在UAT上从未出现过）
+    if ([10030, 10031, 10032, 10039].includes(msgCode)) {
+        console.log(`[${tag}] ⚠️ 已绑满(msgCode=${msgCode} msg=${msg})，本次未新增`);
+        return { ok: true, alreadyFull: true, msgCode, msg };
     }
-    if (!response || response.msgCode !== 0) {
-        console.error(`[${tag}] ❌ 添加失败: msgCode=${response && response.msgCode} msg=${response && response.msg}`);
-        return false;
+    if (!response || msgCode !== 0) {
+        console.error(`[${tag}] ❌ 添加失败: msgCode=${msgCode} msg=${msg}`);
+        return { ok: false, alreadyFull: false, msgCode, msg };
     }
     console.log(`[${tag}] ✅ 添加成功`);
-    return true;
+    return { ok: true, alreadyFull: false, msgCode, msg };
+}
+
+/** 包装成 boolean（兼容原有调用方：唯一性验证等场景不关心"是否因为已绑满才成功"） */
+function addFrontWithdrawWallet(userToken, payload, tag) {
+    return addFrontWithdrawWalletRaw(userToken, payload, tag).ok;
 }
 
 /** 会员已有真实姓名时 holderName 必须一致（否则 10035 Full name is not match） */
@@ -411,14 +434,28 @@ export function getFrontRealName(userToken) {
  * @param {string} [holderName]
  * @param {string} [cardNo] - 指定卡号（不传则随机生成）。用于"多个用户绑定同一张卡"
  *   这类唯一性验证场景——不指定就每次调用都会生成不同的卡号，没法测同卡冲突。
+ * @param {string} [ifscCode] - 指定IFSC（不传则随机生成）。用于"IFSC自动校验"场景——
+ *   需要精确控制前4位对应的银行命中情况（唯一/多条/无命中），不能用随机值。
  */
-export function addFrontBankCard(userToken, bankCode = 'INR10125', holderName = '', cardNo = '') {
+export function addFrontBankCard(userToken, bankCode = 'INR10125', holderName = '', cardNo = '', ifscCode = '') {
     return addFrontWithdrawWallet(userToken, {
         bankCode: bankCode,
         holderName: holderName || getFrontRealName(userToken) || generateHolderName(),
         accountNo: cardNo || generateNumberString(18, true),
         mobileNo: generateNumberString(10, true),
-        ifscCode: generateIFSC(),
+        ifscCode: ifscCode || generateIFSC(),
+        withdrawType: 'BankCard'
+    }, 'AddFrontBankCard');
+}
+
+/** 同 addFrontBankCard，返回 {ok, alreadyFull, msgCode, msg} 而非简化的 boolean */
+export function addFrontBankCardRaw(userToken, bankCode = 'INR10125', holderName = '', cardNo = '', ifscCode = '') {
+    return addFrontWithdrawWalletRaw(userToken, {
+        bankCode: bankCode,
+        holderName: holderName || getFrontRealName(userToken) || generateHolderName(),
+        accountNo: cardNo || generateNumberString(18, true),
+        mobileNo: generateNumberString(10, true),
+        ifscCode: ifscCode || generateIFSC(),
         withdrawType: 'BankCard'
     }, 'AddFrontBankCard');
 }
@@ -433,6 +470,16 @@ export function addFrontBankCard(userToken, bankCode = 'INR10125', holderName = 
  */
 export function addFrontEWallet(userToken, bankCode = 'ceshiyong', holderName = '', accountNo = '') {
     return addFrontWithdrawWallet(userToken, {
+        bankCode: bankCode,
+        holderName: holderName || getFrontRealName(userToken) || generateHolderName(),
+        accountNo: accountNo || generateNumberString(10, true),
+        withdrawType: 'EWallet'
+    }, 'AddFrontEWallet');
+}
+
+/** 同 addFrontEWallet，返回 {ok, alreadyFull, msgCode, msg} 而非简化的 boolean */
+export function addFrontEWalletRaw(userToken, bankCode = 'ceshiyong', holderName = '', accountNo = '') {
+    return addFrontWithdrawWalletRaw(userToken, {
         bankCode: bankCode,
         holderName: holderName || getFrontRealName(userToken) || generateHolderName(),
         accountNo: accountNo || generateNumberString(10, true),
@@ -455,6 +502,16 @@ export function addFrontUsdt(userToken, address = '') {
     }, 'AddFrontUsdt');
 }
 
+/** 同 addFrontUsdt，返回 {ok, alreadyFull, msgCode, msg} 而非简化的 boolean */
+export function addFrontUsdtRaw(userToken, address = '') {
+    return addFrontWithdrawWalletRaw(userToken, {
+        networkType: 'TRC20',
+        usdtAddress: address || generateTRONAddress(),
+        aliasAddress: generateRandomString(6),
+        withdrawType: 'USDT'
+    }, 'AddFrontUsdt');
+}
+
 /**
  * 前台添加 UPI（2026-11-03 实测确认：后台 /api/Users/AddUserWallet walletType=5
  * 返回 msgCode=0 但不落库，和银行卡当初发现的"假成功"是同一个问题；UPI 要真正
@@ -468,17 +525,28 @@ export function addFrontUpi(userToken, holderName = '') {
     }, 'AddFrontUpi');
 }
 
+/** 同 addFrontUpi，返回 {ok, alreadyFull, msgCode, msg} 而非简化的 boolean */
+export function addFrontUpiRaw(userToken, holderName = '') {
+    return addFrontWithdrawWalletRaw(userToken, {
+        holderName: holderName || getFrontRealName(userToken) || generateHolderName(),
+        accountNo: generateUPIFormat(),
+        withdrawType: 'UPI'
+    }, 'AddFrontUpi');
+}
+
 /**
  * 批量添加所有类型的钱包
  * @param {string} adminToken - 后台管理员token
  * @param {string} userId - 用户ID
  * @param {string} userToken - 会员token（传了就走前台接口添加银行卡/电子钱包/USDT，推荐）
+ * @param {boolean} [forceTenant=false] - adminToken 是商户自己登录拿到的（非集团token）时传 true，
+ *   同 getBankCode 的说明
  * @returns {boolean} 是否全部成功
  */
-export function addAllWallets(adminToken, userId, userToken = null) {
+export function addAllWallets(adminToken, userId, userToken = null, forceTenant = false) {
     const tag = 'AddAllWallets';
 
-    if (userToken) return addAllWalletsByFront(adminToken, userId, userToken);
+    if (userToken) return addAllWalletsByFront(adminToken, userId, userToken, forceTenant);
 
     console.log(`[${tag}] ========== 开始为用户 ${userId} 添加所有钱包类型 ==========`);
 
@@ -486,16 +554,16 @@ export function addAllWallets(adminToken, userId, userToken = null) {
     const results = {};
 
     console.log(`\n[${tag}] --- 1/4 添加银行卡 ---`);
-    results.bank = addUserBank(adminToken, userId);
+    results.bank = addUserBank(adminToken, userId, forceTenant);
 
     console.log(`\n[${tag}] --- 2/4 添加电子钱包 ---`);
-    results.wallet = addUserWallet(adminToken, userId);
+    results.wallet = addUserWallet(adminToken, userId, forceTenant);
 
     console.log(`\n[${tag}] --- 3/4 添加PIX ---`);
-    results.pix = addUserPix(adminToken, userId);
+    results.pix = addUserPix(adminToken, userId, forceTenant);
 
     console.log(`\n[${tag}] --- 4/4 添加USDT ---`);
-    results.usdt = addUserUsdt(adminToken, userId);
+    results.usdt = addUserUsdt(adminToken, userId, forceTenant);
 
     // 统计结果
     const successCount = Object.values(results).filter(r => r === true).length;
@@ -509,7 +577,7 @@ export function addAllWallets(adminToken, userId, userToken = null) {
     console.log(`[${tag}] 总计: ${successCount}/${totalCount} 接口返回成功`);
 
     // AddUserWallet 可能返回 msgCode=0 却没落库（如 data=13001），以后台 GetWallet 实查为准
-    const actual = getUserWalletCount(adminToken, userId);
+    const actual = getUserWalletCount(adminToken, userId, forceTenant);
     console.log(`[${tag}] 后台实查已绑钱包: ${JSON.stringify(actual)}`);
     if (actual && actual.total === 0) {
         console.error(`[${tag}] ❌ 接口返回成功但后台查不到任何钱包，添加实际未生效`);
@@ -520,12 +588,12 @@ export function addAllWallets(adminToken, userId, userToken = null) {
 }
 
 /** 前台接口添加 银行卡/电子钱包/USDT，bankCode 用后台字典随机取（取不到用默认值），最后后台实查确认 */
-function addAllWalletsByFront(adminToken, userId, userToken) {
+function addAllWalletsByFront(adminToken, userId, userToken, forceTenant = false) {
     const tag = 'AddAllWallets';
     console.log(`[${tag}] ========== 前台接口为用户 ${userId} 添加钱包 ==========`);
 
-    const bankCode = (adminToken && getBankCode(adminToken, '1')) || 'INR10125';
-    const ewalletCode = (adminToken && getBankCode(adminToken, '2')) || 'ceshiyong';
+    const bankCode = (adminToken && getBankCode(adminToken, '1', forceTenant)) || 'INR10125';
+    const ewalletCode = (adminToken && getBankCode(adminToken, '2', forceTenant)) || 'ceshiyong';
 
     // 已有真实姓名就沿用；没有则随机一个，银行卡和电子钱包用同一个名字
     const holderName = getFrontRealName(userToken) || generateHolderName();
@@ -540,7 +608,7 @@ function addAllWalletsByFront(adminToken, userId, userToken) {
 
     console.log(`[${tag}] 银行卡: ${results.bank ? '✅' : '❌'}  电子钱包: ${results.ewallet ? '✅' : '❌'}  USDT: ${results.usdt ? '✅' : '❌'}`);
     if (adminToken) {
-        const actual = getUserWalletCount(adminToken, userId);
+        const actual = getUserWalletCount(adminToken, userId, forceTenant);
         console.log(`[${tag}] 后台实查已绑钱包: ${JSON.stringify(actual)}`);
         if (actual && actual.total === 0) {
             console.error(`[${tag}] ❌ 接口返回成功但后台查不到任何钱包，添加实际未生效`);
@@ -552,10 +620,11 @@ function addAllWalletsByFront(adminToken, userId, userToken) {
 
 /**
  * 后台查询用户已绑定的钱包数量（/api/Users/GetWallet）
+ * @param {boolean} [forceTenant=false] - 同 getBankCode
  * @returns {{bank:number, ewallet:number, pix:number, usdt:number, upi:number, total:number}|null}
  */
-export function getUserWalletCount(adminToken, userId) {
-    const response = tenantRequest('/api/Users/GetWallet', { userId: userId }, { token: adminToken, isDesk: false });
+export function getUserWalletCount(adminToken, userId, forceTenant = false) {
+    const response = tenantRequest('/api/Users/GetWallet', { userId: userId }, { token: adminToken, isDesk: false, forceTenant });
     if (!response || response.msgCode !== 0 || !response.data) return null;
     const d = response.data;
     const len = a => (Array.isArray(a) ? a.length : 0);

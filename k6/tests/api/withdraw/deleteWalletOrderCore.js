@@ -24,17 +24,17 @@ import { sendRequest, sendQueryRequest } from '../common/request.js';
 import { signAndPost } from '../activity/workOrderSuite/lib/submitHelper.js';
 import { getPendingOrders, lockOrder } from '../activity/workOrderSuite/lib/pendingHelper.js';
 
-function fetchActiveForm(adminToken, workOrderTypeId, tag) {
+function fetchActiveForm(adminToken, workOrderTypeId, tag, forceTenant = false) {
     const res = sendQueryRequest(
         { workOrderTypeId, isLoginForm: 1, pageNo: 1, pageSize: 20 },
-        '/api/TenantForm/GetPageList', tag, false, adminToken
+        '/api/TenantForm/GetPageList', tag, false, adminToken, forceTenant
     );
     if (!res || !res.list) return null;
     return res.list.find((f) => f.state === 1) || null;
 }
 
-function fetchFormFields(adminToken, formId, tag) {
-    const detail = sendRequest({ id: formId }, '/api/TenantForm/Get', tag, false, adminToken);
+function fetchFormFields(adminToken, formId, tag, forceTenant = false) {
+    const detail = sendRequest({ id: formId }, '/api/TenantForm/Get', tag, false, adminToken, forceTenant);
     if (!detail || !detail.translationData) return [];
     const trans = detail.translationData.find((t) => t.language === 'en') || detail.translationData[0];
     return (trans.fields || []).map((f) => ({ type: f.type, id: f.id }));
@@ -50,19 +50,20 @@ function fetchFormFields(adminToken, formId, tag) {
  * @param {string} tag            - 日志标签，便于区分是哪个类型的调用
  * @returns {boolean}
  */
-export function submitDeleteWalletOrder(userToken, adminToken, workOrderTypeId, fieldTypeCode, fieldValue, tag) {
-    const form = fetchActiveForm(adminToken, workOrderTypeId, tag);
+export function submitDeleteWalletOrder(userToken, adminToken, workOrderTypeId, fieldTypeCode, fieldValue, tag, forceTenant = false) {
+    const form = fetchActiveForm(adminToken, workOrderTypeId, tag, forceTenant);
     if (!form) {
         console.error(`[${tag}] 未找到 workOrderTypeId=${workOrderTypeId} 的已启用表单`);
         return false;
     }
-    const fields = fetchFormFields(adminToken, form.id, tag);
+    const fields = fetchFormFields(adminToken, form.id, tag, forceTenant);
     const formFields = fields.map((f) => ({
         typeCode: f.type,
         fieldId: f.id,
         fieldValue: f.type === fieldTypeCode ? fieldValue : ''
     }));
 
+    // 会员前台提交(userToken)，走商户前台域名，不受集团路由影响，isDesk=true不套forceTenant
     const res = signAndPost(
         { formId: form.id, workOrderTypeId, formFields },
         '/api/WorkOrder/Submit', true, userToken, `${tag}_Submit`
@@ -89,21 +90,21 @@ export function submitDeleteWalletOrder(userToken, adminToken, workOrderTypeId, 
  * @param {string} tag
  * @returns {boolean}
  */
-export function approveAndExecuteDeleteWalletOrder(adminToken, userId, deleteApi, tag) {
-    const pending = getPendingOrders(adminToken, userId);
+export function approveAndExecuteDeleteWalletOrder(adminToken, userId, deleteApi, tag, forceTenant = false) {
+    const pending = getPendingOrders(adminToken, userId, forceTenant);
     if (!pending || pending.length === 0) {
         console.error(`[${tag}] 没有待处理工单`);
         return false;
     }
     const order = pending[0];
 
-    if (!lockOrder(order.id, adminToken)) {
+    if (!lockOrder(order.id, adminToken, forceTenant)) {
         console.error(`[${tag}] 锁定工单失败`);
         return false;
     }
     sleep(2);
 
-    const deleteRes = signAndPost({ workOrderId: order.id }, deleteApi, false, adminToken, `${tag}_Delete`);
+    const deleteRes = signAndPost({ workOrderId: order.id }, deleteApi, false, adminToken, `${tag}_Delete`, {}, forceTenant);
     if (!deleteRes || deleteRes.code !== 0) {
         console.error(`[${tag}] ❌ ${deleteApi} 失败: ${JSON.stringify(deleteRes)}`);
         return false;
@@ -112,7 +113,7 @@ export function approveAndExecuteDeleteWalletOrder(adminToken, userId, deleteApi
 
     const approveRes = signAndPost(
         { workOrderId: order.id, state: 4, remark: 'auto_approve_by_k6' },
-        '/api/WorkOrder/Submit', false, adminToken, `${tag}_Approve`
+        '/api/WorkOrder/Submit', false, adminToken, `${tag}_Approve`, {}, forceTenant
     );
     if (!approveRes || approveRes.code !== 0) {
         console.warn(`[${tag}] ⚠️ 工单状态流转失败（但删除动作已生效，不影响核心结果）: ${JSON.stringify(approveRes)}`);

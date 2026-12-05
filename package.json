@@ -31,7 +31,9 @@
         "docker:up": "docker-compose up -d",
         "docker:down": "docker-compose down",
         "docker:logs": "docker-compose logs -f",
-        "docker:clean": "docker-compose down -v"
+        "docker:clean": "docker-compose down -v",
+        "browser:install": "agent-browser install",
+        "browser:mcp": "agent-browser mcp"
     },
     "keywords": [
         "k6",
@@ -45,6 +47,7 @@
     "license": "MIT",
     "devDependencies": {
         "@types/k6": "^2.0.0",
+        "agent-browser": "^0.45.0",
         "chalk": "^4.1.2",
         "cross-env": "^7.0.3",
         "csv-parse": "^5.5.3",
@@ -71,6 +74,8 @@
     },
     "homepage": "https://github.com/your-org/k6-test-framework#readme",
     "dependencies": {
+        "@anthropic-ai/sdk": "^1.14.0",
+        "@huggingface/transformers": "^4.3.2",
         "exceljs": "^4.4.0",
         "playwright": "^1.61.1",
         "teleproto": "^1.232.0",

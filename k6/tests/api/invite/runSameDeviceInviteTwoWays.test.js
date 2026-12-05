@@ -144,7 +144,8 @@ function rechargeAndBet(subToken, adminToken, label) {
     // 充值
     const rc = hybridRecharge({
         userToken: subToken, adminToken, userId,
-        amount: RECHARGE_AMOUNT, frontendFirst: true, remark: `SameDeviceTwoWays-${label}`
+        amount: RECHARGE_AMOUNT, frontendFirst: true, remark: `SameDeviceTwoWays-${label}`,
+        forceTenant: true
     });
     const recharged = !!(rc && rc.success);
     if (recharged) console.log(`[${TAG}] ✅ 充值成功 ${label}: ${rc.amount}(${rc.method || '-'})`);
@@ -277,7 +278,7 @@ export function setup() {
         console.log(`[${TAG}] ✅ ENV_CONFIG 切换为租户 ${TENANT_ID}`);
     }
 
-    const adminToken = AdminLogin();
+    const adminToken = AdminLogin(true);
     if (!adminToken) throw new Error(`[${TAG}] ❌ 管理员登录失败`);
     console.log(`[${TAG}] ✅ 管理员登录成功`);
 

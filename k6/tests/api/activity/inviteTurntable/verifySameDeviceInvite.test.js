@@ -141,7 +141,7 @@ function rechargeOneSub(subToken, adminToken, config, label) {
     const userInfo = getFrontUserInfo(subToken);
     if (!userInfo || !userInfo.userId) return { success: false, amount: 0 };
 
-    const r = hybridRecharge({ userToken: subToken, adminToken, userId: userInfo.userId, amount, frontendFirst: true, remark: `SameDevice-${label}` });
+    const r = hybridRecharge({ userToken: subToken, adminToken, userId: userInfo.userId, amount, frontendFirst: true, remark: `SameDevice-${label}`, forceTenant: true });
     return r.success ? { success: true, amount, userId: userInfo.userId } : { success: false, amount: 0, userId: userInfo.userId };
 }
 
@@ -416,7 +416,7 @@ export function setup() {
         console.log(`[${tag}] ✅ ENV_CONFIG 已切换为租户 ${config.tenantId}`);
     }
 
-    const adminToken = AdminLogin();
+    const adminToken = AdminLogin(true);
     if (!adminToken) throw new Error('后台登录失败');
     console.log(`[${tag}] ✅ 后台登录成功`);
 

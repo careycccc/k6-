@@ -13,13 +13,13 @@ const tag = 'UserAccountApi';
  * @param {number} userId - 用户ID
  * @returns {string|null} 用户账号（手机号或邮箱）
  */
-export function getUserAccount(adminToken, userId) {
+export function getUserAccount(adminToken, userId, forceTenant = false) {
     const api = '/api/Users/GetUserAccount';
     const payload = {
         userId: userId
     };
 
-    const result = sendRequest(payload, api, tag, false, adminToken);
+    const result = sendRequest(payload, api, tag, false, adminToken, forceTenant);
 
     if (!result) {
         console.error(`[${tag}] 获取用户 ${userId} 账号失败`);
@@ -67,7 +67,7 @@ export function detectAccountType(account) {
  * @param {number} delayMs - 每次请求间隔（毫秒），默认1000ms
  * @returns {Array<{userId: number, account: string, accountType: string}>}
  */
-export function batchGetUserAccounts(adminToken, userIds, delayMs = 1000) {
+export function batchGetUserAccounts(adminToken, userIds, delayMs = 1000, forceTenant = false) {
     const results = [];
 
     console.log(`[${tag}] 开始批量查询 ${userIds.length} 个用户账号...`);
@@ -77,7 +77,7 @@ export function batchGetUserAccounts(adminToken, userIds, delayMs = 1000) {
 
         console.log(`[${tag}] [${i + 1}/${userIds.length}] 查询用户 ${userId}...`);
 
-        const account = getUserAccount(adminToken, userId);
+        const account = getUserAccount(adminToken, userId, forceTenant);
 
         if (account) {
             const accountType = detectAccountType(account);
@@ -124,9 +124,9 @@ import { emailAutoLoginFlow } from '../login/EmailAutoLogin.test.js';
  * @example
  * const userToken = autoLoginByUserId(adminToken, 112389);
  */
-export function autoLoginByUserId(adminToken, userId) {
+export function autoLoginByUserId(adminToken, userId, forceTenant = false) {
     // Step 1: userId → 账号
-    const account = getUserAccount(adminToken, userId);
+    const account = getUserAccount(adminToken, userId, forceTenant);
     if (!account) {
         console.error(`[AutoLogin] userId=${userId} 获取账号失败`);
         return null;
@@ -137,7 +137,7 @@ export function autoLoginByUserId(adminToken, userId) {
     console.log(`[AutoLogin] userId=${userId} → 账号: ${account} (类型: ${accountType})`);
 
     // Step 3: 对应登录方式
-    const adminData = { token: adminToken };
+    const adminData = { token: adminToken, forceTenant };
     let token = null;
 
     if (accountType === 'phone') {
@@ -163,16 +163,19 @@ export function autoLoginByUserId(adminToken, userId) {
  *
  * @param {string} account    - 手机号或邮箱
  * @param {string} adminToken - 管理员 token（用于发验证码）
+ * @param {boolean} [forceTenant=false] - adminToken 是商户自己登录拿到的（非集团token）时传
+ *   true，否则集团模式下会被自动路由去集团域名，token/域名错配报 "Account type does not
+ *   match the admin site"（2026-11-07 实测踩坑，见 libs/http/groupRouting.js 顶部注释）
  * @returns {string|null}     - 前台用户 token
  *
  * @example
  * const userToken = autoLoginByAccount('marian0424@pp.com', adminToken);
  */
-export function autoLoginByAccount(account, adminToken) {
+export function autoLoginByAccount(account, adminToken, forceTenant = false) {
     const accountType = detectAccountType(account);
     console.log(`[AutoLogin] 账号: ${account} (类型: ${accountType})`);
 
-    const adminData = { token: adminToken };
+    const adminData = { token: adminToken, forceTenant };
 
     if (accountType === 'phone') {
         return mobileAutoLoginFlow(account, adminData);

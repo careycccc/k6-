@@ -269,7 +269,7 @@ async function executeMultiLevelInvite(rootInviteCode, levels, adminData, withRe
 function selectRandomSubordinate(adminToken, rootUserId) {
   console.log('\n[选择下级] 查询团队成员...');
 
-  const agentList = getAgentHierarchyList(adminToken, rootUserId);
+  const agentList = getAgentHierarchyList(adminToken, rootUserId, { forceTenant: true });
 
   if (!agentList || agentList.length === 0) {
     console.error('[选择下级] 未找到团队成员');
@@ -408,7 +408,7 @@ function executeTeamRechargeAndBet(adminToken, targetUserId, teamName, rechargeC
 export function setup() {
   console.log('[Setup] 开始管理员登录...');
 
-  const adminToken = AdminLogin();
+  const adminToken = AdminLogin(true);
   if (!adminToken) {
     throw new Error('管理员登录失败');
   }

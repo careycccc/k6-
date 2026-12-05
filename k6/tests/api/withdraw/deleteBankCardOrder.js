@@ -29,8 +29,8 @@ const DELETE_API = '/api/WorkOrder/DeleteUserBank';
  * @param {string} cardNo - 银行卡号
  * @returns {boolean}
  */
-export function submitDeleteBankCardOrder(userToken, adminToken, recordId, cardNo) {
-    return submitDeleteWalletOrder(userToken, adminToken, WORK_ORDER_TYPE_ID, 'BankAccountNumber', `${recordId}|${cardNo}`, TAG);
+export function submitDeleteBankCardOrder(userToken, adminToken, recordId, cardNo, forceTenant = false) {
+    return submitDeleteWalletOrder(userToken, adminToken, WORK_ORDER_TYPE_ID, 'BankAccountNumber', `${recordId}|${cardNo}`, TAG, forceTenant);
 }
 
 /**
@@ -43,6 +43,6 @@ export function submitDeleteBankCardOrder(userToken, adminToken, recordId, cardN
  * @param {number} userId
  * @returns {boolean}
  */
-export function approveAndExecuteDeleteBankCard(adminToken, userId) {
-    return approveAndExecuteDeleteWalletOrder(adminToken, userId, DELETE_API, TAG);
+export function approveAndExecuteDeleteBankCard(adminToken, userId, forceTenant = false) {
+    return approveAndExecuteDeleteWalletOrder(adminToken, userId, DELETE_API, TAG, forceTenant);
 }
