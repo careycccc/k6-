@@ -1232,3 +1232,9 @@ pinBelowLevel就报警"的检测，不会再像第一次那样悄悄放过。用
 - **老类型活动**：`reachCount`/`participationCount`/`completionCount`这三个字段继续完全不做任何断言——口径明显比新类型复杂，没有调研清楚之前贸然断言风险很高。
 - 回归测试：3004商户多个日期范围(5天范围/用户最初的12-03~12-05范围)新断言稳定通过(64/64、35/35)；3006/3007商户确认"报表批处理延迟自动跳过"这条健壮性逻辑不受影响。
 - 脚本和注释已更新，完整推导过程记录在`activityReportVerify.js`的`sumReportRows`函数注释里。
+
+**用户追问"为什么还是没看到触达/参与人数的比对"——补充两类真正能断言的验证点**：之前的处理方式是"打观察日志，不断言"，用户反馈这不算"比对"。进一步排查后找到2个新的、有扎实依据的可验证点：
+1. **比率公式本身可以断言**：报表还返回了`loginCount`(当天登录人数，同一天跨活动完全一致，是商户级全局值)字段，用多天多活动真实数据逐位核对，确认了`reachRate=reachCount/loginCount`、`participationRate=participationCount/reachCount`、`completionRate=completionCount/participationCount`(不是tooltip字面写的"/触达人数")这三条精确公式——虽然不能验证`reachCount`/`participationCount`的绝对值，但能断言"比率没有算错分母"这类bug。新增`verifyRateFormulas`函数+3条断言。
+2. **参与人数的逻辑下界**：凡是完成了签到/补签动作的人，必然点击过对应按钮，所以`participationCount`不应该小于`checkInOrResignUserCount`——这是逻辑必然成立的关系，新增1条断言。
+- 回归测试：3004商户43/43(用户最初测试范围)、76/76(5天范围)全部通过；3006商户13/13不受影响。
+- 仍然诚实保留的局限：`reachCount`/`participationCount`的**绝对值**依然无法从"奖励领取记录"这张只记成功结果的明细表推算出期望值，这是数据源的客观限制，不是实现疏漏——已在脚本注释和日志里写清楚原因。
