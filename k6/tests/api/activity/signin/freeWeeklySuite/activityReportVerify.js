@@ -368,19 +368,30 @@ function verifyActivityNameTypeConsistency(label, activity, records, reportRows)
 
     if (recordActivityNames.size === 0 && reportActivityNames.size === 0) return; // 两边都没有数据，无从比较
 
-    check(null, {
-        [`${label} 奖励领取记录与活动报表的activityName一致(实时表 vs T+1报表)`]: () =>
-            recordActivityNames.size === 0 || reportActivityNames.size === 0 ||
-            (recordActivityNames.size === 1 && reportActivityNames.size === 1 && [...recordActivityNames][0] === [...reportActivityNames][0]),
-        [`${label} 奖励领取记录与活动报表的activityType一致(实时表 vs T+1报表)`]: () =>
-            recordActivityTypes.size === 0 || reportActivityTypes.size === 0 ||
-            (recordActivityTypes.size === 1 && reportActivityTypes.size === 1 && [...recordActivityTypes][0] === [...reportActivityTypes][0])
-    });
-    logger.info(
-        `[ActivityReportVerify] ${label} 两数据源activityName/activityType交叉核对: ` +
-        `奖励领取记录=${JSON.stringify([...recordActivityNames])}/${JSON.stringify([...recordActivityTypes])}, ` +
-        `活动报表=${JSON.stringify([...reportActivityNames])}/${JSON.stringify([...reportActivityTypes])} (activity.id=${activity.id})`
-    );
+    const nameConsistent = recordActivityNames.size === 0 || reportActivityNames.size === 0 ||
+        (recordActivityNames.size === 1 && reportActivityNames.size === 1 && [...recordActivityNames][0] === [...reportActivityNames][0]);
+    const typeConsistent = recordActivityTypes.size === 0 || reportActivityTypes.size === 0 ||
+        (recordActivityTypes.size === 1 && reportActivityTypes.size === 1 && [...recordActivityTypes][0] === [...reportActivityTypes][0]);
+
+    // 一致是绝大多数场景(正常态)，不打印任何东西；只有真的不一致(数据异常信号)才输出check()失败+详细对比，避免正常跑批时刷屏
+    if (!nameConsistent) {
+        check(null, {
+            [`${label} 奖励领取记录与活动报表的activityName一致(实时表 vs T+1报表)`]: () => false
+        });
+        logger.error(
+            `[ActivityReportVerify] ${label} activityName不一致! 奖励领取记录=${JSON.stringify([...recordActivityNames])}, ` +
+            `活动报表=${JSON.stringify([...reportActivityNames])} (activity.id=${activity.id})`
+        );
+    }
+    if (!typeConsistent) {
+        check(null, {
+            [`${label} 奖励领取记录与活动报表的activityType一致(实时表 vs T+1报表)`]: () => false
+        });
+        logger.error(
+            `[ActivityReportVerify] ${label} activityType不一致! 奖励领取记录=${JSON.stringify([...recordActivityTypes])}, ` +
+            `活动报表=${JSON.stringify([...reportActivityTypes])} (activity.id=${activity.id})`
+        );
+    }
 }
 
 function verifyActivity(activity, recordsByActivity, allReportRows, effectiveEndDate) {
