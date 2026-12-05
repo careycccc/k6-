@@ -201,6 +201,14 @@ function computeExpected(records) {
  *   老类型活动的completionCount口径明显更复杂(实测100013连续两天报表completionCount都=20，但
  *     当天明细去重人数分别是23/13，完全对不上，疑似"周期累计"口径而非"当日新增")——这不是本轮
  *     调研范围(本套件主力是新类型)，老类型这几个字段继续只做观察，不做任何断言，避免错误结论。
+ *
+ * 2026-12-05补充发现：虽然reachCount/participationCount绝对值无法验证，但报表还返回了`loginCount`
+ * (当天登录人数，同一天跨活动完全相同，是商户级别的全局值)和三个比率字段reachRate/participationRate/
+ * completionRate——用多天多活动的真实数据逐位核对，确认了三个比率字段的精确计算公式：
+ *   reachRate = reachCount/loginCount；participationRate = participationCount/reachCount；
+ *   completionRate = completionCount/participationCount(不是网上/tooltip字面写的"/触达人数")。
+ * 这三个公式本身可以断言(虽然不能验证reachCount/participationCount的绝对值，但能抓出"比率算错了
+ * 分母"这类前端/后端计算bug)，只在单行(单天单活动)场景下有意义，多行求和时不透传。
  */
 function sumReportRows(rows) {
     const sum = {
@@ -224,7 +232,36 @@ function sumReportRows(rows) {
     sum.checkInAmount = Math.round(sum.checkInAmount * 100) / 100;
     sum.milestoneAmount = Math.round(sum.milestoneAmount * 100) / 100;
     sum.premiumAmount = Math.round(sum.premiumAmount * 100) / 100;
+    if (rows.length === 1) {
+        sum.loginCount = rows[0].loginCount;
+        sum.reachRate = rows[0].reachRate;
+        sum.participationRate = rows[0].participationRate;
+        sum.completionRate = rows[0].completionRate;
+    }
     return sum;
+}
+
+const RATE_EPSILON = 0.5; // 百分比容忍(报表后端四舍五入到小数点后2位，这里留一点余量)
+
+/**
+ * SW-H08：核对reachRate/participationRate/completionRate三个比率的计算公式本身是否正确。
+ * 虽然reachCount/participationCount绝对值无法验证，但分子/分母都来自报表接口自身返回的其它
+ * 字段，比率公式对不对完全可以断言——能抓出"比率用错了分母"这类bug。
+ */
+function verifyRateFormulas(dayLabel, actual) {
+    if (actual.loginCount === undefined || actual.reachRate === undefined) return; // 老类型/缺字段时不断言
+    const reachRateActual = parseFloat(actual.reachRate);
+    const participationRateActual = parseFloat(actual.participationRate);
+    const completionRateActual = parseFloat(actual.completionRate);
+    const reachRateExpected = actual.loginCount > 0 ? (actual.reachCount / actual.loginCount) * 100 : 0;
+    const participationRateExpected = actual.reachCount > 0 ? (actual.participationCount / actual.reachCount) * 100 : 0;
+    const completionRateExpected = actual.participationCount > 0 ? (actual.completionCount / actual.participationCount) * 100 : 0;
+
+    check(null, {
+        [`${dayLabel} 触达率=触达人数/登录人数(SW-H08)`]: () => Math.abs(reachRateActual - reachRateExpected) < RATE_EPSILON,
+        [`${dayLabel} 参与率=参与人数/触达人数(SW-H08)`]: () => Math.abs(participationRateActual - participationRateExpected) < RATE_EPSILON,
+        [`${dayLabel} 完成率=完成人数/参与人数(SW-H08,非官方文案写的/触达人数)`]: () => Math.abs(completionRateActual - completionRateExpected) < RATE_EPSILON
+    });
 }
 
 function verifyActivity(adminToken, activity, recordsByActivity, effectiveEndDate) {
@@ -288,11 +325,20 @@ function verifyActivity(adminToken, activity, recordsByActivity, effectiveEndDat
                     a.completionCount >= expected.checkInOrResignUserCount && a.completionCount <= expected.anyRewardUserCount
             });
 
-            // SW-H08：触达/参与人数——触达人数无官方释义、参与人数包含"点击但失败"的行为，这两者
-            // 现有"奖励领取记录"数据源都无法提供期望值，只能记录观察，不强行断言
+            // SW-H08：参与人数的下界——逻辑上必然成立：凡是完成了签到/补签动作的人，必然点击过
+            // 对应按钮，所以"参与人数"不应该小于"确定完成签到/补签的去重人数"
+            check(actual, {
+                [`${dayLabel} 参与人数不应小于签到补签去重数(SW-H08,逻辑下界)`]: (a) =>
+                    a.participationCount >= expected.checkInOrResignUserCount
+            });
+
+            // SW-H08：触达率/参与率/完成率三个比率公式本身可以断言(见sumReportRows注释里的公式推导)
+            verifyRateFormulas(dayLabel, actual);
+
+            // 触达人数/参与人数绝对值——现有"奖励领取记录"数据源无法提供期望值，只能记录观察
             logger.info(
-                `[ActivityReportVerify] ${dayLabel} 触达=${actual.reachCount}(无法验证,无数据源), ` +
-                `参与=${actual.participationCount}(无法验证,含点击失败场景), ` +
+                `[ActivityReportVerify] ${dayLabel} 触达=${actual.reachCount}(绝对值无法验证,无数据源), ` +
+                `参与=${actual.participationCount}(绝对值无法验证,含点击失败场景；已断言下界+比率公式), ` +
                 `完成=${actual.completionCount}∈[${expected.checkInOrResignUserCount},${expected.anyRewardUserCount}](SW-H09,已断言)`
             );
         }
