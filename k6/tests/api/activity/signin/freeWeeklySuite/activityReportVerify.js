@@ -157,9 +157,11 @@ function computeExpected(records) {
     let checkInAmount = 0;
     let milestoneAmount = 0;
     let premiumAmount = 0;
+    let totalRewardAmount = 0; // 不限rewardSource的全部金额合计——对应报表"派发奖励金额(rewardAmount)"
 
     for (const r of records) {
         anyRewardUsers.add(r.userId);
+        totalRewardAmount += r.receiveAmount || 0;
         if (r.rewardSource === REWARD_SOURCE.DAILY) {
             checkInUsers.add(r.userId);
             checkInOrResignUsers.add(r.userId);
@@ -189,7 +191,8 @@ function computeExpected(records) {
         milestoneUserCount: milestoneUsers.size,
         milestoneAmount: Math.round(milestoneAmount * 100) / 100,
         premiumUserCount: premiumUsers.size,
-        premiumAmount: Math.round(premiumAmount * 100) / 100
+        premiumAmount: Math.round(premiumAmount * 100) / 100,
+        totalRewardAmount: Math.round(totalRewardAmount * 100) / 100
     };
 }
 
@@ -223,7 +226,9 @@ function sumReportRows(rows) {
     const sum = {
         checkInUserCount: 0, resignUserCount: 0, resignCount: 0, checkInAmount: 0,
         milestoneUserCount: 0, milestoneAmount: 0, premiumUserCount: 0, premiumAmount: 0,
-        reachCount: 0, participationCount: 0, completionCount: 0
+        reachCount: 0, participationCount: 0, completionCount: 0,
+        rewardAmount: 0, manualReceiveCount: 0, manualReceiveAmount: 0,
+        autoReceiveCount: 0, autoReceiveAmount: 0
     };
     for (const row of rows) {
         sum.checkInUserCount += row.checkInUserCount || 0;
@@ -237,15 +242,24 @@ function sumReportRows(rows) {
         sum.reachCount += row.reachCount || 0;
         sum.participationCount += row.participationCount || 0;
         sum.completionCount += row.completionCount || 0;
+        sum.rewardAmount += row.rewardAmount || 0;
+        sum.manualReceiveCount += row.manualReceiveCount || 0;
+        sum.manualReceiveAmount += row.manualReceiveAmount || 0;
+        sum.autoReceiveCount += row.autoReceiveCount || 0;
+        sum.autoReceiveAmount += row.autoReceiveAmount || 0;
     }
     sum.checkInAmount = Math.round(sum.checkInAmount * 100) / 100;
     sum.milestoneAmount = Math.round(sum.milestoneAmount * 100) / 100;
     sum.premiumAmount = Math.round(sum.premiumAmount * 100) / 100;
+    sum.rewardAmount = Math.round(sum.rewardAmount * 100) / 100;
+    sum.manualReceiveAmount = Math.round(sum.manualReceiveAmount * 100) / 100;
+    sum.autoReceiveAmount = Math.round(sum.autoReceiveAmount * 100) / 100;
     if (rows.length === 1) {
         sum.loginCount = rows[0].loginCount;
         sum.reachRate = rows[0].reachRate;
         sum.participationRate = rows[0].participationRate;
         sum.completionRate = rows[0].completionRate;
+        sum.manualCostRate = rows[0].manualCostRate;
     }
     return sum;
 }
@@ -348,6 +362,26 @@ function verifyActivity(adminToken, activity, recordsByActivity, effectiveEndDat
                 [`${dayLabel} 参与人数不应小于签到补签去重数(SW-H08,逻辑下界)`]: (a) =>
                     a.participationCount >= expected.checkInOrResignUserCount
             });
+
+            // 2026-12-05用户追问后新增：派发奖励金额/手动领取人数/自动领取——这三个之前完全没碰过，
+            // 实测确认"派发奖励金额"=明细表(不限rewardSource)全部金额合计，精确吻合，可以做强断言；
+            // "手动领取人数"和completionCount数值相同(同一套后端逻辑的两个展示字段)，有同样的边界
+            // 误差，用相同的区间断言；新类型应100%手动领取，自动领取人数/金额应恒为0(SW-H10)
+            check(actual, {
+                [`${dayLabel} 派发奖励金额=明细表全部金额合计(SW-H11,无"-"列遗漏)`]: (a) =>
+                    Math.abs(a.rewardAmount - expected.totalRewardAmount) < AMOUNT_EPSILON,
+                [`${dayLabel} 手动领取人数落在合理区间[仅签到补签去重数,任意奖励去重数]`]: (a) =>
+                    a.manualReceiveCount >= expected.checkInOrResignUserCount && a.manualReceiveCount <= expected.anyRewardUserCount,
+                [`${dayLabel} 新类型自动领取人数应为0(SW-H10)`]: (a) => a.autoReceiveCount === 0,
+                [`${dayLabel} 新类型自动领取金额应为0(SW-H10)`]: (a) => a.autoReceiveAmount === 0
+            });
+
+            // "手动领取金额(成本率)"：UI上无官方tooltip，实测反推未找到规律(不等于派发总额，也不等于
+            // 签到+补签+累计的金额合计)，暂未查明真实口径，诚实记录观察值，不编造公式强行断言
+            logger.info(
+                `[ActivityReportVerify] ${dayLabel} 手动领取金额=${actual.manualReceiveAmount}(口径未查明,不等于派发总额${actual.rewardAmount}，` +
+                `也不等于签到补签金额${expected.checkInAmount}或+累计${(expected.checkInAmount + expected.milestoneAmount).toFixed(2)}，只做观察不断言)`
+            );
 
             // 2026-12-05纠正：这不是SW-H08的有效验证，只是报表接口自身字段的算术自洽性观察
             // (分子分母同源，查不出reachCount/participationCount本身统计得对不对，见函数注释)
