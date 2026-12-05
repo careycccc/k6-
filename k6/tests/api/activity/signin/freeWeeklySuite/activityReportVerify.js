@@ -15,8 +15,19 @@
  *     **3004是premiumClaimRule=2(都可领/多档位)模式，一人一天可能领了多档，金额要把该用户当天
  *     全部premium记录累加，不能只取一笔或最高一档**；3006/3007是HIGHEST_ONLY模式才是"每人每天最多1笔"。
  *
+ * 2026-12-05用内置浏览器找到报表页面的官方tooltip + 实测数据反推确认的另外3个通用字段(新老类型
+ * 都有，之前完全没验证，见sumReportRows函数注释里的完整推导过程)：
+ *   - 触达人数(reachCount)：无官方tooltip说明，现有数据源无法验证，只做观察。
+ *   - 参与人数(participationCount)：官方释义="当日点过签到/补签/领取按钮的人数(不论成败)"——"点击
+ *     但失败"不会落在"奖励领取记录"明细表里，现有数据源无法验证，只做观察。
+ *   - 完成人数(completionCount)：官方释义写的是"当日领到任意一项奖励的人数"，但实测发现真实口径
+ *     更严格——**只领了milestone/premium、当天没有签到/补签动作的用户不算完成**。已用新类型活动
+ *     两天真实数据验证，一天完全吻合、一天有1人边界误差未查明根因，因此只对新类型活动做"完成人数
+ *     落在[仅签到补签去重数,任意奖励去重数]区间"的断言，不做精确相等断言；老类型活动这几个字段的
+ *     真实口径明显更复杂(疑似涉及"周期累计"而非"当日新增")，不在本轮调研范围内，继续只做观察。
+ *
  * 用法(只需要商户ID+时间范围，脚本自动发现该商户下全部签到活动，不需要手动传activityId)：
- *   k6 run -e TENANT_ID=3004 -e START_DATE=2026-12-01 -e END_DATE=2026-12-05 activityReportVerify.js
+ *   k6 run -e TENANT_ID=3004 -e START_DATE=2026-12-03 -e END_DATE=2026-12-05 activityReportVerify.js
  *   不传START_DATE/END_DATE时默认只核对"今天"。
  */
 
@@ -127,7 +138,8 @@ function findLatestReportDate(adminToken) {
 
 /** 从明细记录本地聚合出"期望的报表统计值" */
 function computeExpected(records) {
-    const participateUsers = new Set();
+    const anyRewardUsers = new Set(); // 当天产生过任意一条奖励记录(不论来源)的去重用户——明细表能看到的"上界"
+    const checkInOrResignUsers = new Set(); // 当天领了DAILY或DAILY_RESIGN(=真正做了"今日签到/补签"动作)的去重用户——"下界"
     const checkInUsers = new Set();
     const resignUsers = new Set();
     const milestoneUsers = new Set();
@@ -138,12 +150,14 @@ function computeExpected(records) {
     let premiumAmount = 0;
 
     for (const r of records) {
-        participateUsers.add(r.userId);
+        anyRewardUsers.add(r.userId);
         if (r.rewardSource === REWARD_SOURCE.DAILY) {
             checkInUsers.add(r.userId);
+            checkInOrResignUsers.add(r.userId);
             checkInAmount += r.receiveAmount || 0;
         } else if (r.rewardSource === REWARD_SOURCE.DAILY_RESIGN) {
             resignUsers.add(r.userId);
+            checkInOrResignUsers.add(r.userId);
             resignCount += 1;
             checkInAmount += r.receiveAmount || 0;
         } else if (r.rewardSource === REWARD_SOURCE.MILESTONE) {
@@ -157,7 +171,8 @@ function computeExpected(records) {
 
     return {
         recordCount: records.length,
-        participationCount: participateUsers.size,
+        anyRewardUserCount: anyRewardUsers.size,
+        checkInOrResignUserCount: checkInOrResignUsers.size,
         checkInUserCount: checkInUsers.size,
         resignUserCount: resignUsers.size,
         resignCount,
@@ -169,12 +184,29 @@ function computeExpected(records) {
     };
 }
 
-/** 把活动报表list里[START_DATE,END_DATE]范围内的若干天行求和成一个"实际值"对象，口径跟computeExpected对齐 */
+/**
+ * 把活动报表list里若干天行(通常只传1行,因为"人数"字段必须按天核对)求和/透传成一个"实际值"对象。
+ * 2026-12-05用内置浏览器找到后台tooltip原文+实测数据反推确认三个通用字段(新老类型都有)的真实含义：
+ *   - reachCount(触达人数)：无官方tooltip说明，初步观察同一天不同活动这个值的隐含分母接近
+ *     (猜测="该活动当天满足参与资格/活跃的目标会员数")，但没有可用数据源算出期望值，无法验证。
+ *   - participationCount(参与人数)：tooltip原文"当日点过签到/补签/领取按钮的人数"——**不论成败**，
+ *     这个"点击但失败"的行为不会出现在"奖励领取记录"明细表里，现有数据源无法完整验证。
+ *   - completionCount(完成人数)：tooltip原文"当日领到任意一项奖励的人数"，但实测发现真实口径比
+ *     字面更严格——**只领了milestone/premium、但当天没有领DAILY/DAILY_RESIGN(即没有做"今日签到/
+ *     补签"这个核心动作)的用户不算完成**(2026-12-05用100016活动2026-12-04这天的数据验证：7个
+ *     产生过记录的用户里有1个只领了premium，报表completionCount=6，排除该用户后=6，完全吻合)。
+ *     12-03这天用同样规则算出13，报表实际是14，差1人未能查明根因(扩大查询窗口未发现遗漏记录，
+ *     可能是某条边界记录的产生方式特殊)——因此只对新类型活动做**区间断言**
+ *     (checkInOrResignUserCount ≤ 报表completionCount ≤ anyRewardUserCount)，不做精确相等断言。
+ *   老类型活动的completionCount口径明显更复杂(实测100013连续两天报表completionCount都=20，但
+ *     当天明细去重人数分别是23/13，完全对不上，疑似"周期累计"口径而非"当日新增")——这不是本轮
+ *     调研范围(本套件主力是新类型)，老类型这几个字段继续只做观察，不做任何断言，避免错误结论。
+ */
 function sumReportRows(rows) {
     const sum = {
         checkInUserCount: 0, resignUserCount: 0, resignCount: 0, checkInAmount: 0,
         milestoneUserCount: 0, milestoneAmount: 0, premiumUserCount: 0, premiumAmount: 0,
-        participationCount: 0
+        reachCount: 0, participationCount: 0, completionCount: 0
     };
     for (const row of rows) {
         sum.checkInUserCount += row.checkInUserCount || 0;
@@ -185,7 +217,9 @@ function sumReportRows(rows) {
         sum.milestoneAmount += row.milestoneAmount || 0;
         sum.premiumUserCount += row.premiumUserCount || 0;
         sum.premiumAmount += row.premiumAmount || 0;
+        sum.reachCount += row.reachCount || 0;
         sum.participationCount += row.participationCount || 0;
+        sum.completionCount += row.completionCount || 0;
     }
     sum.checkInAmount = Math.round(sum.checkInAmount * 100) / 100;
     sum.milestoneAmount = Math.round(sum.milestoneAmount * 100) / 100;
@@ -247,11 +281,19 @@ function verifyActivity(adminToken, activity, recordsByActivity, effectiveEndDat
                 [`${dayLabel} 充值加赠金额一致(SW-H11,多档累加口径)`]: (a) => Math.abs(a.premiumAmount - expected.premiumAmount) < AMOUNT_EPSILON
             });
 
-            // SW-H08/H09：当日参与/完成人数——这两个字段口径存疑(之前抓包发现participationRate经常超100%)，
-            // 先只记录对比观察，不强行断言相等，避免把"报表口径跟我们理解不一样"误判成bug
+            // SW-H09：完成人数——2026-12-05已查明真实口径="排除只领milestone/premium、未签到/补签的用户"，
+            // 但仍有个别边界情况未100%查明(见sumReportRows注释)，用区间断言而非精确相等，避免误报
+            check(actual, {
+                [`${dayLabel} 完成人数落在合理区间[仅签到补签去重数,任意奖励去重数](SW-H09)`]: (a) =>
+                    a.completionCount >= expected.checkInOrResignUserCount && a.completionCount <= expected.anyRewardUserCount
+            });
+
+            // SW-H08：触达/参与人数——触达人数无官方释义、参与人数包含"点击但失败"的行为，这两者
+            // 现有"奖励领取记录"数据源都无法提供期望值，只能记录观察，不强行断言
             logger.info(
-                `[ActivityReportVerify] ${dayLabel} 参与人数对比(仅观察,不强制断言): 报表=${actual.participationCount}, ` +
-                `明细去重用户数=${expected.participationCount}(这两个口径是否应该相等尚未确认,见SW-H08/H09)`
+                `[ActivityReportVerify] ${dayLabel} 触达=${actual.reachCount}(无法验证,无数据源), ` +
+                `参与=${actual.participationCount}(无法验证,含点击失败场景), ` +
+                `完成=${actual.completionCount}∈[${expected.checkInOrResignUserCount},${expected.anyRewardUserCount}](SW-H09,已断言)`
             );
         }
         if (skippedDates.length > 0) {
