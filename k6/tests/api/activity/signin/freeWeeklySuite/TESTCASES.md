@@ -1265,3 +1265,22 @@ pinBelowLevel就报警"的检测，不会再像第一次那样悄悄放过。用
 - **老类型(100013/100012)的rewardAmount完全不等于明细表金额合计**(12-03: 1490 vs 780；12-04: 310 vs 380)——进一步印证老类型报表整体口径(不止completionCount，连rewardAmount都)跟新类型完全不同，疑似"周期累计"口径，继续不对老类型做这类断言。
 
 回归测试：3004商户45/45(用户测试范围)、79/79(5天范围)全部通过；3006/3007商户确认健壮性不受影响(100017/100018这两个新类型活动在能测的日期范围内暂无数据，无法进一步交叉验证HIGHEST_ONLY模式下是否同样成立，如实记录为局限)。
+
+### 10.9d 2026-12-05 用户追问"领取状态字段不是也能用吗"——彻底查明completionCount/manualReceiveCount/manualReceiveAmount的精确口径，顺带修复两个架构缺陷
+
+用户看到"奖励领取记录"页面截图里的"领取状态"列(待领取/系统发放/手动领取/已作废)，追问："通过奖励领取记录里面的领取状态就可以很好的知道是待领取，系统发放，手动领取，已作废的为什么会推不出来呢？"——点破了之前10.9c节"手动领取人数区间断言/手动领取金额口径未查明"这两个长期悬而未决问题的真正根因：明细表自带`receiveMode`字段，之前完全没用它做统计，一直用`rewardSource`排除法去猜。
+
+**用内置浏览器hook真实请求payload实锤确认`receiveMode`取值**：UI筛选"已作废"时payload带`receiveMode:3`。反推确认 `0=待领取，2=手动领取，3=已作废`("系统发放"对应数值未实测，新类型`autoReceiveCount`恒为0用不到)。
+
+**用两天真实数据反推验证，三个字段全部精确吻合，不再需要区间断言/观察日志**：
+- `completionCount` = `manualReceiveCount` = **`receiveMode===2`(手动领取成功)的去重人数**——不是之前猜测的"排除只领milestone/premium的用户"规则。10.9c节那"1人边界误差未查明根因"的真正原因：那个有DAILY/RESIGN记录但没被算进completionCount的用户，TA当天的DAILY/RESIGN记录当时的`receiveMode`其实还是0(待领取)，不该算"完成"——跟`rewardSource`完全无关，用`receiveMode`一判就对了。
+- `manualReceiveAmount` = **`receiveMode===2`的记录金额合计**——之前反推不出任何公式的根因同样是漏看了这个字段。
+- 全部已从"区间断言/纯观察日志"**升级为精确断言**(`check()`)。
+
+**连带发现并修复两个架构缺陷(用户主动提出排查思路带出来的)**：
+1. **"activityId筛选无效"的历史结论本质是传错参数名**：同一次hook payload意外发现UI传的筛选字段其实是`activityName`(活动名称，精确匹配)，不是`activityId`。补上`signinApi.js`的`getDailyCheckInUserList`函数的`opts.activityName`/`opts.receiveMode`两个可选参数，修正函数注释里的历史性错误描述；调用方仍保持"查全部+本地按activityId分组"的做法，不依赖"活动名称不重复"假设。
+2. **活动清单不能依赖"进行中"活动列表过滤**：用户提出"先查活动报表看有哪些活动名字，再去查奖励领取记录"这个查询逻辑建议，排查后发现旧实现用`getDailyCheckInList`的`activityStatus===1&&state===1`过滤会漏掉"日期范围内曾产生数据、但现在已关闭/过期"的历史活动——实测3004商户活动ID=36("vip5-7每日签到")就是这种漏掉的情况。**修复**：改为先拉取"不限activityId"的活动报表全量数据，从日期范围内的行反查真正涉及的活动清单；"进行中"列表仅用于日志提示哪些是历史/已关闭活动，不再决定核对范围。同时发现"不限activityId"查询`GetDailyCheckInTotalReport`原来固定取`pageSize=500`的第1页，而3004商户`totalCount=1208,totalPage=3`，只拿到约41%数据——一并补上完整分页循环。
+
+**新增交叉验证(用户提出的新要求)**："奖励领取记录"是实时表，"活动报表"是T+1批处理生成，用户指出这两个表对同一个`activityId`返回的`activityName`/`activityType`理应完全一致，新增`verifyActivityNameTypeConsistency`断言核对，防止两张表数据不一致。
+
+回归测试：3004商户多个日期范围(含补上活动36的12-01~12-04范围)全部通过；3006商户29/29通过(之前只有13个check，活动清单反查修复后覆盖面显著提升)；3007商户31/31通过(之前只有0-1个check)。
