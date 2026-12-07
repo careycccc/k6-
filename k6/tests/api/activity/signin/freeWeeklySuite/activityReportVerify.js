@@ -58,7 +58,7 @@
  * 延迟变化)——新增`verifyActivityNameTypeConsistency`断言核对，防止两个表的数据有不一致。
  *
  * 用法(只需要商户ID+时间范围，脚本自动发现该商户下全部签到活动，不需要手动传activityId)：
- *   k6 run -e TENANT_ID=3004 -e START_DATE=2026-12-03 -e END_DATE=2026-12-05 activityReportVerify.js
+ *   k6 run -e TENANT_ID=3004 -e START_DATE=2026-12-05 -e END_DATE=2026-12-05 activityReportVerify.js
  *   不传START_DATE/END_DATE时默认核对"昨天"(报表至少T+1生成，核对"今天"永远查不到任何报表数据)。
  */
 
