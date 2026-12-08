@@ -213,6 +213,7 @@ function runScript(scriptEntry, formValues) {
                 runId,
                 scriptId: scriptEntry.id,
                 title: scriptEntry.title,
+                kind: scriptEntry.kind,
                 startedAt: new Date(startedAt).toISOString(),
                 durationMs,
                 exitCode,

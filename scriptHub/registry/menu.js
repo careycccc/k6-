@@ -59,6 +59,8 @@ module.exports = [
     {
         key: 'system',
         title: '系统管理',
-        children: [],
+        children: [
+            { key: 'selfcheck', title: '平台自检' },
+        ],
     },
 ];

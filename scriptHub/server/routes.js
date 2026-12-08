@@ -8,9 +8,12 @@ const path = require('path');
 const MENU = require('../registry/menu');
 const { ALL_SCRIPTS } = require('../registry/scripts');
 const { runScript } = require('./runner');
+const liveRunner = require('./liveRunner');
 
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
+const RUNS_DIR = path.join(__dirname, '..', 'runs');
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
+const STATIC_FILES = ['app.js', 'style.css', 'reportShared.js', 'report.html', 'report.js', 'runs.html', 'runs.js', 'compare.html', 'compare.js'];
 
 function sendJson(res, status, obj) {
     const body = JSON.stringify(obj);
@@ -59,7 +62,59 @@ function publicFieldsForScript(entry) {
         title: entry.title,
         description: entry.description || '',
         params: entry.params,
+        runnable: entry.runnable !== false,
+        unavailableReason: entry.unavailableReason || null,
     };
+}
+
+/**
+ * 统一的"运行记录列表"——同时覆盖一期的同步 seed/verify 运行(扁平 <uuid>.json 文件)
+ * 和二期的异步 load 运行(<uuid>/ 目录)，按开始时间倒序。
+ */
+function listUnifiedRuns() {
+    let entries;
+    try {
+        entries = fs.readdirSync(RUNS_DIR, { withFileTypes: true });
+    } catch (e) {
+        return [];
+    }
+    const rows = [];
+    for (const ent of entries) {
+        if (ent.isFile() && ent.name.endsWith('.json')) {
+            try {
+                const data = JSON.parse(fs.readFileSync(path.join(RUNS_DIR, ent.name), 'utf-8'));
+                rows.push({
+                    runId: data.runId,
+                    scriptId: data.scriptId,
+                    title: data.title,
+                    kind: data.kind || 'verify',
+                    status: data.exitCode === 0 ? 'completed' : 'failed',
+                    startedAt: data.startedAt,
+                    durationMs: data.durationMs,
+                });
+            } catch (e) { /* 单条坏文件不影响其它行 */ }
+        } else if (ent.isDirectory()) {
+            const live = liveRunner.getLiveSnapshot(ent.name) || liveRunner.loadMetaFromDisk(ent.name);
+            if (live) {
+                rows.push({
+                    runId: live.runId,
+                    scriptId: live.scriptId,
+                    title: live.title,
+                    kind: 'load',
+                    status: live.status,
+                    startedAt: live.startedAt,
+                    durationMs: live.elapsedMs,
+                });
+            }
+        }
+    }
+    rows.sort((a, b) => new Date(b.startedAt) - new Date(a.startedAt));
+    return rows;
+}
+
+/** 单个 load run 的完整详情：内存优先，没有就回退读磁盘 meta.json。 */
+function getLoadRunDetail(runId) {
+    return liveRunner.getLiveSnapshot(runId) || liveRunner.loadMetaFromDisk(runId);
 }
 
 async function handleRequest(req, res) {
@@ -99,19 +154,60 @@ async function handleRequest(req, res) {
                 return;
             }
             try {
-                const result = await runScript(entry, body.params || {});
-                sendJson(res, 200, { result });
+                if (entry.kind === 'load') {
+                    // 压测类：不等待完成，立刻返回 runId，前端据此跳到 report.html 轮询。
+                    const started = liveRunner.startLoadRun(entry, body.params || {});
+                    sendJson(res, 200, { result: { kind: 'load', ...started } });
+                } else {
+                    const result = await runScript(entry, body.params || {});
+                    sendJson(res, 200, { result });
+                }
             } catch (e) {
                 sendJson(res, 400, { error: e.message });
             }
             return;
         }
 
+        if (req.method === 'GET' && pathname === '/api/runs') {
+            sendJson(res, 200, { runs: listUnifiedRuns() });
+            return;
+        }
+
+        const liveMatch = pathname.match(/^\/api\/runs\/([^/]+)\/live$/);
+        if (req.method === 'GET' && liveMatch) {
+            const runId = decodeURIComponent(liveMatch[1]);
+            const detail = getLoadRunDetail(runId);
+            if (!detail) {
+                sendJson(res, 404, { error: `未找到运行记录: ${runId}` });
+                return;
+            }
+            sendJson(res, 200, { run: detail });
+            return;
+        }
+
+        if (req.method === 'GET' && pathname === '/api/runs/compare') {
+            const idsParam = url.searchParams.get('ids') || '';
+            const ids = idsParam.split(',').map((s) => s.trim()).filter(Boolean);
+            if (ids.length === 0) {
+                sendJson(res, 400, { error: '至少需要传一个 ids' });
+                return;
+            }
+            const reports = [];
+            for (const id of ids) {
+                const detail = getLoadRunDetail(id);
+                if (detail) reports.push(detail);
+            }
+            sendJson(res, 200, { reports });
+            return;
+        }
+
         // 静态文件（仅限 public/ 目录下这几个固定文件，不做通用静态服务器）
         let filePath = null;
         if (pathname === '/' || pathname === '/index.html') filePath = path.join(PUBLIC_DIR, 'index.html');
-        else if (pathname === '/app.js') filePath = path.join(PUBLIC_DIR, 'app.js');
-        else if (pathname === '/style.css') filePath = path.join(PUBLIC_DIR, 'style.css');
+        else {
+            const name = pathname.replace(/^\//, '');
+            if (STATIC_FILES.includes(name)) filePath = path.join(PUBLIC_DIR, name);
+        }
 
         if (filePath) {
             fs.readFile(filePath, (err, data) => {

@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>压测报告 - k6 脚本聚合执行平台</title>
+<link rel="stylesheet" href="/style.css" />
+<script src="https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js"></script>
+</head>
+<body>
+    <div class="topbar">
+        <a class="topbar-title" href="/" style="color:inherit;text-decoration:none">k6 脚本聚合执行平台</a>
+        <div class="topbar-sub">压测报告</div>
+        <div class="topbar-nav">
+            <a href="/">脚本</a>
+            <a href="/runs.html">运行记录</a>
+        </div>
+    </div>
+    <main class="report-page" id="app">
+        <div class="empty-state">加载中…</div>
+    </main>
+    <script src="/reportShared.js"></script>
+    <script src="/report.js"></script>
+</body>
+</html>

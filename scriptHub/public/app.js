@@ -141,10 +141,18 @@ function renderParamField(p) {
     </div>`;
 }
 
+const KIND_BADGE = {
+    create: '<span class="badge badge-create">创建</span>',
+    seed: '<span class="badge badge-seed">造数/执行</span>',
+    verify: '<span class="badge badge-verify">验证</span>',
+    load: '<span class="badge badge-load">压测</span>',
+};
+
 function renderScriptCard(s) {
-    const kindBadge = s.kind === 'seed'
-        ? '<span class="badge badge-seed">造数/执行</span>'
-        : '<span class="badge badge-verify">验证</span>';
+    const kindBadge = KIND_BADGE[s.kind] || '';
+    const unavailable = s.runnable === false
+        ? `<div class="unavailable-note">当前不可执行：${escapeHtml(s.unavailableReason || '')}</div>` : '';
+    const runLabel = s.kind === 'load' ? '开始压测' : '执行';
     return `
     <div class="script-card" id="card-${s.id}">
         <div class="script-card-head">
@@ -152,9 +160,10 @@ function renderScriptCard(s) {
             ${kindBadge}
         </div>
         <div class="script-desc">${escapeHtml(s.description)}</div>
+        ${unavailable}
         <div class="params">${(s.params || []).map(renderParamField).join('')}</div>
         <div class="card-actions">
-            <button class="btn-run" data-run-id="${s.id}">执行</button>
+            <button class="btn-run" data-run-id="${s.id}" ${s.runnable === false ? 'disabled' : ''}>${runLabel}</button>
             <span class="run-status" data-status-for="${s.id}"></span>
         </div>
         <div class="result-panel" data-result-for="${s.id}" style="display:none"></div>
@@ -181,7 +190,7 @@ async function runScript(s) {
     const resultEl = document.querySelector(`[data-result-for="${s.id}"]`);
 
     btn.disabled = true;
-    statusEl.textContent = '执行中…（不展示过程日志，请耐心等待脚本跑完）';
+    statusEl.textContent = s.kind === 'load' ? '正在启动压测…' : '执行中…（不展示过程日志，请耐心等待脚本跑完）';
     resultEl.style.display = 'none';
 
     const startedAt = Date.now();
@@ -192,6 +201,12 @@ async function runScript(s) {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ params }),
         });
+        if (result.kind === 'load') {
+            // 压测类：不等待完成，跳到报告详情页自己轮询
+            statusEl.textContent = '已启动，正在跳转到报告页…';
+            location.href = `/report.html?id=${encodeURIComponent(result.runId)}`;
+            return;
+        }
         statusEl.textContent = `完成，耗时 ${(result.durationMs / 1000).toFixed(1)}s（退出码 ${result.exitCode}）`;
         resultEl.style.display = 'block';
         resultEl.innerHTML = renderResult(result);

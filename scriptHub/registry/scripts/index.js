@@ -9,9 +9,11 @@
  */
 
 const signinScripts = require('./signin');
+const loadScripts = require('./load');
 
 const ALL_SCRIPTS = [
     ...signinScripts,
+    ...loadScripts,
 ];
 
 // 启动期自检：id 必须唯一，menu 必须是 [一级key, 二级key]，否则直接报错，

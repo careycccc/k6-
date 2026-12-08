@@ -4,14 +4,15 @@
     --border: #e5e7eb;
     --text-1: #1f2329;
     --text-2: #6b7280;
-    --primary: #2f54eb;
-    --primary-hover: #1d39c4;
-    --success: #10b981;
-    --danger: #ef4444;
-    --warn: #f59e0b;
+    /* 主题色对齐 RunnerGo 官方配色(public/skins/white.css 的 --theme-color) */
+    --primary: #006ED8;
+    --primary-hover: #0057ad;
+    --success: #3CC071;
+    --danger: #FF4C4C;
+    --warn: #EC663C;
     --sidebar-bg: #1f2430;
     --sidebar-text: #c9cdd4;
-    --sidebar-active: #2f54eb;
+    --sidebar-active: #006ED8;
 }
 
 * { box-sizing: border-box; }
@@ -34,6 +35,9 @@ body {
 }
 .topbar-title { font-size: 16px; font-weight: 600; }
 .topbar-sub { font-size: 12px; color: #9aa0ab; }
+.topbar-nav { margin-left: auto; display: flex; gap: 18px; }
+.topbar-nav a { color: #c9cdd4; text-decoration: none; font-size: 13px; }
+.topbar-nav a:hover, .topbar-nav a.active { color: #fff; font-weight: 600; }
 
 .layout {
     display: flex;
@@ -120,6 +124,8 @@ body {
 }
 .badge-seed { background: #e6f4ff; color: #1677ff; }
 .badge-verify { background: #fff1e6; color: #d4690b; }
+.badge-create { background: #e9f9ee; color: #1a9a4d; }
+.badge-load { background: #f0e9ff; color: #6d3fd9; }
 .script-desc { color: var(--text-2); font-size: 13px; margin: 4px 0 12px; line-height: 1.5; }
 
 .param-row {
@@ -222,3 +228,13 @@ body {
 }
 
 .fallback-note { font-size: 12px; color: var(--warn); margin-bottom: 6px; }
+
+/* ---- 二期：报告/对比页 ---- */
+.report-page { max-width: 1200px; margin: 0 auto; padding: 20px 24px; }
+.agg-table { width: 100%; border-collapse: collapse; font-size: 12px; background: var(--panel); }
+.agg-table th, .agg-table td { border: 1px solid var(--border); padding: 6px 8px; text-align: left; white-space: nowrap; }
+.agg-table th { background: #fafafa; }
+.chart-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; }
+.chart-box { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 8px; }
+.chart { width: 100%; height: 260px; }
+.unavailable-note { font-size: 12px; color: var(--danger); margin-bottom: 8px; background: #fff2f0; border: 1px solid #ffccc7; border-radius: 6px; padding: 6px 10px; }
