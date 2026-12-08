@@ -15,9 +15,15 @@ module.exports = [
         params: [
             { key: 'TENANT_ID', label: '租户ID', type: 'select', required: true, default: '3004', options: TENANT_OPTS },
             { key: 'ACCOUNT_COUNT', label: '账号数量', type: 'text', default: '1' },
+            { key: 'VUS', label: '并发VU数', type: 'text', default: '1' },
+            { key: 'ITERATIONS', label: '迭代数', type: 'text', default: '1' },
             {
                 key: 'TRIGGER_MODE', label: '触发模式', type: 'select', default: 'all',
                 options: [{ value: 'login', label: 'login(已登录)' }, { value: 'nologin', label: 'nologin(未登录)' }, { value: 'all', label: 'all(两者都测)' }],
+            },
+            {
+                key: 'PERF_PRESET', label: '性能阈值档位', type: 'select', default: 'normal',
+                options: [{ value: 'strict', label: 'strict(严格)' }, { value: 'normal', label: 'normal(常规)' }, { value: 'relaxed', label: 'relaxed(宽松)' }],
             },
         ],
     },
@@ -31,6 +37,9 @@ module.exports = [
         params: [
             { key: 'TENANT_ID', label: '租户ID', type: 'select', required: true, default: '3004', options: TENANT_OPTS },
             { key: 'ACCOUNT_COUNT', label: '账号数量', type: 'text', default: '1' },
+            { key: 'VUS', label: '并发VU数', type: 'text', default: '1' },
+            { key: 'ITERATIONS', label: '迭代数', type: 'text', default: '1' },
+            { key: 'IS_MAIN_ADMIN', label: '是否用主管理员账号', type: 'select', default: 'true', options: ['true', 'false'] },
             {
                 key: 'TRIGGER_MODE', label: '触发模式', type: 'select', default: 'all',
                 options: [{ value: 'login', label: 'login' }, { value: 'nologin', label: 'nologin' }, { value: 'all', label: 'all' }],

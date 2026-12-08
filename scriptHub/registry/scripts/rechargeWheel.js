@@ -22,6 +22,8 @@ module.exports = [
         scriptPath: `${DIR}/rechargeWheelValidation.test.js`,
         params: [
             { key: 'TENANT_ID', label: '租户ID', type: 'select', required: true, default: '3004', options: TENANT_OPTS },
+            { key: 'VUS', label: '并发VU数', type: 'text', default: '3' },
+            { key: 'ITER', label: '每VU迭代数', type: 'text', default: '7' },
             {
                 key: 'CONDITION', label: '充值条件(留空=读后台配置)', type: 'select', default: '',
                 options: [
