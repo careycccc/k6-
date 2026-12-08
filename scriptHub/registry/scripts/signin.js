@@ -35,7 +35,7 @@ module.exports = [
     {
         id: 'signin.createFreeWeekly3003',
         menu: ['activity', 'signin'],
-        kind: 'seed',
+        kind: 'create',
         title: '创建3003每日签到活动',
         description: '管理端API创建「免费+充值-按自然周」新类型签到活动，固定打3003商户。',
         scriptPath: `${SUITE_DIR}/createFreeWeekly3003.js`,
@@ -46,7 +46,7 @@ module.exports = [
     {
         id: 'signin.createFreeWeekly3006',
         menu: ['activity', 'signin'],
-        kind: 'seed',
+        kind: 'create',
         title: '创建3006每日签到活动',
         description: '管理端API创建「新类型-缺口覆盖」签到活动，固定打3006商户。',
         scriptPath: `${SUITE_DIR}/createFreeWeekly3006.js`,
@@ -57,7 +57,7 @@ module.exports = [
     {
         id: 'signin.createFreeWeekly3007',
         menu: ['activity', 'signin'],
-        kind: 'seed',
+        kind: 'create',
         title: '创建3007每日签到活动',
         description: '管理端API创建每日签到活动，固定打3007商户。',
         scriptPath: `${SUITE_DIR}/createFreeWeekly3007.js`,

@@ -28,10 +28,17 @@ const ERROR_RE = /\[ERROR\]/;
 const TAIL_KEEP = 40;
 
 /**
- * 把表单填写的参数值，转成 k6 的 `-e KEY=VAL` 参数列表。
+ * 把表单填写的参数值，转成子进程的命令行参数列表。
  * locked 类型的参数固定用注册表里的 value，不接受表单覆盖。
+ *
+ * 两种风格（由 scriptEntry.argStyle 决定，默认 'k6-env'）：
+ *   - 'k6-env'：k6 脚本自己用 `__ENV.XXX` 读参数，对应 `-e KEY=VAL`。
+ *   - 'node-flag'：项目里既有的 Node Runner 包装器（如 retentionVerifyRunner.js）
+ *     用 `k6/libs/node/args.js` 的 `parseArgs(process.argv)` 读参数，对应
+ *     `--key value`（没有 `-e` 前缀，key 也不是大写 ENV 名而是 param.key 原样）。
  */
 function buildEnvArgs(scriptEntry, formValues) {
+    const argStyle = scriptEntry.argStyle || 'k6-env';
     const args = [];
     for (const p of scriptEntry.params) {
         let val;
@@ -48,7 +55,11 @@ function buildEnvArgs(scriptEntry, formValues) {
             }
             continue;
         }
-        args.push('-e', `${p.key}=${val}`);
+        if (argStyle === 'node-flag') {
+            args.push(`--${p.key}`, `${val}`);
+        } else {
+            args.push('-e', `${p.key}=${val}`);
+        }
     }
     return args;
 }
@@ -138,17 +149,31 @@ function runScript(scriptEntry, formValues) {
         }
 
         const runId = crypto.randomUUID();
+        const execMode = scriptEntry.execMode || 'k6'; // 'k6' | 'node'
+        const isNodeRunner = execMode === 'node';
+
         const summaryFile = path.join(os.tmpdir(), `scripthub-summary-${runId}.json`);
-        const k6Args = [
-            'run', '-q',
-            '--summary-export', summaryFile,
-            '--summary-trend-stats', 'avg,min,max,med,p(90),p(95),p(99)',
-            ...envArgs,
-            scriptAbsPath,
-        ];
+        let bin, spawnArgs;
+        if (isNodeRunner) {
+            // Node Runner 包装器：自己 spawn k6、自己解析输出，这里只负责
+            // 把它当成一个普通 Node 子进程启动，不传 --summary-export(k6
+            // 才有这个 CLI 参数)，结论完全依赖它自己往 stdout/stderr 打的
+            // ##TAG## 标记行 + [ERROR] 行。
+            bin = process.execPath; // 当前 node 可执行文件路径
+            spawnArgs = [scriptAbsPath, ...envArgs];
+        } else {
+            bin = K6_BIN;
+            spawnArgs = [
+                'run', '-q',
+                '--summary-export', summaryFile,
+                '--summary-trend-stats', 'avg,min,max,med,p(90),p(95),p(99)',
+                ...envArgs,
+                scriptAbsPath,
+            ];
+        }
 
         const startedAt = Date.now();
-        const child = spawn(K6_BIN, k6Args, {
+        const child = spawn(bin, spawnArgs, {
             cwd: path.dirname(scriptAbsPath),
             windowsHide: true,
         });
@@ -156,7 +181,6 @@ function runScript(scriptEntry, formValues) {
         const markers = [];
         const errors = [];
         const tail = [];
-        let buf = '';
 
         function handleLine(line) {
             if (!line) return;
@@ -176,37 +200,51 @@ function runScript(scriptEntry, formValues) {
             if (tail.length > TAIL_KEEP) tail.shift();
         }
 
-        child.stderr.on('data', (chunk) => {
-            buf += chunk.toString();
-            let idx;
-            while ((idx = buf.indexOf('\n')) >= 0) {
-                handleLine(buf.slice(0, idx).replace(/\r$/, ''));
-                buf = buf.slice(idx + 1);
-            }
-        });
-        // stdout 是 k6 的进度条/汇总表，不展示给用户，直接丢弃。
-        child.stdout.on('data', () => {});
+        function scanStream(stream) {
+            let buf = '';
+            stream.on('data', (chunk) => {
+                buf += chunk.toString();
+                let idx;
+                while ((idx = buf.indexOf('\n')) >= 0) {
+                    handleLine(buf.slice(0, idx).replace(/\r$/, ''));
+                    buf = buf.slice(idx + 1);
+                }
+            });
+            return () => buf; // 取当前残留的不完整尾行，收尾时再 flush 一次
+        }
+
+        const getStderrLeftover = scanStream(child.stderr);
+        // k6 脚本的 stdout 只有进度条/汇总表，不展示；Node Runner 的 stdout 是它
+        // 自己打印的业务内容(包括可能的 ##TAG## 标记行)，两种 execMode 都要扫。
+        const getStdoutLeftover = isNodeRunner ? scanStream(child.stdout) : (child.stdout.on('data', () => {}), () => '');
 
         child.on('error', (err) => {
-            reject(new Error(`无法启动 k6（请确认已安装并在 PATH 中）: ${err.message}`));
+            reject(new Error(`无法启动${isNodeRunner ? ' node' : ' k6'}（请确认已安装并在 PATH 中）: ${err.message}`));
         });
 
         child.on('close', (exitCode) => {
-            if (buf) handleLine(buf);
+            const leftoverErr = getStderrLeftover();
+            const leftoverOut = getStdoutLeftover();
+            if (leftoverErr) handleLine(leftoverErr);
+            if (leftoverOut) handleLine(leftoverOut);
             const durationMs = Date.now() - startedAt;
 
             let checks = [];
             let k6Summary = {};
             let summaryReadError = null;
-            try {
-                const raw = fs.readFileSync(summaryFile, 'utf-8');
-                const summaryJson = JSON.parse(raw);
-                checks = flattenChecks(summaryJson.root_group, []);
-                k6Summary = extractK6Summary(summaryJson);
-            } catch (e) {
-                summaryReadError = e.message;
-            } finally {
-                fs.unlink(summaryFile, () => {});
+            if (isNodeRunner) {
+                summaryReadError = 'Node Runner 包装器不产生 k6 --summary-export 文件，结论只来自上面的业务标记/错误行。';
+            } else {
+                try {
+                    const raw = fs.readFileSync(summaryFile, 'utf-8');
+                    const summaryJson = JSON.parse(raw);
+                    checks = flattenChecks(summaryJson.root_group, []);
+                    k6Summary = extractK6Summary(summaryJson);
+                } catch (e) {
+                    summaryReadError = e.message;
+                } finally {
+                    fs.unlink(summaryFile, () => {});
+                }
             }
 
             const result = {

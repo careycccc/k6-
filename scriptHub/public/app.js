@@ -99,8 +99,23 @@ async function openFeaturePage(top, sub, topTitle, subTitle) {
         </div>
         <div id="cards"></div>`;
 
+    // 按"创建→执行→验证"三段展示，不是把脚本随便堆叠；没有某一段就不渲染
+    // 这个小标题。顺序和分组是固定的，和脚本注册的先后顺序无关。
+    const SECTIONS = [
+        { kind: 'create', title: '创建' },
+        { kind: 'seed', title: '执行 / 造数' },
+        { kind: 'verify', title: '验证' },
+    ];
     const cardsEl = document.getElementById('cards');
-    cardsEl.innerHTML = scripts.map((s) => renderScriptCard(s)).join('');
+    cardsEl.innerHTML = SECTIONS.map((sec) => {
+        const group = scripts.filter((s) => s.kind === sec.kind);
+        if (group.length === 0) return '';
+        return `
+        <div class="kind-section">
+            <h3 class="kind-section-title">${escapeHtml(sec.title)}</h3>
+            ${group.map((s) => renderScriptCard(s)).join('')}
+        </div>`;
+    }).join('');
 
     scripts.forEach((s) => bindCardEvents(s));
 }

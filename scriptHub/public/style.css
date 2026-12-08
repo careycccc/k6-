@@ -102,6 +102,15 @@ body {
 .page-header h2 { margin: 0 0 4px; font-size: 18px; }
 .page-header .breadcrumb { color: var(--text-2); font-size: 13px; }
 
+.kind-section-title {
+    font-size: 14px;
+    color: var(--text-2);
+    margin: 18px 0 8px;
+    padding-bottom: 4px;
+    border-bottom: 1px solid var(--border);
+}
+.kind-section:first-child .kind-section-title { margin-top: 0; }
+
 .script-card {
     background: var(--panel);
     border: 1px solid var(--border);
