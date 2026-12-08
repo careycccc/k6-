@@ -24,17 +24,29 @@ module.exports = [
         title: '活动管理',
         children: [
             { key: 'signin', title: '每日签到' },
+            { key: 'inviteWheel', title: '邀请转盘' },
+            { key: 'rechargeWheel', title: '充值转盘' },
+            { key: 'cycleReward', title: '充值循环奖励' },
+            { key: 'megaJackpot', title: '超级大奖' },
+            { key: 'withdrawalTimeout', title: '过期提现赔付' },
+            { key: 'workOrder', title: '工单' },
         ],
     },
     {
         key: 'report',
         title: '报表管理',
-        children: [],
+        children: [
+            { key: 'retention', title: '留存报表' },
+            { key: 'groupReport', title: '集团充提报表' },
+        ],
     },
     {
         key: 'agent',
         title: '代理管理',
-        children: [],
+        children: [
+            { key: 'hierarchy', title: '代理层级' },
+            { key: 'agentL3', title: '三级代理/有效邀请' },
+        ],
     },
     {
         key: 'game',
@@ -49,7 +61,12 @@ module.exports = [
     {
         key: 'finance',
         title: '财务管理',
-        children: [],
+        children: [
+            { key: 'autoWithdraw', title: '自动出款规则' },
+            { key: 'withdrawSecurity', title: '提现安全/并发' },
+            { key: 'ifsc', title: 'IFSC银行校验' },
+            { key: 'pullBlacklist', title: '拉单黑名单' },
+        ],
     },
     {
         key: 'group',

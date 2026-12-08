@@ -10,10 +10,32 @@
 
 const signinScripts = require('./signin');
 const loadScripts = require('./load');
+const inviteWheelScripts = require('./inviteWheel');
+const rechargeWheelScripts = require('./rechargeWheel');
+const cycleRewardScripts = require('./cycleReward');
+const megaJackpotScripts = require('./megaJackpot');
+const withdrawalTimeoutScripts = require('./withdrawalTimeout');
+const workOrderScripts = require('./workOrder');
+const retentionScripts = require('./retention');
+const groupReportScripts = require('./groupReport');
+const agentHierarchyScripts = require('./agentHierarchy');
+const agentL3Scripts = require('./agentL3');
+const financeScripts = require('./finance');
 
 const ALL_SCRIPTS = [
     ...signinScripts,
     ...loadScripts,
+    ...inviteWheelScripts,
+    ...rechargeWheelScripts,
+    ...cycleRewardScripts,
+    ...megaJackpotScripts,
+    ...withdrawalTimeoutScripts,
+    ...workOrderScripts,
+    ...retentionScripts,
+    ...groupReportScripts,
+    ...agentHierarchyScripts,
+    ...agentL3Scripts,
+    ...financeScripts,
 ];
 
 // 启动期自检：id 必须唯一，menu 必须是 [一级key, 二级key]，否则直接报错，
