@@ -1,0 +1,64 @@
+/**
+ * 一级/二级菜单骨架 —— 仿集团后台的菜单结构。
+ *
+ * 一级菜单固定按集团后台顶部导航顺序列出；二级菜单是否"有内容"由
+ * registry/scripts/*.js 里每个脚本条目的 menu:[一级,二级] 决定——
+ * 这里只负责声明"骨架"（哪些一级/二级菜单存在、按什么顺序显示），
+ * 具体有没有脚本挂在某个二级菜单下，由 server/routes.js 在运行时
+ * 统计 registry/scripts 里实际登记的条目得出，不在这里写死。
+ *
+ * 加一个新的二级功能页：
+ *   1) 如果一级菜单已存在，直接在对应 children 里加一项 { key, title }；
+ *   2) 如果是全新一级菜单，在最外层数组里加一个新对象。
+ *   两种情况都不需要改 server/ 或 public/ 下任何代码。
+ */
+
+module.exports = [
+    {
+        key: 'member',
+        title: '会员管理',
+        children: [],
+    },
+    {
+        key: 'activity',
+        title: '活动管理',
+        children: [
+            { key: 'signin', title: '每日签到' },
+        ],
+    },
+    {
+        key: 'report',
+        title: '报表管理',
+        children: [],
+    },
+    {
+        key: 'agent',
+        title: '代理管理',
+        children: [],
+    },
+    {
+        key: 'game',
+        title: '游戏管理',
+        children: [],
+    },
+    {
+        key: 'operation',
+        title: '运营管理',
+        children: [],
+    },
+    {
+        key: 'finance',
+        title: '财务管理',
+        children: [],
+    },
+    {
+        key: 'group',
+        title: '集团管理',
+        children: [],
+    },
+    {
+        key: 'system',
+        title: '系统管理',
+        children: [],
+    },
+];

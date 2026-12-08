@@ -141,6 +141,10 @@ k6/playwrith/游戏投注核对报告_*.md
 # 服务账号密钥，勿提交
 docs/serviceAccountKey.json
 
+# k6 脚本聚合执行平台 —— 运行记录落盘目录(含脚本##TAG##标记解码出的业务数据，
+# 可能包含测试账号/手机号等信息，不提交)
+scriptHub/runs/
+
 # ARUPI(卖单拆单)压测用的真实账号池/金额池(含真实手机号，不提交)；
 # 提交的只有 *.sample.ndjson / *.sample.txt 占位样例
 k6/tests/api/arupi/state/

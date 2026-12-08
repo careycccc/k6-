@@ -1,0 +1,289 @@
+/**
+ * 前端逻辑（原生 JS，无框架、无构建）。
+ *
+ * 数据流：/api/menu 拿菜单骨架（含每个二级菜单的脚本数量）→ 点二级菜单
+ * 时 /api/scripts?top=xx&sub=yy 拿该页所有脚本的 schema → 按 schema 渲染
+ * 参数表单 → 点"执行"时 POST /api/scripts/:id/run → 渲染结构化结果。
+ *
+ * 新增脚本完全不用改这个文件：只要后端注册表里加了条目，这里的渲染逻辑
+ * 是按 schema 通用生成的。
+ */
+
+const sidebarEl = document.getElementById('sidebar');
+const contentEl = document.getElementById('content');
+
+async function fetchJson(url, options) {
+    const res = await fetch(url, options);
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.error || `请求失败(${res.status})`);
+    return body;
+}
+
+function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+// ------------------------- 菜单 -------------------------
+
+async function loadMenu() {
+    const { menu } = await fetchJson('/api/menu');
+    sidebarEl.innerHTML = menu.map((top) => renderMenuTop(top)).join('');
+
+    sidebarEl.querySelectorAll('.menu-top').forEach((el) => {
+        el.addEventListener('click', () => {
+            el.classList.toggle('open');
+            const children = el.nextElementSibling;
+            if (children) children.classList.toggle('open');
+        });
+    });
+
+    sidebarEl.querySelectorAll('.menu-child').forEach((el) => {
+        el.addEventListener('click', (e) => {
+            e.stopPropagation();
+            sidebarEl.querySelectorAll('.menu-child').forEach((c) => c.classList.remove('active'));
+            el.classList.add('active');
+            const top = el.dataset.top;
+            const sub = el.dataset.sub;
+            const title = el.dataset.title;
+            const topTitle = el.dataset.topTitle;
+            openFeaturePage(top, sub, topTitle, title);
+        });
+    });
+}
+
+function renderMenuTop(top) {
+    const hasAny = (top.children || []).some((c) => c.scriptCount > 0);
+    return `
+    <div class="menu-top${hasAny ? ' open' : ''}">
+        <span>${escapeHtml(top.title)}</span>
+        <span class="arrow">▶</span>
+    </div>
+    <div class="menu-children${hasAny ? ' open' : ''}">
+        ${(top.children || []).map((c) => `
+            <div class="menu-child" data-top="${top.key}" data-sub="${c.key}"
+                 data-title="${escapeHtml(c.title)}" data-top-title="${escapeHtml(top.title)}">
+                <span>${escapeHtml(c.title)}</span>
+                <span class="count">${c.scriptCount}</span>
+            </div>
+        `).join('') || '<div class="menu-child" style="color:#5b6271;cursor:default">(暂无二级页面)</div>'}
+    </div>`;
+}
+
+// ------------------------- 功能页 -------------------------
+
+async function openFeaturePage(top, sub, topTitle, subTitle) {
+    contentEl.innerHTML = `<div class="empty-state">加载中…</div>`;
+    let scripts = [];
+    try {
+        const data = await fetchJson(`/api/scripts?top=${encodeURIComponent(top)}&sub=${encodeURIComponent(sub)}`);
+        scripts = data.scripts;
+    } catch (e) {
+        contentEl.innerHTML = `<div class="empty-state">加载失败：${escapeHtml(e.message)}</div>`;
+        return;
+    }
+
+    if (scripts.length === 0) {
+        contentEl.innerHTML = `
+            <div class="page-header">
+                <div class="breadcrumb">${escapeHtml(topTitle)} / ${escapeHtml(subTitle)}</div>
+                <h2>${escapeHtml(subTitle)}</h2>
+            </div>
+            <div class="empty-state">这个功能页暂时还没有挂脚本（在 scriptHub/registry/scripts 里加一个条目即可）</div>`;
+        return;
+    }
+
+    contentEl.innerHTML = `
+        <div class="page-header">
+            <div class="breadcrumb">${escapeHtml(topTitle)} / ${escapeHtml(subTitle)}</div>
+            <h2>${escapeHtml(subTitle)}</h2>
+        </div>
+        <div id="cards"></div>`;
+
+    const cardsEl = document.getElementById('cards');
+    cardsEl.innerHTML = scripts.map((s) => renderScriptCard(s)).join('');
+
+    scripts.forEach((s) => bindCardEvents(s));
+}
+
+function renderParamField(p) {
+    if (p.type === 'locked') {
+        return `
+        <div class="param-row">
+            <label class="param-label">${escapeHtml(p.label || p.key)}</label>
+            <input type="text" value="${escapeHtml(p.value)}" disabled data-param-key="${p.key}" data-param-type="locked" />
+        </div>`;
+    }
+    if (p.type === 'select') {
+        const opts = (p.options || []).map((o) => {
+            const value = typeof o === 'string' ? o : o.value;
+            const label = typeof o === 'string' ? o : o.label;
+            const selected = value === p.default ? ' selected' : '';
+            return `<option value="${escapeHtml(value)}"${selected}>${escapeHtml(label)}</option>`;
+        }).join('');
+        return `
+        <div class="param-row">
+            <label class="param-label">${escapeHtml(p.label || p.key)}${p.required ? '<span class="req">*</span>' : ''}</label>
+            <select data-param-key="${p.key}" data-param-type="select">${opts}</select>
+        </div>`;
+    }
+    if (p.type === 'date') {
+        return `
+        <div class="param-row">
+            <label class="param-label">${escapeHtml(p.label || p.key)}${p.required ? '<span class="req">*</span>' : ''}</label>
+            <input type="date" value="${escapeHtml(p.default || '')}" data-param-key="${p.key}" data-param-type="date" />
+        </div>`;
+    }
+    // 兜底：普通文本框
+    return `
+    <div class="param-row">
+        <label class="param-label">${escapeHtml(p.label || p.key)}${p.required ? '<span class="req">*</span>' : ''}</label>
+        <input type="text" value="${escapeHtml(p.default || '')}" data-param-key="${p.key}" data-param-type="text" />
+    </div>`;
+}
+
+function renderScriptCard(s) {
+    const kindBadge = s.kind === 'seed'
+        ? '<span class="badge badge-seed">造数/执行</span>'
+        : '<span class="badge badge-verify">验证</span>';
+    return `
+    <div class="script-card" id="card-${s.id}">
+        <div class="script-card-head">
+            <span class="script-title">${escapeHtml(s.title)}</span>
+            ${kindBadge}
+        </div>
+        <div class="script-desc">${escapeHtml(s.description)}</div>
+        <div class="params">${(s.params || []).map(renderParamField).join('')}</div>
+        <div class="card-actions">
+            <button class="btn-run" data-run-id="${s.id}">执行</button>
+            <span class="run-status" data-status-for="${s.id}"></span>
+        </div>
+        <div class="result-panel" data-result-for="${s.id}" style="display:none"></div>
+    </div>`;
+}
+
+function collectParams(scriptId) {
+    const card = document.getElementById(`card-${scriptId}`);
+    const params = {};
+    card.querySelectorAll('[data-param-key]').forEach((el) => {
+        params[el.dataset.paramKey] = el.value;
+    });
+    return params;
+}
+
+function bindCardEvents(s) {
+    const btn = document.querySelector(`[data-run-id="${s.id}"]`);
+    btn.addEventListener('click', () => runScript(s));
+}
+
+async function runScript(s) {
+    const btn = document.querySelector(`[data-run-id="${s.id}"]`);
+    const statusEl = document.querySelector(`[data-status-for="${s.id}"]`);
+    const resultEl = document.querySelector(`[data-result-for="${s.id}"]`);
+
+    btn.disabled = true;
+    statusEl.textContent = '执行中…（不展示过程日志，请耐心等待脚本跑完）';
+    resultEl.style.display = 'none';
+
+    const startedAt = Date.now();
+    try {
+        const params = collectParams(s.id);
+        const { result } = await fetchJson(`/api/scripts/${encodeURIComponent(s.id)}/run`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ params }),
+        });
+        statusEl.textContent = `完成，耗时 ${(result.durationMs / 1000).toFixed(1)}s（退出码 ${result.exitCode}）`;
+        resultEl.style.display = 'block';
+        resultEl.innerHTML = renderResult(result);
+    } catch (e) {
+        statusEl.textContent = `执行失败：${e.message}`;
+        resultEl.style.display = 'block';
+        resultEl.innerHTML = `<div class="error-block">${escapeHtml(e.message)}</div>`;
+    } finally {
+        btn.disabled = false;
+        void startedAt;
+    }
+}
+
+// ------------------------- 结果渲染 -------------------------
+
+function renderChecks(checks) {
+    if (!checks || checks.length === 0) return '';
+    const items = checks.map((c) => {
+        const ok = c.fails === 0;
+        return `<li class="${ok ? 'check-pass' : 'check-fail'}">
+            ${ok ? '✓' : '✗'} ${escapeHtml(c.name)}
+            <span class="check-path">(${c.passes}通过/${c.fails}失败 · ${escapeHtml(c.path)})</span>
+        </li>`;
+    }).join('');
+    return `<div class="result-section"><h4>Checks 明细</h4><ul class="check-list">${items}</ul></div>`;
+}
+
+function renderK6Summary(k6Summary) {
+    if (!k6Summary || Object.keys(k6Summary).length === 0) return '';
+    const items = [];
+    if (k6Summary.checksRate !== undefined) {
+        const good = k6Summary.checksRate >= 100;
+        items.push({ label: 'Checks 通过率', value: `${k6Summary.checksRate}%`, cls: good ? 'good' : 'bad' });
+    }
+    if (k6Summary.iterations !== undefined) items.push({ label: '迭代次数', value: k6Summary.iterations });
+    if (k6Summary.iterationDurationMs !== undefined) items.push({ label: '平均迭代耗时', value: `${k6Summary.iterationDurationMs}ms` });
+    if (k6Summary.httpReqs !== undefined) items.push({ label: 'HTTP请求数', value: k6Summary.httpReqs });
+    if (k6Summary.httpReqFailedRate !== undefined) {
+        items.push({ label: 'HTTP失败率', value: `${k6Summary.httpReqFailedRate}%`, cls: k6Summary.httpReqFailedRate > 0 ? 'bad' : 'good' });
+    }
+    if (k6Summary.httpReqDuration) {
+        const d = k6Summary.httpReqDuration;
+        items.push({ label: '响应时间avg', value: `${d.avg}ms` });
+        items.push({ label: 'P90', value: `${d.p90}ms` });
+        items.push({ label: 'P95', value: `${d.p95}ms` });
+        items.push({ label: 'P99', value: `${d.p99}ms` });
+    }
+    if (items.length === 0) return '';
+    const grid = items.map((it) => `
+        <div class="kv-item">
+            <div class="kv-label">${escapeHtml(it.label)}</div>
+            <div class="kv-value ${it.cls || ''}">${escapeHtml(it.value)}</div>
+        </div>`).join('');
+    return `<div class="result-section"><h4>k6 执行汇总</h4><div class="kv-grid">${grid}</div></div>`;
+}
+
+function renderMarkers(markers) {
+    if (!markers || markers.length === 0) return '';
+    const blocks = markers.map((m) => `
+        <div class="marker-block"><span class="marker-tag">${escapeHtml(m.tag)}</span>${escapeHtml(JSON.stringify(m.data ?? m.raw, null, 2))}</div>`).join('');
+    return `<div class="result-section"><h4>业务结论标记</h4>${blocks}</div>`;
+}
+
+function renderErrors(errors) {
+    if (!errors || errors.length === 0) return '';
+    return `<div class="result-section"><h4>错误</h4><div class="error-block">${errors.map(escapeHtml).join('\n')}</div></div>`;
+}
+
+function renderFallback(result) {
+    // 没有 markers、没有 checks 时的兜底：展示 stderr 最后几行，避免页面完全空白。
+    if ((result.checks && result.checks.length > 0) || (result.markers && result.markers.length > 0)) return '';
+    if (!result.tailLines || result.tailLines.length === 0) return '';
+    return `
+    <div class="result-section">
+        <div class="fallback-note">该脚本没有产出结构化的 checks/业务标记，以下是日志最后几行兜底展示：</div>
+        <div class="marker-block">${result.tailLines.map(escapeHtml).join('\n')}</div>
+    </div>`;
+}
+
+function renderResult(result) {
+    let html = `<div class="result-meta">运行ID ${escapeHtml(result.runId)} · 开始于 ${escapeHtml(result.startedAt)}</div>`;
+    if (result.summaryReadError) {
+        html += `<div class="fallback-note">未能读取 k6 汇总文件：${escapeHtml(result.summaryReadError)}</div>`;
+    }
+    html += renderErrors(result.errors);
+    html += renderMarkers(result.markers);
+    html += renderK6Summary(result.k6Summary);
+    html += renderChecks(result.checks);
+    html += renderFallback(result);
+    return html;
+}
+
+loadMenu().catch((e) => {
+    sidebarEl.innerHTML = `<div style="padding:16px;color:#f87171;font-size:13px">菜单加载失败：${escapeHtml(e.message)}</div>`;
+});
