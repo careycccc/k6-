@@ -86,6 +86,7 @@ module.exports = [
         children: [
             { key: 'selfcheck', title: '平台自检' },
             { key: 'accountFetch', title: '账号获取' },
+            { key: 'tokenPoolSeed', title: 'Redis Token池预热' },
         ],
     },
 ];

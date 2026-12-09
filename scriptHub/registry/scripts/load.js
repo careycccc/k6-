@@ -14,7 +14,14 @@
  *   - mixedLoadScenario.js 是"混合压测"：登录注册单独设并发规模，其余在线人数按
  *     充值/提现/浏览/投注/活动参与五类业务行为比例切分，对应 RunnerGo"一个计划
  *     导入多场景、各自独立配置并发"的设计（k6 原生 options.scenarios 多场景机制）。
- *     会产生真实的充值/提现申请/投注/抽奖，执行前要确认账号池来源和压测规模。
+ *     2026-12-09 账号池机制从"CSV账号密码+每次登录"改成了项目既有的 Redis token
+ *     池机制（k6/libs/redis/tokenPool.js + k6/libs/load/loadTestRunner.js）——
+ *     已实测验证本环境会员 token 距签发约4小时仍有效（"约55秒失效"那条项目记忆
+ *     针对的是另一类场景，不是所有登录 token 的普遍寿命），setup 阶段批量预取、
+ *     VU 阶段全程复用是安全的，不需要每次迭代都重新登录。运行前必须先用
+ *     "系统管理→Redis Token池预热"(system.seedTokenPool) 把账号注入 Redis，
+ *     否则 setup 阶段会直接报错中止，不是本脚本的 bug。
+ *     会产生真实的充值/提现申请/投注/抽奖，执行前要确认压测规模。
  */
 
 module.exports = [
@@ -91,12 +98,12 @@ module.exports = [
         menu: ['system', 'selfcheck'],
         kind: 'load',
         title: '混合压测(登录注册+充值+提现+浏览+投注+活动)',
-        description: '按业务行为比例混合压测：登录注册单独设并发规模，剩余"在线人数"按充值/提现/首页浏览/投注/活动参与(转盘)五类业务比例切分，每类各自独立场景并发执行。⚠️ 会产生真实的充值/提现申请/投注/抽奖，提现场景默认不走审核放款(避免触发完整后台流程)，但仍会在后台堆积"Wait"状态提现订单。',
+        description: '按业务行为比例混合压测：登录注册单独设并发规模，剩余"在线人数"按充值/提现/首页浏览/投注/活动参与(转盘)五类业务比例切分，每类各自独立场景并发执行。走Redis token池机制(setup阶段批量预取，VU阶段复用，不用每次迭代重新登录)。⚠️ 运行前必须先执行"系统管理→Redis Token池预热"把账号注入池子，否则setup阶段会直接报错中止。会产生真实的充值/提现申请/投注/抽奖，提现场景默认不走审核放款(避免触发完整后台流程)，但仍会在后台堆积"Wait"状态提现订单。',
         scriptPath: 'k6/tests/performance/mixed/mixedLoadScenario.js',
         runnable: true,
         params: [
             { key: 'TENANT_ID', label: '租户ID', type: 'select', default: '3004', options: ['3001', '3002', '3003', '3004', '3005', '3006', '3007', '3101'] },
-            { key: 'ACCOUNTS_CSV', label: '账号池CSV路径(留空=仓库自带sample占位假数据)', type: 'text', default: '', required: false },
+            { key: 'REDIS_URL', label: 'Redis地址(留空=redis://localhost:6379)', type: 'text', default: '', required: false },
             { key: 'TOTAL_ONLINE_VUS', label: '在线人数(单机k6建议几百以内，10万级需分布式方案)', type: 'text', default: '200', required: false },
             { key: 'LOGIN_REGISTER_VUS', label: '登录/注册并发数(独立设置，不计入在线人数比例)', type: 'text', default: '20', required: false },
             { key: 'DURATION', label: '压测持续时长', type: 'text', default: '60s', required: false },

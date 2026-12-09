@@ -29,4 +29,24 @@ module.exports = [
             { key: 'NEW_PWD', label: '统一重置为的密码(固定)', type: 'locked', value: 'qwer1234' },
         ],
     },
+    {
+        id: 'system.seedTokenPool',
+        menu: ['system', 'tokenPoolSeed'],
+        kind: 'seed',
+        title: 'Redis Token池预热(混合压测账号准备)',
+        description: '批量注册新会员账号，把{userId,token}写入Redis的token_pool:{tenantId}池，供"混合压测"等走Redis token池机制的压测脚本使用(k6/libs/redis/tokenPool.js + k6/libs/load/loadTestRunner.js)。flat模式=并发平铺注册(普通压测用)；invite模式=分层级邀请注册(测多级返佣场景)。⚠️ 会创建真实新会员账号；执行前确认本地Redis已启动(docker-compose up -d redis)。',
+        scriptPath: 'k6/tests/load/seed.tokenPool.js',
+        params: [
+            { key: 'TENANT_ID', label: '租户ID', type: 'select', default: '3004', options: TENANT_OPTS },
+            { key: 'SEED_MODE', label: '预热模式', type: 'select', default: 'flat', options: [
+                { value: 'flat', label: 'flat(平铺并发注册，普通压测用)' },
+                { value: 'invite', label: 'invite(分层级邀请注册，测多级返佣)' },
+            ] },
+            { key: 'USER_COUNT', label: '注册数量(仅flat模式生效，建议≥混合压测的TOTAL_ONLINE_VUS)', type: 'text', default: '200', required: false },
+            { key: 'INVITE_CODE', label: '邀请码(flat模式可选；invite模式必填)', type: 'text', default: '', required: false },
+            { key: 'TEAM_TOTAL', label: '团队总人数(仅invite模式生效)', type: 'text', default: '50', required: false },
+            { key: 'TEAM_LEVELS', label: '邀请层级数(仅invite模式生效)', type: 'text', default: '3', required: false },
+            { key: 'REDIS_URL', label: 'Redis地址(留空=redis://localhost:6379)', type: 'text', default: '', required: false },
+        ],
+    },
 ];
