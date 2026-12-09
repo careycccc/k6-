@@ -12,27 +12,55 @@
  *
  * 用法：k6 run httpbinLoadDemo.js
  * 参数（均可选，带默认值）：
- *   PEAK_VUS  峰值并发数，默认 15
+ *   MODE      压测模式，concurrency(并发数模式，默认) / qps(固定吞吐量模式)
+ *   PEAK_VUS  峰值并发数(仅 MODE=concurrency 时有意义)，默认 15
+ *   PEAK_RPS  峰值每秒请求数(仅 MODE=qps 时有意义)，默认 20
  *   DURATION  总时长（含爬坡+稳定+收尾），默认按阶段写死约 40~50 秒
+ *
+ * concurrency 和 qps 是两种不同的压测思路，对应 RunnerGo"压测QPS模式"这条更新：
+ * concurrency 固定住并发数，QPS 随后端响应快慢自然波动；qps 反过来固定住吞吐量，
+ * 用 k6 原生的 ramping-arrival-rate executor（不管后端响应多快/多慢，都尽量
+ * 保持目标 RPS，k6 按需自动增减内部 VU 数），不需要额外开发压测引擎。
  */
 
 import http from 'k6/http';
 import { check, sleep } from 'k6';
 
+const MODE = (__ENV.MODE || 'concurrency').toLowerCase();
 const PEAK_VUS = parseInt(__ENV.PEAK_VUS || '15', 10);
+const PEAK_RPS = parseInt(__ENV.PEAK_RPS || '20', 10);
+
+const CONCURRENCY_SCENARIO = {
+    executor: 'ramping-vus',
+    startVUs: 1,
+    stages: [
+        { duration: '10s', target: PEAK_VUS },   // 爬坡
+        { duration: '20s', target: PEAK_VUS },   // 稳定并发
+        { duration: '10s', target: 0 },          // 收尾
+    ],
+    gracefulRampDown: '5s',
+};
+
+// ramping-arrival-rate：固定吞吐量(每秒请求数)而不是固定并发数，k6 按需自动
+// 增减内部 VU 去维持目标 RPS；preAllocatedVUs/maxVUs 按 PEAK_RPS 估算出一个
+// 够用的池子(每个请求平均耗时按 1s 估，留一倍余量)，避免因为 VU 不够导致
+// 实际吞吐量达不到目标值。
+const QPS_SCENARIO = {
+    executor: 'ramping-arrival-rate',
+    startRate: 1,
+    timeUnit: '1s',
+    preAllocatedVUs: Math.max(PEAK_RPS * 2, 10),
+    maxVUs: Math.max(PEAK_RPS * 4, 20),
+    stages: [
+        { duration: '10s', target: PEAK_RPS },   // 爬坡到目标 RPS
+        { duration: '20s', target: PEAK_RPS },   // 稳定在目标 RPS
+        { duration: '10s', target: 0 },          // 收尾
+    ],
+};
 
 export const options = {
     scenarios: {
-        demo: {
-            executor: 'ramping-vus',
-            startVUs: 1,
-            stages: [
-                { duration: '10s', target: PEAK_VUS },   // 爬坡
-                { duration: '20s', target: PEAK_VUS },   // 稳定并发
-                { duration: '10s', target: 0 },          // 收尾
-            ],
-            gracefulRampDown: '5s',
-        },
+        demo: MODE === 'qps' ? QPS_SCENARIO : CONCURRENCY_SCENARIO,
     },
 };
 

@@ -13,6 +13,29 @@
 const MAX_SAMPLES_PER_API = 20000; // 单接口保留的原始耗时样本上限，避免长跑脚本把内存吃爆
 
 /**
+ * 把一批 k6 `--out json` 解析出的 http_req_duration Point（{data:{value,tags}}）
+ * 按 tags.name 分组，并判定每条请求是否成功（优先看 expected_response 标签，没有就看
+ * status 首位）。原先只在 liveRunner.js 内部用，这里提成共享实现，runner.js(一期同步
+ * 执行) 和 liveRunner.js(二期异步压测) 都调同一份，不留两份拷贝。
+ */
+function groupPointsByApi(points) {
+    const byApi = {};
+    for (const p of points) {
+        const tags = p.data.tags || {};
+        const name = tags.name || tags.url || '(未知接口)';
+        if (!byApi[name]) byApi[name] = [];
+        let success;
+        if (tags.expected_response !== undefined) {
+            success = tags.expected_response === 'true' || tags.expected_response === true;
+        } else {
+            success = /^2/.test(String(tags.status || ''));
+        }
+        byApi[name].push({ value: p.data.value, success });
+    }
+    return byApi;
+}
+
+/**
  * 对已排序的数组按比例取下标（原样移植 TimeLineCalculate：line>0 且 <100 才计算）。
  */
 function percentile(sortedArr, line) {
@@ -126,4 +149,4 @@ function formatTotalsTable(totals, elapsedSeconds) {
     return rows;
 }
 
-module.exports = { percentile, aggregateWindow, mergeRunningTotals, formatTotalsTable, round };
+module.exports = { percentile, aggregateWindow, mergeRunningTotals, formatTotalsTable, groupPointsByApi, round };

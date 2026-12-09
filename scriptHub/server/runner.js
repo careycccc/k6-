@@ -18,6 +18,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
+const metrics = require('./metrics');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const RUNS_DIR = path.join(__dirname, '..', 'runs');
@@ -111,7 +112,10 @@ function extractK6Summary(summaryJson) {
     const m = summaryJson.metrics || {};
     const out = {};
 
-    if (m.checks) {
+    // 只有真的发生过至少一次 check() 调用(passes+fails>0)才展示通过率——k6 的 checks
+    // 是内置 Rate 指标，脚本哪怕一次 check() 都没调用过，metrics.checks 这个对象依然
+    // 存在(passes:0 fails:0 value:0)，不加这个判断会把"没写断言"误显示成"0%全部失败"。
+    if (m.checks && ((m.checks.passes || 0) + (m.checks.fails || 0)) > 0) {
         out.checksRate = round((m.checks.value || 0) * 100, 1);
         out.checksPasses = m.checks.passes || 0;
         out.checksFails = m.checks.fails || 0;
@@ -139,6 +143,40 @@ function extractK6Summary(summaryJson) {
 }
 
 /**
+ * 读 k6 `--out json` 产出的 ndjson 文件（脚本已跑完，一次性读完整个文件即可，
+ * 不需要像 liveRunner.js 那样分窗口 tick），按接口(tags.name)聚合成"总请求数/
+ * Avg/P90/P95/P99/错误率"表格——和二期压测报告页用的是同一套 metrics.js 纯函数，
+ * 字段完全一致，前端可以直接复用 reportShared.js 的 renderAggregateTable 渲染。
+ * 文件不存在/为空/解析失败时返回空数组，不抛错（不能因为这张表生成失败就让整个
+ * 执行结果报错）。
+ */
+function buildApiTable(ndjsonFile, durationMs) {
+    let text;
+    try {
+        text = fs.readFileSync(ndjsonFile, 'utf-8');
+    } catch (e) {
+        return [];
+    }
+    const points = [];
+    for (const line of text.split('\n')) {
+        if (!line) continue;
+        let obj;
+        try {
+            obj = JSON.parse(line);
+        } catch (e) {
+            continue;
+        }
+        if (obj.type === 'Point' && obj.metric === 'http_req_duration') points.push(obj);
+    }
+    if (points.length === 0) return [];
+
+    const byApi = metrics.groupPointsByApi(points);
+    const totals = metrics.mergeRunningTotals({}, byApi);
+    const elapsedSeconds = Math.max(durationMs / 1000, 0.001);
+    return metrics.formatTotalsTable(totals, elapsedSeconds);
+}
+
+/**
  * 执行一个注册表脚本条目。返回 Promise，resolve 时带完整结构化结果
  * （不含任何过程日志行，只有结论性内容）。
  */
@@ -163,6 +201,11 @@ function runScript(scriptEntry, formValues) {
         const isNodeRunner = execMode === 'node';
 
         const summaryFile = path.join(os.tmpdir(), `scripthub-summary-${runId}.json`);
+        // 和二期 liveRunner.js 同款做法：加 --out json 拿到按请求的明细(含 tags.name)，
+        // 跑完一次性读完算"按接口聚合"表(不需要像 liveRunner 那样分窗口 tick，
+        // 脚本已经跑完了，没有"实时"的必要)。只有真走 k6 CLI 的脚本才有这份数据——
+        // Node Runner 包装器没有 k6 --out 这个概念，这类脚本不产出这张表，如实反映。
+        const ndjsonFile = path.join(os.tmpdir(), `scripthub-points-${runId}.ndjson`);
         let bin, spawnArgs;
         if (isNodeRunner) {
             // Node Runner 包装器：自己 spawn k6、自己解析输出，这里只负责
@@ -175,6 +218,7 @@ function runScript(scriptEntry, formValues) {
             bin = K6_BIN;
             spawnArgs = [
                 'run', '-q',
+                '--out', `json=${ndjsonFile}`,
                 '--summary-export', summaryFile,
                 '--summary-trend-stats', 'avg,min,max,med,p(90),p(95),p(99)',
                 ...envArgs,
@@ -242,6 +286,7 @@ function runScript(scriptEntry, formValues) {
 
             let checks = [];
             let k6Summary = {};
+            let apiTable = [];
             let summaryReadError = null;
             if (isNodeRunner) {
                 summaryReadError = 'Node Runner 包装器不产生 k6 --summary-export 文件，结论只来自上面的业务标记/错误行。';
@@ -256,6 +301,9 @@ function runScript(scriptEntry, formValues) {
                 } finally {
                     fs.unlink(summaryFile, () => {});
                 }
+
+                apiTable = buildApiTable(ndjsonFile, durationMs);
+                fs.unlink(ndjsonFile, () => {});
             }
 
             const result = {
@@ -268,6 +316,7 @@ function runScript(scriptEntry, formValues) {
                 exitCode,
                 checks,
                 k6Summary,
+                apiTable,
                 markers,
                 tailLines: tail,
                 errors,

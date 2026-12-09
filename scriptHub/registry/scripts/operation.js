@@ -15,8 +15,9 @@
 // (channel:'chrome')，不是k6无头HTTP测试，运行环境要有装好的Chrome浏览器。
 //
 // Flutter客户端识别——flutterAppLogin.js是一套2026-11-10抓包验证出的函数库
-// (packageName/deviceId等字段和H5版本不同)，项目里目前还没有调用它的独立
-// 可执行脚本，如实标注runnable:false，不是假装有一个能跑的入口。
+// (packageName/deviceId等字段和H5版本不同)，之前项目里没有调用它的独立可执行
+// 脚本，补了flutterAppLoginVerify.js作为入口(验证码自动登录/注册+密码登录
+// 负向路径)，这里注册表条目指向这个新脚本，不再是runnable:false。
 
 const TENANT_OPTS = ['3001', '3002', '3003', '3004', '3005', '3006', '3007', '3101'];
 const CHANNEL_DIR = 'k6/tests/api/channel';
@@ -223,12 +224,10 @@ module.exports = [
     {
         id: 'operation.flutterAppLogin',
         menu: ['operation', 'flutterClient'],
-        kind: 'seed',
+        kind: 'verify',
         title: 'Flutter App专属登录/注册方式',
-        description: '2026-11-10真实抓包验证：Flutter App调用MobileAutoLogin/Login时packageName/deviceId/eventIdentity等关键字段和H5/浏览器版本完全不同，是目前唯一能区分"这次登录是不是来自Flutter App"的实锤证据。本身是函数库(flutterAutoLoginFlow/flutterAutoLoginOrRegister/flutterPasswordLogin)，项目里暂无调用它的独立可执行脚本。',
-        scriptPath: 'k6/tests/api/login/flutterAppLogin.js',
-        runnable: false,
-        unavailableReason: '纯函数库，尚无独立可执行的wrapper脚本调用它，需要先写一个入口脚本才能从这里直接跑。',
+        description: '2026-11-10真实抓包验证：Flutter App调用MobileAutoLogin/Login时packageName/deviceId/eventIdentity等关键字段和H5/浏览器版本完全不同，是目前唯一能区分"这次登录是不是来自Flutter App"的实锤证据。核心逻辑(flutterAutoLoginFlow/flutterAutoLoginOrRegister/flutterPasswordLogin)在flutterAppLogin.js函数库里，这里补了一个独立可执行的验证脚本(flutterAppLoginVerify.js)调用它：全新手机号验证码自动登录/注册 + 密码登录负向路径(账号不存在应返回null)。仅实测配置过3004这一个租户的packageName。',
+        scriptPath: 'k6/tests/api/login/flutterAppLoginVerify.js',
         params: [
             { key: 'TENANT_ID', label: '租户ID', type: 'select', default: '3004', options: TENANT_OPTS },
         ],

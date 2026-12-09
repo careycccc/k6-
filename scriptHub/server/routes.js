@@ -214,6 +214,18 @@ async function handleRequest(req, res) {
             return;
         }
 
+        const stopMatch = pathname.match(/^\/api\/runs\/([^/]+)\/stop$/);
+        if (req.method === 'POST' && stopMatch) {
+            const runId = decodeURIComponent(stopMatch[1]);
+            const ok = liveRunner.stopRun(runId);
+            if (!ok) {
+                sendJson(res, 400, { error: `运行记录 ${runId} 不存在，或已经结束，无法停止` });
+                return;
+            }
+            sendJson(res, 200, { ok: true });
+            return;
+        }
+
         if (req.method === 'GET' && pathname === '/api/runs/compare') {
             const idsParam = url.searchParams.get('ids') || '';
             const ids = idsParam.split(',').map((s) => s.trim()).filter(Boolean);

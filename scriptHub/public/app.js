@@ -294,6 +294,14 @@ function renderK6Summary(k6Summary) {
     return `<div class="result-section"><h4>k6 执行汇总</h4><div class="kv-grid">${grid}</div></div>`;
 }
 
+function renderApiTable(apiTable) {
+    // renderAggregateTable 是 reportShared.js 里和二期压测报告页同一份渲染函数，
+    // 字段/样式完全复用，不是另起一套展示逻辑。没有数据(Node Runner 脚本/脚本没发
+    // 过HTTP请求)时不显示这块，不展示一个空表格。
+    if (!apiTable || apiTable.length === 0) return '';
+    return `<div class="result-section"><h4>按接口汇总</h4>${renderAggregateTable(apiTable)}</div>`;
+}
+
 function renderMarkers(markers) {
     if (!markers || markers.length === 0) return '';
     const blocks = markers.map((m) => `
@@ -325,6 +333,7 @@ function renderResult(result) {
     html += renderErrors(result.errors);
     html += renderMarkers(result.markers);
     html += renderK6Summary(result.k6Summary);
+    html += renderApiTable(result.apiTable);
     html += renderChecks(result.checks);
     html += renderFallback(result);
     return html;

@@ -71,7 +71,9 @@ const SOAK_CONFIG = {
 const currentConfig = SOAK_CONFIG[SOAK_MODE] || SOAK_CONFIG.short;
 
 // ============ 从 CSV 加载账号池（SharedArray，跨 VU 共享内存）============
-// CSV 路径优先级：-e ACCOUNTS_CSV=xxx > 默认 ./k6/data/csv/accounts.csv
+// CSV 路径优先级：-e ACCOUNTS_CSV=真实文件路径 > 默认走仓库自带的 k6/data/csv/accounts.sample.csv 占位假数据
+// （sample 文件只用来验证脚本本身能跑通，不是真实压测数据；真实压测前把真实账号池放到任意路径，
+//  用 ACCOUNTS_CSV 指向它，该真实文件不要提交进 git——.gitignore 已排除默认的 accounts.csv 这个文件名）
 const SOAK_ACCOUNTS = loadAccounts();
 
 export const options = {

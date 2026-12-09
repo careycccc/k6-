@@ -13,8 +13,11 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 
-# 运行时数据
-data/
+# 运行时数据(只锚定仓库根目录——裸写 data/ 会匹配任意子目录下名为 data 的路径，
+# 曾误伤 k6/data/ 导致该目录下任何文件永远无法被 git 追踪，k6/tests/performance/
+# 下 4 个压测脚本依赖的 k6/data/loader/accountLoader.js 因此"看起来像被删了"，
+# 其实是从来没能进过 git 历史——不要把这条规则改回裸写 data/)
+/data/
 *.pid
 *.seed
 *.pid.lock
@@ -64,6 +67,11 @@ k6/tests/api/activity/inviteTurntable/state/
 # 不是加.gitignore能解决的，不在本次改动范围内，已单独报告给用户)
 k6/tests/api/groupRechargeWithdrawReport/state/
 k6/tests/api/activity/signin/freeWeeklySuite/state/
+
+# 压测脚本的真实账号池(k6 SharedArray 从这里读账号/密码)，只提交 accounts.sample.csv
+# 这个假数据占位文件，真实数据用 -e ACCOUNTS_CSV=真实文件路径 指向，不要直接覆盖
+# accounts.sample.csv 本身——锚定具体文件名，不要再犯裸写目录名误伤整个目录的错误
+k6/data/csv/accounts.csv
 
 # 敏感信息文件
 docs/工作.txt

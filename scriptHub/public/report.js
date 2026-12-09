@@ -27,11 +27,23 @@ function escapeHtml(s) {
 }
 
 function statusLabel(status) {
-    return { running: '运行中', completed: '已完成', failed: '失败' }[status] || status;
+    return { running: '运行中', stopping: '正在停止…', completed: '已完成', failed: '失败' }[status] || status;
 }
 
-async function fetchJson(url) {
-    const res = await fetch(url);
+async function stopCurrentRun() {
+    const btn = document.getElementById('report-stop-btn');
+    if (btn) { btn.disabled = true; btn.textContent = '正在停止…'; }
+    try {
+        // 后端路由按 POST 识别这个接口——fetchJson 默认发 GET，这里必须显式传 method。
+        await fetchJson(`/api/runs/${encodeURIComponent(runId)}/stop`, { method: 'POST' });
+    } catch (e) {
+        if (btn) { btn.disabled = false; btn.textContent = '停止运行'; }
+        alert(`停止失败：${e.message}`);
+    }
+}
+
+async function fetchJson(url, options) {
+    const res = await fetch(url, options);
     const body = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(body.error || `请求失败(${res.status})`);
     return body;
@@ -43,6 +55,7 @@ function renderSkeleton() {
         <div class="breadcrumb">运行ID ${escapeHtml(runId || '')}</div>
         <h2 id="report-title">加载中…</h2>
         <div id="report-meta" class="result-meta"></div>
+        <div id="report-actions"></div>
     </div>
     <div id="report-errors"></div>
     <div id="report-summary" class="result-section"></div>
@@ -96,6 +109,10 @@ function renderK6Summary(run) {
 function render(run) {
     document.getElementById('report-title').textContent = `${run.title}（${statusLabel(run.status)}）`;
     document.getElementById('report-meta').textContent = `开始于 ${run.startedAt}${run.finishedAt ? ' · 结束于 ' + run.finishedAt : ''} · 已运行 ${(run.elapsedMs / 1000).toFixed(1)}s`;
+    document.getElementById('report-actions').innerHTML = (run.status === 'running' || run.status === 'stopping')
+        ? `<button id="report-stop-btn" class="btn-stop-run" ${run.status === 'stopping' ? 'disabled' : ''}>${run.status === 'stopping' ? '正在停止…' : '停止运行'}</button>` : '';
+    const stopBtn = document.getElementById('report-stop-btn');
+    if (stopBtn) stopBtn.addEventListener('click', stopCurrentRun);
     document.getElementById('report-errors').innerHTML = (run.errors && run.errors.length > 0)
         ? `<div class="result-section"><h4>错误</h4><div class="error-block">${run.errors.map(escapeHtml).join('\n')}</div></div>` : '';
     document.getElementById('report-summary').innerHTML = renderK6Summary(run);
@@ -113,7 +130,7 @@ async function poll() {
         return;
     }
     render(run);
-    if (run.status === 'running') {
+    if (run.status === 'running' || run.status === 'stopping') {
         pollTimer = setTimeout(poll, 3000);
     }
 }

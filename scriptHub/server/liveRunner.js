@@ -76,26 +76,8 @@ function writeMeta(runId) {
     }
 }
 
-/**
- * 把一批 http_req_duration 的 Point 行（已按 metric 过滤过）按 tags.name 分组，
- * 并判定每条请求是否成功（优先看 k6 的 expected_response 标签，没有就看 status 首位）。
- */
-function groupPointsByApi(points) {
-    const byApi = {};
-    for (const p of points) {
-        const tags = p.data.tags || {};
-        const name = tags.name || tags.url || '(未知接口)';
-        if (!byApi[name]) byApi[name] = [];
-        let success;
-        if (tags.expected_response !== undefined) {
-            success = tags.expected_response === 'true' || tags.expected_response === true;
-        } else {
-            success = /^2/.test(String(tags.status || ''));
-        }
-        byApi[name].push({ value: p.data.value, success });
-    }
-    return byApi;
-}
+// groupPointsByApi 已提到 metrics.js 作为共享实现(runner.js 的一期同步执行也要用)，
+// 这里不再重复定义，直接用下面 require 进来的 metrics.groupPointsByApi。
 
 function appendChartPoint(st, apiName, metricKey, elapsedSeconds, value) {
     if (!st.chartSeries[metricKey][apiName]) st.chartSeries[metricKey][apiName] = [];
@@ -158,7 +140,7 @@ function tick(runId, isFinal) {
     st.lastTickAt = now;
 
     if (durationPoints.length > 0 || isFinal) {
-        const byApi = groupPointsByApi(durationPoints);
+        const byApi = metrics.groupPointsByApi(durationPoints);
         const windowAgg = metrics.aggregateWindow(byApi, windowSeconds || 1);
         metrics.mergeRunningTotals(st.runningTotals, byApi);
 
@@ -306,6 +288,28 @@ function startLoadRun(scriptEntry, formValues) {
 }
 
 /**
+ * 终止一个正在运行的压测(对应 RunnerGo"自动化测试计划可以手动停止")。
+ * 立刻把状态标成 'stopping' 并持久化，这样用户点按钮后几乎立刻就能在轮询里
+ * 看到反馈，不用等到进程真正退出那个空档期还显示"运行中"；k6 收到终止信号后
+ * 会尽快退出，既有的 child.on('close') 收尾逻辑会正常触发(exitCode 非 0 或
+ * 被信号杀死时都会落到 'failed' 分支)，不需要在这里重复处理。
+ * @returns {boolean} 是否成功发出终止请求(找不到这个 run，或它已经结束，返回 false)
+ */
+function stopRun(runId) {
+    const st = STATES.get(runId);
+    if (!st) return false;
+    if (st.status !== 'running') return false; // 已经是 completed/failed/stopping，不用重复处理
+    st.status = 'stopping';
+    writeMeta(runId);
+    try {
+        st.child.kill();
+    } catch (e) {
+        // 进程可能恰好在这一瞬间已经自行退出，kill 失败不影响最终状态——close 事件会兜底。
+    }
+    return true;
+}
+
+/**
  * 供 /api/runs/:id/live 轮询用：返回该 run 当前的全量快照（不是增量）。
  */
 function getLiveSnapshot(runId) {
@@ -370,4 +374,4 @@ function loadMetaFromDisk(runId) {
     }
 }
 
-module.exports = { startLoadRun, getLiveSnapshot, listInMemoryRuns, loadMetaFromDisk, RUNS_DIR };
+module.exports = { startLoadRun, stopRun, getLiveSnapshot, listInMemoryRuns, loadMetaFromDisk, RUNS_DIR };

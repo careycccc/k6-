@@ -178,6 +178,19 @@ body {
 .btn-run:disabled { background: #a7b3e8; cursor: not-allowed; }
 .run-status { font-size: 13px; color: var(--text-2); }
 
+.btn-stop-run {
+    background: var(--danger);
+    color: #fff;
+    border: none;
+    border-radius: 4px;
+    padding: 6px 16px;
+    font-size: 13px;
+    cursor: pointer;
+    margin-top: 8px;
+}
+.btn-stop-run:hover { background: #e03e3e; }
+.btn-stop-run:disabled { background: #f3b3b3; cursor: not-allowed; }
+
 .result-panel {
     margin-top: 14px;
     border-top: 1px dashed var(--border);
