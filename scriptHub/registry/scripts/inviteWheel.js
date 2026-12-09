@@ -151,6 +151,7 @@ module.exports = [
         title: '出款审核·通过规则(含累计组二)验证',
         description: '验证出款自动审核"通过规则(含累计组二)"是否按渠道+轮次匹配规则正确通过/拒绝。是auditRuleVerify.js的Node包装器。',
         scriptPath: `${DIR}/auditRuleRunner.js`,
+        testCasesPath: `${DIR}/withdrawAuditTestGuide.md`,
         execMode: 'node',
         argStyle: 'node-flag',
         params: [
@@ -165,6 +166,7 @@ module.exports = [
         title: '出款自动审核用例验证',
         description: '按CASE驱动造总代→开转盘→邀请下级→充值→提现→等待自动审核，验证审核结果是否符合预期。是auditVerify.js的Node包装器。',
         scriptPath: `${DIR}/auditRunner.js`,
+        testCasesPath: `${DIR}/withdrawAuditTestGuide.md`,
         execMode: 'node',
         argStyle: 'node-flag',
         params: [
@@ -186,6 +188,7 @@ module.exports = [
         title: '出款审核·浏览器指纹拒绝规则验证(需求2142，R7/R8)',
         description: '固化6条用例，验证出款自动审核"同浏览器指纹关联数≥X(R7)"/"同IP且同浏览器指纹(R8)"两条拒绝规则：FP_self_reject(总代自己共享指纹)、FP_subs_reject(被邀请人间共享)、FP_stranger_noeffect(与路人共享不应误伤)、FP_all_distinct_pass(各自独立指纹对照组)、FP_all_empty_pass(空指纹豁免)、FP_diff_ip_same_fp_pass(同指纹不同IP，需要代理，默认不跑)。此前只在同项目Go参照版(k6-go)验证过，这是第一次移植进本JS项目。⚠️每条用例要求的后台规则开关状态不同，运行前先看报表里的"后台要求"提示手动配好；多条连续跑时每条前会暂停等你确认已切换开关。是auditFPVerify.js的Node包装器，会真实注册账号(部分走指纹覆盖)+充值+提现。',
         scriptPath: `${DIR}/auditFPRunner.js`,
+        testCasesPath: `${DIR}/withdrawAuditTestGuide.md`,
         execMode: 'node',
         argStyle: 'node-flag',
         params: [
