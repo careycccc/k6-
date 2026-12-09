@@ -180,6 +180,23 @@ module.exports = [
         ],
     },
     {
+        id: 'inviteWheel.auditFP',
+        menu: ['activity', 'inviteWheel'],
+        kind: 'verify',
+        title: '出款审核·浏览器指纹拒绝规则验证(需求2142，R7/R8)',
+        description: '固化6条用例，验证出款自动审核"同浏览器指纹关联数≥X(R7)"/"同IP且同浏览器指纹(R8)"两条拒绝规则：FP_self_reject(总代自己共享指纹)、FP_subs_reject(被邀请人间共享)、FP_stranger_noeffect(与路人共享不应误伤)、FP_all_distinct_pass(各自独立指纹对照组)、FP_all_empty_pass(空指纹豁免)、FP_diff_ip_same_fp_pass(同指纹不同IP，需要代理，默认不跑)。此前只在同项目Go参照版(k6-go)验证过，这是第一次移植进本JS项目。⚠️每条用例要求的后台规则开关状态不同，运行前先看报表里的"后台要求"提示手动配好；多条连续跑时每条前会暂停等你确认已切换开关。是auditFPVerify.js的Node包装器，会真实注册账号(部分走指纹覆盖)+充值+提现。',
+        scriptPath: `${DIR}/auditFPRunner.js`,
+        execMode: 'node',
+        argStyle: 'node-flag',
+        params: [
+            { key: 'tenant', label: '租户ID', type: 'select', required: true, default: '3004', options: TENANT_OPTS },
+            { key: 'cases', label: '用例(逗号分隔，留空=跑5个单段式用例，不含需要代理的那条)', type: 'text', default: '' },
+            { key: 'fp-threshold', label: '后台"同浏览器指纹关联数≥X"阈值(3004=2，3101UAT=3，按实际配置传)', type: 'text', default: '2' },
+            { key: 'proxy', label: 'HTTP代理地址(仅FP_diff_ip_same_fp_pass需要，如http://127.0.0.1:10808；留空则该用例自动跳过)', type: 'text', default: '' },
+            { key: 'audit-wait', label: '自动审核等待秒数(比普通用例更宽松，默认300)', type: 'text', default: '300' },
+        ],
+    },
+    {
         id: 'inviteWheel.withdrawConcurrent',
         menu: ['activity', 'inviteWheel'],
         kind: 'verify',
