@@ -8,6 +8,7 @@
  * 从这份数组里统计/读取的。
  */
 
+const memberScripts = require('./member');
 const signinScripts = require('./signin');
 const loadScripts = require('./load');
 const inviteWheelScripts = require('./inviteWheel');
@@ -25,6 +26,7 @@ const financeScripts = require('./finance');
 const operationScripts = require('./operation');
 
 const ALL_SCRIPTS = [
+    ...memberScripts,
     ...signinScripts,
     ...loadScripts,
     ...inviteWheelScripts,

@@ -247,3 +247,120 @@ body {
 .chart-box { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 8px; }
 .chart { width: 100%; height: 260px; }
 .unavailable-note { font-size: 12px; color: var(--danger); margin-bottom: 8px; background: #fff2f0; border: 1px solid #ffccc7; border-radius: 6px; padding: 6px 10px; }
+
+/* ---- 查看用例：右侧抽屉(从右往左滑入，关闭时滑回右侧) ---- */
+.btn-view-testcases {
+    background: #fff;
+    color: var(--primary);
+    border: 1px solid var(--primary);
+    border-radius: 4px;
+    padding: 6px 14px;
+    font-size: 13px;
+    cursor: pointer;
+}
+.btn-view-testcases:hover { background: #e8f3ff; }
+
+.testcase-mask {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.35);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.25s ease;
+    z-index: 1000;
+}
+.testcase-mask.open { opacity: 1; pointer-events: auto; }
+
+.testcase-drawer {
+    position: fixed;
+    top: 0;
+    right: 0;
+    height: 100vh;
+    background: var(--panel);
+    box-shadow: -6px 0 24px rgba(0, 0, 0, 0.22);
+    transform: translateX(100%);
+    transition: transform 0.28s ease;
+    z-index: 1001;
+    display: flex;
+    flex-direction: column;
+    /* 宽度按内容自适应(单条用例内容长短决定抽屉宽窄)，用 min/max 兜底避免
+       过窄挤成一团或过宽超出可视区。 */
+    width: fit-content;
+    min-width: 420px;
+    max-width: min(760px, 94vw);
+}
+.testcase-drawer.open { transform: translateX(0); }
+
+.testcase-drawer-head {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 16px 20px;
+    border-bottom: 1px solid var(--border);
+}
+.testcase-drawer-title { font-size: 15px; font-weight: 600; color: var(--text-1); }
+.testcase-drawer-close {
+    background: none;
+    border: none;
+    font-size: 22px;
+    line-height: 1;
+    color: var(--text-2);
+    cursor: pointer;
+    padding: 2px 6px;
+}
+.testcase-drawer-close:hover { color: var(--text-1); }
+
+.testcase-drawer-body {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    padding: 16px 20px 28px;
+    /* 内层约束一个合理宽度上限，配合外层 fit-content，短内容时抽屉跟着收窄。 */
+    width: 640px;
+    max-width: 100%;
+}
+
+.tc-source-path {
+    font-size: 12px;
+    color: var(--text-2);
+    margin-bottom: 14px;
+    word-break: break-all;
+}
+.tc-empty { color: var(--text-2); font-size: 13px; padding: 20px 0; }
+
+.tc-group-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--primary);
+    margin: 18px 0 8px;
+    padding-bottom: 4px;
+    border-bottom: 1px dashed var(--border);
+}
+.tc-group-title:first-child { margin-top: 0; }
+
+.tc-case {
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 10px 12px;
+    margin-bottom: 10px;
+    background: #fafbfc;
+}
+.tc-case-id {
+    display: inline-block;
+    font-size: 12px;
+    font-weight: 700;
+    color: #fff;
+    background: var(--primary);
+    border-radius: 3px;
+    padding: 1px 8px;
+    margin-bottom: 8px;
+}
+.tc-field { font-size: 13px; line-height: 1.6; margin-bottom: 4px; }
+.tc-field:last-child { margin-bottom: 0; }
+.tc-field-label { color: var(--text-2); margin-right: 4px; }
+.tc-field-value code {
+    background: #eef1f4;
+    border-radius: 3px;
+    padding: 0 4px;
+    font-size: 12px;
+}

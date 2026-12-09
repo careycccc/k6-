@@ -9,9 +9,11 @@ const MENU = require('../registry/menu');
 const { ALL_SCRIPTS } = require('../registry/scripts');
 const { runScript } = require('./runner');
 const liveRunner = require('./liveRunner');
+const { parseTestCaseFile } = require('./testcaseParser');
 
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 const RUNS_DIR = path.join(__dirname, '..', 'runs');
+const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
 const STATIC_FILES = ['app.js', 'style.css', 'reportShared.js', 'report.html', 'report.js', 'runs.html', 'runs.js', 'compare.html', 'compare.js'];
 
@@ -64,6 +66,7 @@ function publicFieldsForScript(entry) {
         params: entry.params,
         runnable: entry.runnable !== false,
         unavailableReason: entry.unavailableReason || null,
+        hasTestCases: !!entry.testCasesPath,
     };
 }
 
@@ -164,6 +167,32 @@ async function handleRequest(req, res) {
                 }
             } catch (e) {
                 sendJson(res, 400, { error: e.message });
+            }
+            return;
+        }
+
+        const testCasesMatch = pathname.match(/^\/api\/scripts\/([^/]+)\/testcases$/);
+        if (req.method === 'GET' && testCasesMatch) {
+            const id = decodeURIComponent(testCasesMatch[1]);
+            const entry = ALL_SCRIPTS.find((e) => e.id === id);
+            if (!entry) {
+                sendJson(res, 404, { error: `未找到脚本: ${id}` });
+                return;
+            }
+            if (!entry.testCasesPath) {
+                sendJson(res, 404, { error: '这个脚本没有登记用例文档' });
+                return;
+            }
+            const absPath = path.join(REPO_ROOT, entry.testCasesPath);
+            if (!fs.existsSync(absPath)) {
+                sendJson(res, 404, { error: `用例文档不存在: ${entry.testCasesPath}` });
+                return;
+            }
+            try {
+                const parsed = parseTestCaseFile(absPath);
+                sendJson(res, 200, { title: entry.title, sourcePath: entry.testCasesPath, groups: parsed.groups });
+            } catch (e) {
+                sendJson(res, 500, { error: `用例文档解析失败: ${e.message}` });
             }
             return;
         }

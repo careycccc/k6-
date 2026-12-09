@@ -39,6 +39,7 @@ module.exports = [
         title: '创建3003每日签到活动',
         description: '管理端API创建「免费+充值-按自然周」新类型签到活动，固定打3003商户。',
         scriptPath: `${SUITE_DIR}/createFreeWeekly3003.js`,
+        testCasesPath: `${SUITE_DIR}/TESTCASES.md`,
         params: [
             { key: 'TENANT_ID', label: '租户ID', type: 'locked', value: '3003' },
         ],
@@ -50,6 +51,7 @@ module.exports = [
         title: '创建3006每日签到活动',
         description: '管理端API创建「新类型-缺口覆盖」签到活动，固定打3006商户。',
         scriptPath: `${SUITE_DIR}/createFreeWeekly3006.js`,
+        testCasesPath: `${SUITE_DIR}/TESTCASES.md`,
         params: [
             { key: 'TENANT_ID', label: '租户ID', type: 'locked', value: '3006' },
         ],
@@ -61,6 +63,7 @@ module.exports = [
         title: '创建3007每日签到活动',
         description: '管理端API创建每日签到活动，固定打3007商户。',
         scriptPath: `${SUITE_DIR}/createFreeWeekly3007.js`,
+        testCasesPath: `${SUITE_DIR}/TESTCASES.md`,
         params: [
             { key: 'TENANT_ID', label: '租户ID', type: 'locked', value: '3007' },
         ],
@@ -72,6 +75,7 @@ module.exports = [
         title: '批量注册测试账号(Day1)',
         description: '按角色矩阵一次性注册/复用本轮全部测试账号，并把VIP充到各自目标等级。',
         scriptPath: `${SUITE_DIR}/seedAccounts.js`,
+        testCasesPath: `${SUITE_DIR}/TESTCASES.md`,
         params: [
             {
                 key: 'TENANT_ID', label: '租户ID', type: 'select', required: true, default: '3004',
@@ -86,6 +90,7 @@ module.exports = [
         title: '每日常规推进',
         description: '对核心角色账号逐个补齐"今天该做的事"（签到/领milestone/领premium），可安全每天重跑。',
         scriptPath: `${SUITE_DIR}/dailyRoutineAdvance.js`,
+        testCasesPath: `${SUITE_DIR}/TESTCASES.md`,
         params: [
             {
                 key: 'TENANT_ID', label: '租户ID', type: 'select', required: true, default: '3004',
@@ -101,6 +106,7 @@ module.exports = [
         title: '3004新/老类型签到路由验证',
         description: 'VIP跨越新/老类型活动门槛时的路由归属验证，分day1/day2/nextcycle三阶段跑。',
         scriptPath: `${SUITE_DIR}/typeRoutingVerify3004.js`,
+        testCasesPath: `${SUITE_DIR}/TESTCASES.md`,
         params: [
             { key: 'TENANT_ID', label: '租户ID', type: 'locked', value: '3004' },
             {
@@ -120,6 +126,7 @@ module.exports = [
         title: 'VIP降级跨天归属探测',
         description: '用VIP锁定/解锁接口模拟VIP降级，验证"今天签到归属"是否要等到第二天才按新VIP重算。',
         scriptPath: `${SUITE_DIR}/vipDowngradeCrossDayProbe.js`,
+        testCasesPath: `${SUITE_DIR}/TESTCASES.md`,
         params: [
             { key: 'TENANT_ID', label: '租户ID', type: 'locked', value: '3004' },
             {
@@ -139,6 +146,7 @@ module.exports = [
         title: '充值加赠过期作废验证',
         description: '验证充值加赠奖励达标后故意不领取，过了当天expireTime是否真的作废。固定用专用对照账号912026112323，两阶段隔天运行。',
         scriptPath: `${SUITE_DIR}/expiredForfeitVerify.js`,
+        testCasesPath: `${SUITE_DIR}/TESTCASES.md`,
         params: [
             { key: 'TENANT_ID', label: '租户ID', type: 'locked', value: '3004' },
             {

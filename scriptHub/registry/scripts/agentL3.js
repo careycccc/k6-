@@ -36,6 +36,7 @@ module.exports = [
         title: '有效邀请条件·只读基线核对',
         description: '不改任何配置、不造任何数据，读当前配置后对每个直推下级自算该不该有效邀请，与后台isOkInvite逐人比对。是baseline.js的Node包装器(落报告)。',
         scriptPath: 'k6/tests/api/agentL3/inviteCondition/runner.js',
+        testCasesPath: 'k6/tests/api/agentL3/inviteValidCondition.testcases.md',
         execMode: 'node',
         argStyle: 'node-flag',
         params: [
@@ -52,6 +53,7 @@ module.exports = [
         title: '有效邀请条件·场景验证(会改配置+造数据)',
         description: '按场景改配置→等待生效→建总代造下级→结算后比对isOkInvite，是写操作类的场景化验证(sticky语义：已达标不撤销)。是scenarios.js的Node包装器(落报告)。',
         scriptPath: 'k6/tests/api/agentL3/inviteCondition/runner.js',
+        testCasesPath: 'k6/tests/api/agentL3/inviteValidCondition.testcases.md',
         execMode: 'node',
         argStyle: 'node-flag',
         params: [

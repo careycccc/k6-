@@ -11,6 +11,11 @@
 
 const sidebarEl = document.getElementById('sidebar');
 const contentEl = document.getElementById('content');
+const testcaseMaskEl = document.getElementById('testcaseMask');
+const testcaseDrawerEl = document.getElementById('testcaseDrawer');
+const testcaseDrawerTitleEl = document.getElementById('testcaseDrawerTitle');
+const testcaseDrawerBodyEl = document.getElementById('testcaseDrawerBody');
+const testcaseDrawerCloseEl = document.getElementById('testcaseDrawerClose');
 
 async function fetchJson(url, options) {
     const res = await fetch(url, options);
@@ -180,6 +185,7 @@ function renderScriptCard(s) {
         <div class="params">${(s.params || []).map(renderParamField).join('')}</div>
         <div class="card-actions">
             <button class="btn-run" data-run-id="${s.id}" ${s.runnable === false ? 'disabled' : ''}>${runLabel}</button>
+            ${s.hasTestCases ? `<button class="btn-view-testcases" data-testcases-for="${s.id}" data-testcases-title="${escapeHtml(s.title)}">查看用例</button>` : ''}
             <span class="run-status" data-status-for="${s.id}"></span>
         </div>
         <div class="result-panel" data-result-for="${s.id}" style="display:none"></div>
@@ -202,6 +208,11 @@ function bindCardEvents(s) {
         return;
     }
     btn.addEventListener('click', () => runScript(s));
+
+    const tcBtn = document.querySelector(`[data-testcases-for="${s.id}"]`);
+    if (tcBtn) {
+        tcBtn.addEventListener('click', () => openTestCasesDrawer(s.id, s.title));
+    }
 }
 
 async function runScript(s) {
@@ -317,6 +328,62 @@ function renderResult(result) {
     html += renderChecks(result.checks);
     html += renderFallback(result);
     return html;
+}
+
+// ------------------------- 查看用例：右侧抽屉 -------------------------
+
+function closeTestCasesDrawer() {
+    testcaseMaskEl.classList.remove('open');
+    testcaseDrawerEl.classList.remove('open');
+}
+
+testcaseMaskEl.addEventListener('click', closeTestCasesDrawer);
+testcaseDrawerCloseEl.addEventListener('click', closeTestCasesDrawer);
+document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && testcaseDrawerEl.classList.contains('open')) closeTestCasesDrawer();
+});
+
+function renderTestCaseField(f) {
+    return `
+    <div class="tc-field">
+        <span class="tc-field-label">${escapeHtml(f.label)}：</span>
+        <span class="tc-field-value">${f.value}</span>
+    </div>`;
+    // 注意：f.value 是后端 testcaseParser.js 已经做过 HTML 转义 + 内联 **粗体**/`代码`
+    // 转换后的安全 HTML（来自项目自己的 .md 文件，不是用户输入），这里不再二次
+    // escapeHtml，否则会把已经转义过的 &quot; 之类再转义一遍，显示成乱码。
+}
+
+function renderTestCaseGroups(groups) {
+    if (!groups || groups.length === 0) {
+        return `<div class="tc-empty">这份用例文档暂时解析不出结构化表格用例（可能是纯需求叙述，没有"编号+预期/期望"格式的表格）。</div>`;
+    }
+    return groups.map((g) => `
+        <div class="tc-group-title">${escapeHtml(g.title)}</div>
+        ${g.cases.map((c) => `
+            <div class="tc-case">
+                <div class="tc-case-id">${c.caseId}</div>
+                ${c.fields.map(renderTestCaseField).join('')}
+            </div>
+        `).join('')}
+    `).join('');
+}
+
+async function openTestCasesDrawer(scriptId, scriptTitle) {
+    testcaseDrawerTitleEl.textContent = `用例 · ${scriptTitle}`;
+    testcaseDrawerBodyEl.innerHTML = `<div class="tc-empty">加载中…</div>`;
+    testcaseMaskEl.classList.add('open');
+    testcaseDrawerEl.classList.add('open');
+    try {
+        const data = await fetchJson(`/api/scripts/${encodeURIComponent(scriptId)}/testcases`);
+        const total = (data.groups || []).reduce((n, g) => n + g.cases.length, 0);
+        testcaseDrawerBodyEl.innerHTML = `
+            <div class="tc-source-path">来源：${escapeHtml(data.sourcePath)}（共 ${total} 条）</div>
+            ${renderTestCaseGroups(data.groups)}
+        `;
+    } catch (e) {
+        testcaseDrawerBodyEl.innerHTML = `<div class="tc-empty">加载失败：${escapeHtml(e.message)}</div>`;
+    }
 }
 
 loadMenu().catch((e) => {

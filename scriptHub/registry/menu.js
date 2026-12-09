@@ -17,7 +17,9 @@ module.exports = [
     {
         key: 'member',
         title: '会员管理',
-        children: [],
+        children: [
+            { key: 'blacklistDevice', title: '黑名单设备号' },
+        ],
     },
     {
         key: 'activity',

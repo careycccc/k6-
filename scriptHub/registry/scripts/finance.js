@@ -145,6 +145,7 @@ module.exports = [
         title: '充值拉单黑名单风控验证',
         description: '验证单日累计未支付订单数触发风控进表+SetLimitTime两阶段拦截+时长校验等规则(默认跑16条短用例，长用例cross_day/dubai_release默认不跑)。是pullBlacklistVerify.js的Node包装器。',
         scriptPath: `${RECHARGE_DIR}/pullBlacklistRunner.js`,
+        testCasesPath: `${RECHARGE_DIR}/PULL_BLACKLIST_TESTCASES.md`,
         execMode: 'node',
         argStyle: 'node-flag',
         params: [
