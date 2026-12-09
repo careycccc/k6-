@@ -226,10 +226,11 @@ module.exports = [
         menu: ['operation', 'flutterClient'],
         kind: 'verify',
         title: 'Flutter App专属登录/注册方式',
-        description: '2026-11-10真实抓包验证：Flutter App调用MobileAutoLogin/Login时packageName/deviceId/eventIdentity等关键字段和H5/浏览器版本完全不同，是目前唯一能区分"这次登录是不是来自Flutter App"的实锤证据。核心逻辑(flutterAutoLoginFlow/flutterAutoLoginOrRegister/flutterPasswordLogin)在flutterAppLogin.js函数库里，这里补了一个独立可执行的验证脚本(flutterAppLoginVerify.js)调用它：全新手机号验证码自动登录/注册 + 密码登录负向路径(账号不存在应返回null)。仅实测配置过3004这一个租户的packageName。',
+        description: '2026-11-10真实抓包验证：Flutter App调用MobileAutoLogin时packageName/deviceId/eventIdentity等关键字段和H5/浏览器版本完全不同，是目前唯一能区分"这次登录是不是来自Flutter App"的实锤证据。Flutter App只有验证码一种登录/注册方式(2026-12-09用户澄清)：填了账号就用这个账号走验证码登录，不填就随机生成全新手机号走验证码自动注册，核心逻辑在flutterAppLogin.js函数库的flutterAutoLoginFlow里，这里补了独立可执行的验证脚本(flutterAppLoginVerify.js)。仅实测配置过3004这一个租户的packageName。',
         scriptPath: 'k6/tests/api/login/flutterAppLoginVerify.js',
         params: [
             { key: 'TENANT_ID', label: '租户ID', type: 'select', default: '3004', options: TENANT_OPTS },
+            { key: 'PHONE_NUMBER', label: '指定账号(留空=随机生成新账号走自动注册)', type: 'text' },
         ],
     },
 ];
