@@ -1,8 +1,15 @@
-// 工单(workOrderSuite)：实读盘点后发现没有专门的"创建活动"脚本
-// (工单是会员发起，不是后台配置出来的活动)，只有执行/造数和验证两段。
+// 工单(workOrderSuite)：工单业务的"会员提交"一侧——执行/造数+验证两段。
+//
+// 2026-12-09补充：发现k6/tests/api/activity/orderSystem目录是同一个"工单"
+// 业务领域的另一侧——后台配置工单活动类型+客服处理回复流程，跟上面
+// workOrderSuite(会员提交工单)是互补的两个角度，不新开菜单，统一并入
+// ['activity','workOrder']，id统一加workOrder.前缀。orderSystem目录里
+// createOrder.js/createOrdersystem.js/oderyconfig.js都是被各自dispatch/test
+// 文件import的纯逻辑层(无export default/options)，不单独注册。
 
 const TENANT_OPTS = ['3001', '3002', '3003', '3004', '3005', '3006', '3007', '3101'];
 const DIR = 'k6/tests/api/activity/workOrderSuite';
+const ORDER_SYSTEM_DIR = 'k6/tests/api/activity/orderSystem';
 
 module.exports = [
     {
@@ -64,5 +71,43 @@ module.exports = [
             { key: 'account', label: '会员账号(手机号)', type: 'text', required: true },
             { key: 'wait', label: '等待秒数', type: 'text', default: '180' },
         ],
+    },
+    // ------------------------- 后台配置+客服处理(orderSystem) -------------------------
+    {
+        id: 'workOrder.createActivity',
+        menu: ['activity', 'workOrder'],
+        kind: 'create',
+        title: '创建工单活动配置(后台巡检并自动新建/开启各类型工单)',
+        description: '写操作：后台登录后调用createOrder()逐个创建工单活动类型配置(如外部链接/一对一客服/存款未到账等'
+            + '多语言工单表单)。',
+        scriptPath: `${ORDER_SYSTEM_DIR}/createOrder_dispatch.js`,
+        params: [
+            { key: 'TENANT_ID', label: '租户ID', type: 'select', required: true, default: '3004', options: TENANT_OPTS },
+        ],
+    },
+    {
+        id: 'workOrder.csReply',
+        menu: ['activity', 'workOrder'],
+        kind: 'seed',
+        title: '工单客服回复流程(锁单+客服多轮回复+会员多轮回复)',
+        description: '写操作：查询今日待处理的"一对一客服"工单，后台锁定工单(模拟客服抢单)，客服随机回复1-3次(50%概率'
+            + '真实上传图片)，再查会员账号拼出14位长userId，以会员前台身份随机回复1-3次(50%概率真实上传图片)。'
+            + '支持的参数经grep确认仅TENANT_ID(用于切换环境配置和客服remark前缀，非必填，不传走默认商户配置)。',
+        scriptPath: `${ORDER_SYSTEM_DIR}/runCsReply.test.js`,
+        params: [
+            { key: 'TENANT_ID', label: '租户ID', type: 'select', required: true, default: '3004', options: TENANT_OPTS },
+        ],
+    },
+    {
+        id: 'workOrder.triggerFlow',
+        menu: ['activity', 'workOrder'],
+        kind: 'seed',
+        title: '工单触发流程(自愈创建缺失活动类型+前台未登录提交工单)',
+        description: '写操作：setup阶段巡检所有配置的工单活动类型，发现未创建的会自动上传封面图片+调用Create接口新建并'
+            + '开启，全部关闭的会自动开启第一条；主流程查询前台未登录状态下可见的工单列表，目前只演示动态触发"一对一'
+            + '客服"类型(workOrderTypeId=2)——动态解析该工单的字段结构，自动填充UserName/验证码等字段值后提交'
+            + '/api/WorkOrder/Submit。实读确认zero __ENV引用，不支持任何参数，固定跑项目默认商户配置(3004)。',
+        scriptPath: `${ORDER_SYSTEM_DIR}/runOrderTrigger.test.js`,
+        params: [],
     },
 ];

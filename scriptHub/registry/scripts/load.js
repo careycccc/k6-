@@ -22,6 +22,11 @@
  *     "系统管理→Redis Token池预热"(system.seedTokenPool) 把账号注入 Redis，
  *     否则 setup 阶段会直接报错中止，不是本脚本的 bug。
  *     会产生真实的充值/提现申请/投注/抽奖，执行前要确认压测规模。
+ *   - mixedBehaviorStress.test.js 是项目里原本就有的"旧版"混合压测，和上面的
+ *     mixedLoadScenario.js 是两种不同设计思路：这个不分场景/不按比例切并发，固定
+ *     3个新注册账号在同一条时间线上按权重随机交替"登录/充值批次/提现批次"三种行为，
+ *     模拟单个真实用户交叉操作；mixedLoadScenario.js 是按业务比例切分成多个独立并发
+ *     场景。两者都保留，覆盖的测试目的不完全一样，不是重复实现。
  */
 
 module.exports = [
@@ -112,6 +117,21 @@ module.exports = [
             { key: 'PCT_BROWSE', label: '首页浏览占比(%)', type: 'text', default: '15', required: false },
             { key: 'PCT_BET', label: '投注占比(%)', type: 'text', default: '50', required: false },
             { key: 'WITHDRAW_AUDIT', label: '提现是否走审核放款', type: 'select', default: 'false', options: [{ value: 'false', label: 'false(仅申请，不审核，默认)' }, { value: 'true', label: 'true(完整走审核放款流程)' }] },
+        ],
+    },
+    {
+        id: 'load.mixedBehaviorStress',
+        menu: ['system', 'selfcheck'],
+        kind: 'load',
+        title: '随机混合行为压测(旧版·登录+充值+提现)',
+        description: '3个新注册账号在整个运行期间按权重随机交替做：登录刷新token/充值批次(连续发起N笔后统一审核)/提现批次(连续申请N笔后走后台审核到账)，模拟真实用户交叉操作而非固定脚本顺序。会真实注册账号、绑卡设提现密码，并产生真实充值/提现申请+后台审核放款。',
+        scriptPath: 'k6/tests/api/mixedStress/mixedBehaviorStress.test.js',
+        params: [
+            { key: 'TENANT', label: '租户ID', type: 'select', default: '3004', options: ['3001', '3002', '3003', '3004', '3005', '3006', '3007', '3101'] },
+            { key: 'ROUNDS', label: '每个账号跑几轮随机行为', type: 'text', default: '6', required: false },
+            { key: 'BATCH_MIN', label: '充值/提现每批最少笔数', type: 'text', default: '3', required: false },
+            { key: 'BATCH_MAX', label: '充值/提现每批最多笔数', type: 'text', default: '10', required: false },
+            { key: 'WITHDRAW_PWD', label: '提现密码', type: 'text', default: '123456', required: false },
         ],
     },
 ];
