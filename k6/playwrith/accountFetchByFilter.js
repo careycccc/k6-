@@ -80,10 +80,33 @@ const TENANTS = {
   '3101': { admin: ENV_FILE['ENV_3101_BASE_ADMIN_URL'], user: ENV_FILE['ENV_3101_ADMIN_USERNAME'], pwd: ENV_FILE['ENV_3101_ADMIN_PASSWORD'], secret: ENV_FILE['ENV_3101_GOOGLE_SECRET'], code: ENV_FILE['ENV_3101_COUNTRY_CODE'] || '91' },
 };
 
-// 集团后台配置，复刻自 config/groupAdminConfig.js 的 GROUP_ADMIN_TEST/GROUP_ADMIN_UAT。
+// 集团后台配置 —— ⚠️ 不要用 GROUP_ADMIN_TEST/GROUP_ADMIN_UAT 的默认主账号登录！
+// 已有多个脚本(seedAccounts.js、workOrderSuite/runWorkOrderFull.test.js、
+// blacklistDeviceSuite/lib/blacklistDeviceCommon.js)实跑踩坑过：集团默认主账号
+// (carey_jd_11_12)权限不够，查 GetPageList/GetVerifyCodePageList 这类接口会报
+// "No operation permission"/"Access is not authorized"。项目里统一改用"主管"级
+// 角色账号登录集团：TEST环境用 carey_jt_000(GROUP_ADMIN_TEST_WITHDRAW_SUPERVISOR)，
+// UAT环境用 GROUP_ADMIN_UAT_WITHDRAW_SUPERVISOR。这里额外给 TEST 环境加了一个
+// 备用账号 carey_jt_001(GROUP_ADMIN_TEST_WITHDRAW_MEMBER2)，主账号登录/查询失败
+// 时自动重试——UAT没有现成的"已验证过的备用账号"例子，不臆造，只用 SUPERVISOR。
 const GROUP_ADMIN_LIST = [
-  { name: '测试环境集团后台', baseUrl: ENV_FILE['GROUP_ADMIN_TEST_BASE_URL'], user: ENV_FILE['GROUP_ADMIN_TEST_ADMIN_USERNAME'], pwd: ENV_FILE['GROUP_ADMIN_TEST_ADMIN_PASSWORD'], secret: ENV_FILE['GROUP_ADMIN_TEST_GOOGLE_SECRET'], covers: [3001, 3002, 3003, 3004, 3005, 3006, 3007] },
-  { name: '预发布环境集团后台', baseUrl: ENV_FILE['GROUP_ADMIN_UAT_BASE_URL'], user: ENV_FILE['GROUP_ADMIN_UAT_ADMIN_USERNAME'], pwd: ENV_FILE['GROUP_ADMIN_UAT_ADMIN_PASSWORD'], secret: ENV_FILE['GROUP_ADMIN_UAT_GOOGLE_SECRET'], covers: [3101] },
+  {
+    name: '测试环境集团后台',
+    baseUrl: ENV_FILE['GROUP_ADMIN_TEST_BASE_URL'],
+    covers: [3001, 3002, 3003, 3004, 3005, 3006, 3007],
+    accounts: [
+      { label: 'carey_jt_000(主管)', user: ENV_FILE['GROUP_ADMIN_TEST_WITHDRAW_SUPERVISOR_USERNAME'], pwd: ENV_FILE['GROUP_ADMIN_TEST_WITHDRAW_SUPERVISOR_PASSWORD'], secret: ENV_FILE['GROUP_ADMIN_TEST_WITHDRAW_SUPERVISOR_GOOGLE_SECRET'] },
+      { label: 'carey_jt_001(组员2，备用)', user: ENV_FILE['GROUP_ADMIN_TEST_WITHDRAW_MEMBER2_USERNAME'], pwd: ENV_FILE['GROUP_ADMIN_TEST_WITHDRAW_MEMBER2_PASSWORD'], secret: ENV_FILE['GROUP_ADMIN_TEST_WITHDRAW_MEMBER2_GOOGLE_SECRET'] },
+    ],
+  },
+  {
+    name: '预发布环境集团后台',
+    baseUrl: ENV_FILE['GROUP_ADMIN_UAT_BASE_URL'],
+    covers: [3101],
+    accounts: [
+      { label: 'UAT主管', user: ENV_FILE['GROUP_ADMIN_UAT_WITHDRAW_SUPERVISOR_USERNAME'], pwd: ENV_FILE['GROUP_ADMIN_UAT_WITHDRAW_SUPERVISOR_PASSWORD'], secret: ENV_FILE['GROUP_ADMIN_UAT_WITHDRAW_SUPERVISOR_GOOGLE_SECRET'] },
+    ],
+  },
 ];
 function getGroupAdminByTenantId(tenantId) {
   const id = Number(tenantId);
@@ -192,22 +215,36 @@ async function post(baseUrl, api, payload, token, extraHeaders) {
   return { status: resp.status, code, data: j ? j.data : null, msg: j ? j.msg : null, text };
 }
 
-// 集团后台登录：5 个时间窗口重试(对齐 groupRouting.js 的 groupAdminLogin，比商户自己
-// 登录多试两个窗口[-2,2]，集团后台对时钟偏差更敏感，这不是我随手改的数字)。
-async function groupAdminLogin(g) {
-  const baseUrl = g.baseUrl.replace(/\/$/, '');
+// 集团后台登录(单个账号)：5 个时间窗口重试(对齐 groupRouting.js 的 groupAdminLogin，
+// 比商户自己登录多试两个窗口[-2,2]，集团后台对时钟偏差更敏感，这不是我随手改的数字)。
+async function groupAdminLoginOnce(baseUrl, account) {
+  const base = baseUrl.replace(/\/$/, '');
   const baseSec = Math.floor(Date.now() / 1000);
   let lastResp = null;
   for (const off of [0, -1, 1, -2, 2]) {
-    const vCode = totp(g.secret, off, baseSec);
-    const resp = await post(baseUrl, '/api/Login/Login', { userName: g.user, pwd: g.pwd, vCode }, null);
+    const vCode = totp(account.secret, off, baseSec);
+    const resp = await post(base, '/api/Login/Login', { userName: account.user, pwd: account.pwd, vCode }, null);
     lastResp = resp;
     if (resp.code === 0 && resp.data && resp.data.token) {
-      console.error(`[账号获取] ✅ 集团后台登录成功: ${g.user} (${g.name})`);
+      console.error(`[账号获取] ✅ 集团后台登录成功: ${account.label}`);
       return resp.data.token;
     }
   }
-  console.error(`[账号获取] ⚠️ 集团后台登录失败: ${g.user} (${g.name}) 最后响应: code=${lastResp && lastResp.code} msg=${lastResp && lastResp.msg}`);
+  console.error(`[账号获取] ⚠️ 集团后台登录失败: ${account.label} 最后响应: code=${lastResp && lastResp.code} msg=${lastResp && lastResp.msg}`);
+  return null;
+}
+
+// 依次尝试同一集团下的多个账号(主管→备用)，第一个登录成功就用它，全部失败才算
+// 集团登录失败。对应用户的明确要求："集团后台用carey_jt_000，和carey_jt_001登录"。
+async function groupAdminLogin(g) {
+  for (const account of g.accounts) {
+    if (!account.user || !account.pwd || !account.secret) {
+      console.error(`[账号获取] ⚠️ ${g.name} 账号 ${account.label} 在 .env 里没配全，跳过`);
+      continue;
+    }
+    const token = await groupAdminLoginOnce(g.baseUrl, account);
+    if (token) return token;
+  }
   return null;
 }
 
@@ -242,14 +279,14 @@ async function resolveLoginRoute(tenant, t) {
   if (USE_GROUP_ADMIN) {
     const g = getGroupAdminByTenantId(tenant);
     if (g) {
-      if (!g.baseUrl || !g.user || !g.pwd || !g.secret) {
+      if (!g.baseUrl || !Array.isArray(g.accounts) || g.accounts.length === 0) {
         console.error(`[账号获取] ⚠️ ${g.name} 覆盖了租户 ${tenant}，但 .env 里 GROUP_ADMIN_* 相关变量没填全，降级商户自己登录`);
       } else {
         const token = await groupAdminLogin(g);
         if (token) {
           return { baseUrl: g.baseUrl.replace(/\/$/, ''), token, extraHeaders: { tenantId: String(tenant) }, isGroupMode: true };
         }
-        console.error('[账号获取] 集团登录失败，降级为商户自己登录查询');
+        console.error('[账号获取] 集团登录失败（已尝试所有已配置账号），降级为商户自己登录查询');
       }
     } else {
       console.error(`[账号获取] 租户 ${tenant} 不属于任何已配置的集团实例，走商户自己登录`);
