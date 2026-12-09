@@ -54,7 +54,9 @@ module.exports = [
     {
         key: 'game',
         title: '游戏管理',
-        children: [],
+        children: [
+            { key: 'betVerify', title: '投注与游戏验证' },
+        ],
     },
     {
         key: 'operation',

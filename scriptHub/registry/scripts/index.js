@@ -11,6 +11,7 @@
 const memberScripts = require('./member');
 const signinScripts = require('./signin');
 const loadScripts = require('./load');
+const gameScripts = require('./game');
 const inviteWheelScripts = require('./inviteWheel');
 const rechargeWheelScripts = require('./rechargeWheel');
 const cycleRewardScripts = require('./cycleReward');
@@ -30,6 +31,7 @@ const ALL_SCRIPTS = [
     ...memberScripts,
     ...signinScripts,
     ...loadScripts,
+    ...gameScripts,
     ...inviteWheelScripts,
     ...rechargeWheelScripts,
     ...cycleRewardScripts,
