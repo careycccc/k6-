@@ -52,6 +52,7 @@ function writeMeta(runId) {
         runId,
         scriptId: st.scriptId,
         title: st.title,
+        generatedFrom: st.generatedFrom,
         kind: 'load',
         status: st.status,
         startedAt: st.startedAtIso,
@@ -181,8 +182,11 @@ function handleStderrLine(st, line) {
 
 /**
  * 启动一个压测类脚本，不等待完成，立刻返回 {runId, status}。
+ * @param {object} extra 可选，目前只用到 generatedFrom —— 当这次运行是"压测计划"
+ *   点执行触发的(而不是脚本卡片直接点执行)，记一下是哪个 planId 生成的，
+ *   给运行记录列表/报告页标注"这次运行来自哪个计划"用，不影响执行逻辑本身。
  */
-function startLoadRun(scriptEntry, formValues) {
+function startLoadRun(scriptEntry, formValues, extra) {
     if (scriptEntry.runnable === false) {
         throw new Error(scriptEntry.unavailableReason || '该脚本当前不可执行');
     }
@@ -217,6 +221,7 @@ function startLoadRun(scriptEntry, formValues) {
         runId,
         scriptId: scriptEntry.id,
         title: scriptEntry.title,
+        generatedFrom: (extra && extra.generatedFrom) || null,
         status: 'running',
         startedAtMs,
         startedAtIso: new Date(startedAtMs).toISOString(),
@@ -320,6 +325,7 @@ function getLiveSnapshot(runId) {
         runId,
         scriptId: st.scriptId,
         title: st.title,
+        generatedFrom: st.generatedFrom,
         kind: 'load',
         status: st.status,
         startedAt: st.startedAtIso,
@@ -355,6 +361,7 @@ function loadMetaFromDisk(runId) {
             runId,
             scriptId: meta.scriptId,
             title: meta.title,
+            generatedFrom: meta.generatedFrom || null,
             kind: 'load',
             status: meta.status,
             startedAt: meta.startedAt,

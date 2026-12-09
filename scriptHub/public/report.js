@@ -108,7 +108,8 @@ function renderK6Summary(run) {
 
 function render(run) {
     document.getElementById('report-title').textContent = `${run.title}（${statusLabel(run.status)}）`;
-    document.getElementById('report-meta').textContent = `开始于 ${run.startedAt}${run.finishedAt ? ' · 结束于 ' + run.finishedAt : ''} · 已运行 ${(run.elapsedMs / 1000).toFixed(1)}s`;
+    document.getElementById('report-meta').textContent = `开始于 ${run.startedAt}${run.finishedAt ? ' · 结束于 ' + run.finishedAt : ''} · 已运行 ${(run.elapsedMs / 1000).toFixed(1)}s` +
+        (run.generatedFrom ? ` · 来自压测计划 ${run.generatedFrom}` : '');
     document.getElementById('report-actions').innerHTML = (run.status === 'running' || run.status === 'stopping')
         ? `<button id="report-stop-btn" class="btn-stop-run" ${run.status === 'stopping' ? 'disabled' : ''}>${run.status === 'stopping' ? '正在停止…' : '停止运行'}</button>` : '';
     const stopBtn = document.getElementById('report-stop-btn');

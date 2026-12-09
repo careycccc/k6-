@@ -41,6 +41,14 @@
  *   # 自定义比例(充值/提现/浏览/投注四项任意覆盖，活动参与=100-这四项，自动算，
  *   # 不单独暴露成参数——避免自定义时加起来凑不出100%)：
  *   k6 run mixedLoadScenario.js -e PCT_RECHARGE=5 -e PCT_WITHDRAW=3 -e PCT_BROWSE=15 -e PCT_BET=50
+ *
+ * ⚠️ SCENES 开关（供 scriptHub"压测计划管理"按场景任意组合用，命令行直接用也可以）：
+ *   -e SCENES=browse,bet       只启用逗号分隔的这几个场景(key 对应 options.scenarios 的
+ *                              key：login_register/browse/recharge/withdraw/bet/activity)，
+ *                              其余场景完全不出现在 options.scenarios 里，setup 也不会去
+ *                              Redis 预取它们的 token(不占池子、不会因为它们的池子不够报错)。
+ *                              不传或传空 = 老行为，6 个场景全部启用，完全向后兼容。
+ *   k6 run mixedLoadScenario.js -e SCENES=browse,recharge -e TOTAL_ONLINE_VUS=50
  */
 
 import { sleep } from 'k6';
@@ -93,25 +101,36 @@ const WITHDRAW_VUS = vusFromPct(PCT_WITHDRAW);
 const BET_VUS = vusFromPct(PCT_BET);
 const ACTIVITY_VUS = vusFromPct(PCT_ACTIVITY);
 
-export const options = {
-    scenarios: {
-        login_register: {
-            executor: 'ramping-vus',
-            exec: 'loginRegister',
-            startVUs: 0,
-            stages: [
-                { duration: '10s', target: LOGIN_REGISTER_VUS },
-                { duration: DURATION, target: LOGIN_REGISTER_VUS },
-                { duration: '10s', target: 0 },
-            ],
-            gracefulRampDown: '5s',
-        },
-        browse: { executor: 'constant-vus', exec: 'browse', vus: BROWSE_VUS, duration: DURATION },
-        recharge: { executor: 'constant-vus', exec: 'recharge', vus: RECHARGE_VUS, duration: DURATION },
-        withdraw: { executor: 'constant-vus', exec: 'withdraw', vus: WITHDRAW_VUS, duration: DURATION },
-        bet: { executor: 'constant-vus', exec: 'bet', vus: BET_VUS, duration: DURATION },
-        activity: { executor: 'constant-vus', exec: 'activity', vus: ACTIVITY_VUS, duration: DURATION },
+// SCENES 为空 = 老行为(全部 6 个场景都启用)，完全向后兼容；传了就只保留逗号列表里的 key。
+// 用 Set 不用数组，下面 ENABLED.has(key) 高频判断的写法更直观。
+const SCENE_KEYS_FROM_ENV = (__ENV.SCENES || '').split(',').map((s) => s.trim()).filter(Boolean);
+const ALL_SCENE_KEYS = ['login_register', 'browse', 'recharge', 'withdraw', 'bet', 'activity'];
+const ENABLED = new Set(SCENE_KEYS_FROM_ENV.length > 0 ? SCENE_KEYS_FROM_ENV : ALL_SCENE_KEYS);
+
+const ALL_SCENARIOS = {
+    login_register: {
+        executor: 'ramping-vus',
+        exec: 'loginRegister',
+        startVUs: 0,
+        stages: [
+            { duration: '10s', target: LOGIN_REGISTER_VUS },
+            { duration: DURATION, target: LOGIN_REGISTER_VUS },
+            { duration: '10s', target: 0 },
+        ],
+        gracefulRampDown: '5s',
     },
+    browse: { executor: 'constant-vus', exec: 'browse', vus: BROWSE_VUS, duration: DURATION },
+    recharge: { executor: 'constant-vus', exec: 'recharge', vus: RECHARGE_VUS, duration: DURATION },
+    withdraw: { executor: 'constant-vus', exec: 'withdraw', vus: WITHDRAW_VUS, duration: DURATION },
+    bet: { executor: 'constant-vus', exec: 'bet', vus: BET_VUS, duration: DURATION },
+    activity: { executor: 'constant-vus', exec: 'activity', vus: ACTIVITY_VUS, duration: DURATION },
+};
+
+// 未被 ENABLED 选中的场景整个不出现在 options.scenarios 里——k6 只会执行这里声明的
+// scenario，对应的 exec 函数(下面照样定义着)不会被调用，不是"vus传0"那种还占着一个
+// executor 空转的做法。
+export const options = {
+    scenarios: Object.fromEntries(Object.entries(ALL_SCENARIOS).filter(([key]) => ENABLED.has(key))),
 };
 
 // ───── 从该场景专属的 token 数组里按 VU 取模分配一个 {userId, token}。
@@ -128,32 +147,52 @@ function pickToken(tokens, sceneName) {
 
 export async function setup() {
     console.log(
-        `[MixedLoad] 租户${TENANT_ID} 比例分配：` +
+        `[MixedLoad] 租户${TENANT_ID} 启用场景：${[...ENABLED].join(', ')}` +
+        (SCENE_KEYS_FROM_ENV.length > 0 ? '（SCENES 已指定，仅启用这几个）' : '（默认全部启用）')
+    );
+    console.log(
+        `[MixedLoad] 比例分配：` +
         `登录注册=${LOGIN_REGISTER_VUS}vus(独立) ` +
         `浏览=${BROWSE_VUS}vus(${PCT_BROWSE}%) ` +
         `充值=${RECHARGE_VUS}vus(${PCT_RECHARGE}%) ` +
         `提现=${WITHDRAW_VUS}vus(${PCT_WITHDRAW}%) ` +
         `投注=${BET_VUS}vus(${PCT_BET}%) ` +
-        `活动=${ACTIVITY_VUS}vus(${PCT_ACTIVITY}%，剩余自动计算)`
+        `活动=${ACTIVITY_VUS}vus(${PCT_ACTIVITY}%，剩余自动计算)` +
+        `（未启用场景的占比/VU数仍会打印，但不会真正执行，纯粹是"如果启用了会分到多少"的参考值）`
     );
 
-    console.log('[MixedLoad] 检查 Redis 连接...');
-    await checkRedisConnection(TENANT_ID);
+    // 哪些场景需要从 token 池取号：login_register 是唯一的例外(它本身是在造新账号，
+    // 不需要已有账号的 token)。只要启用场景里有任何一个需要池子，就得连 Redis；
+    // 只要有任何一个需要共享 adminToken(目前是充值/提现)，就得先管理员登录。
+    const POOL_SCENE_KEYS = ['browse', 'recharge', 'withdraw', 'bet', 'activity'];
+    const needsPool = POOL_SCENE_KEYS.some((k) => ENABLED.has(k));
+    const needsAdminToken = ENABLED.has('recharge') || ENABLED.has('withdraw');
 
-    // forceTenant=true + 显式传 TENANT_ID：拿"商户自己登录"的 token，充值/提现场景
-    // 内部调用 forceTenant:true 必须和这里保持一致(两处 token 类型要配套)。
-    const adminToken = AdminLogin(true, TENANT_ID);
-    if (!adminToken) {
-        throw new Error('[MixedLoad] 管理员登录失败，充值/提现场景无法进行');
+    let adminToken = null;
+    if (needsPool) {
+        console.log('[MixedLoad] 检查 Redis 连接...');
+        await checkRedisConnection(TENANT_ID);
     }
-    console.log('[MixedLoad] ✅ 管理员登录成功');
+    if (needsAdminToken) {
+        // forceTenant=true + 显式传 TENANT_ID：拿"商户自己登录"的 token，充值/提现场景
+        // 内部调用 forceTenant:true 必须和这里保持一致(两处 token 类型要配套)。
+        adminToken = AdminLogin(true, TENANT_ID);
+        if (!adminToken) {
+            throw new Error('[MixedLoad] 管理员登录失败，充值/提现场景无法进行');
+        }
+        console.log('[MixedLoad] ✅ 管理员登录成功');
+    }
 
-    console.log('[MixedLoad] 从 Redis token 池批量预取各场景账号...');
-    const browseTokens = await batchAcquireTokens(TENANT_ID, BROWSE_VUS);
-    const rechargeTokens = await batchAcquireTokens(TENANT_ID, RECHARGE_VUS);
-    const withdrawTokens = await batchAcquireTokens(TENANT_ID, WITHDRAW_VUS);
-    const betTokens = await batchAcquireTokens(TENANT_ID, BET_VUS);
-    const activityTokens = await batchAcquireTokens(TENANT_ID, ACTIVITY_VUS);
+    // 未启用的场景不预取 token：既省 Redis 开销，也避免"池子不够"的报错只是因为
+    // 某个根本没打算跑的场景抢了份额——batchAcquireTokens 池子不够会直接 throw，
+    // 这里返回空数组(不调用它)让这类场景被跳过，而不是让整个压测因为一个未启用
+    // 场景的池子问题而中止。
+    console.log('[MixedLoad] 从 Redis token 池批量预取已启用场景的账号...');
+    const browseTokens = ENABLED.has('browse') ? await batchAcquireTokens(TENANT_ID, BROWSE_VUS) : [];
+    const rechargeTokens = ENABLED.has('recharge') ? await batchAcquireTokens(TENANT_ID, RECHARGE_VUS) : [];
+    const withdrawTokens = ENABLED.has('withdraw') ? await batchAcquireTokens(TENANT_ID, WITHDRAW_VUS) : [];
+    const betTokens = ENABLED.has('bet') ? await batchAcquireTokens(TENANT_ID, BET_VUS) : [];
+    const activityTokens = ENABLED.has('activity') ? await batchAcquireTokens(TENANT_ID, ACTIVITY_VUS) : [];
     console.log(
         `[MixedLoad] ✅ token预取完成：浏览=${browseTokens.length} 充值=${rechargeTokens.length} ` +
         `提现=${withdrawTokens.length} 投注=${betTokens.length} 活动=${activityTokens.length}`

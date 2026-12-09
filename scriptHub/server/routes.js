@@ -7,6 +7,8 @@ const fs = require('fs');
 const path = require('path');
 const MENU = require('../registry/menu');
 const { ALL_SCRIPTS } = require('../registry/scripts');
+const { SCENES } = require('../registry/scenes');
+const plansStore = require('./plansStore');
 const { runScript } = require('./runner');
 const liveRunner = require('./liveRunner');
 const { parseTestCaseFile } = require('./testcaseParser');
@@ -15,7 +17,8 @@ const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 const RUNS_DIR = path.join(__dirname, '..', 'runs');
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
-const STATIC_FILES = ['app.js', 'style.css', 'reportShared.js', 'report.html', 'report.js', 'runs.html', 'runs.js', 'compare.html', 'compare.js'];
+const STATIC_FILES = ['app.js', 'style.css', 'reportShared.js', 'report.html', 'report.js', 'runs.html', 'runs.js', 'compare.html', 'compare.js', 'plans.html', 'plans.js'];
+const MIXED_SCENARIO_SCRIPT_ID = 'load.mixedScenario';
 
 function sendJson(res, status, obj) {
     const body = JSON.stringify(obj);
@@ -118,6 +121,36 @@ function listUnifiedRuns() {
 /** 单个 load run 的完整详情：内存优先，没有就回退读磁盘 meta.json。 */
 function getLoadRunDetail(runId) {
     return liveRunner.getLiveSnapshot(runId) || liveRunner.loadMetaFromDisk(runId);
+}
+
+/**
+ * 把一份"压测计划"转换成 load.mixedScenario 这个既有脚本条目的表单参数——
+ * 不新增任何执行路径，"计划"只是这一个脚本的参数组合预设 + 场景开关(SCENES)。
+ * plan.scenes 数组里出现的 key = 勾选启用；login_register 用 vus 字段(独立设
+ * 并发规模)，其余场景用 pct 字段(按在线人数占比切分，未勾选的场景占比显式传0，
+ * 不是"不传、让脚本用默认值"——避免没被勾选的场景的默认占比污染"活动=剩余"
+ * 的自动计算)。
+ */
+function buildMixedScenarioFormValues(plan) {
+    const sceneMap = {};
+    for (const s of plan.scenes) sceneMap[s.key] = s;
+
+    const pctOf = (key) => (sceneMap[key] ? Number(sceneMap[key].pct || 0) : 0);
+    const enabledKeys = plan.scenes.map((s) => s.key);
+
+    return {
+        TENANT_ID: plan.tenantId || '3004',
+        REDIS_URL: plan.redisUrl || '',
+        TOTAL_ONLINE_VUS: String(plan.totalOnlineVUs || 200),
+        LOGIN_REGISTER_VUS: String((sceneMap.login_register && sceneMap.login_register.vus) || 20),
+        DURATION: plan.duration || '60s',
+        WITHDRAW_AUDIT: plan.withdrawAudit ? 'true' : 'false',
+        SCENES: enabledKeys.join(','),
+        PCT_RECHARGE: String(pctOf('recharge')),
+        PCT_WITHDRAW: String(pctOf('withdraw')),
+        PCT_BROWSE: String(pctOf('browse')),
+        PCT_BET: String(pctOf('bet')),
+    };
 }
 
 async function handleRequest(req, res) {
@@ -223,6 +256,78 @@ async function handleRequest(req, res) {
                 return;
             }
             sendJson(res, 200, { ok: true });
+            return;
+        }
+
+        if (req.method === 'GET' && pathname === '/api/scenes') {
+            sendJson(res, 200, { scenes: SCENES });
+            return;
+        }
+
+        if (req.method === 'GET' && pathname === '/api/plans') {
+            sendJson(res, 200, { plans: plansStore.listPlans() });
+            return;
+        }
+
+        const planMatch = pathname.match(/^\/api\/plans\/([^/]+)$/);
+        if (req.method === 'GET' && planMatch) {
+            const plan = plansStore.getPlan(decodeURIComponent(planMatch[1]));
+            if (!plan) {
+                sendJson(res, 404, { error: `未找到计划: ${planMatch[1]}` });
+                return;
+            }
+            sendJson(res, 200, { plan });
+            return;
+        }
+
+        if ((req.method === 'POST' || req.method === 'PUT') && (pathname === '/api/plans' || planMatch)) {
+            let body;
+            try {
+                body = await readBody(req);
+            } catch (e) {
+                sendJson(res, 400, { error: '请求体不是合法 JSON' });
+                return;
+            }
+            if (planMatch) body.id = decodeURIComponent(planMatch[1]);
+            try {
+                const saved = plansStore.savePlan(body);
+                sendJson(res, 200, { plan: saved });
+            } catch (e) {
+                sendJson(res, 400, { error: e.message });
+            }
+            return;
+        }
+
+        if (req.method === 'DELETE' && planMatch) {
+            const ok = plansStore.deletePlan(decodeURIComponent(planMatch[1]));
+            if (!ok) {
+                sendJson(res, 404, { error: `未找到计划: ${planMatch[1]}` });
+                return;
+            }
+            sendJson(res, 200, { ok: true });
+            return;
+        }
+
+        const planRunMatch = pathname.match(/^\/api\/plans\/([^/]+)\/run$/);
+        if (req.method === 'POST' && planRunMatch) {
+            const planId = decodeURIComponent(planRunMatch[1]);
+            const plan = plansStore.getPlan(planId);
+            if (!plan) {
+                sendJson(res, 404, { error: `未找到计划: ${planId}` });
+                return;
+            }
+            const entry = ALL_SCRIPTS.find((e) => e.id === MIXED_SCENARIO_SCRIPT_ID);
+            if (!entry) {
+                sendJson(res, 500, { error: `注册表里找不到 ${MIXED_SCENARIO_SCRIPT_ID}，计划无法执行` });
+                return;
+            }
+            try {
+                const formValues = buildMixedScenarioFormValues(plan);
+                const started = liveRunner.startLoadRun(entry, formValues, { generatedFrom: planId });
+                sendJson(res, 200, { result: { kind: 'load', ...started } });
+            } catch (e) {
+                sendJson(res, 400, { error: e.message });
+            }
             return;
         }
 
