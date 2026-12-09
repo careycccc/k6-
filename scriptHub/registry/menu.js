@@ -57,7 +57,11 @@ module.exports = [
     {
         key: 'operation',
         title: '运营管理',
-        children: [],
+        children: [
+            { key: 'channelRegister', title: '渠道埋点注册' },
+            { key: 'firebasePush', title: 'Firebase推送' },
+            { key: 'flutterClient', title: 'Flutter客户端识别' },
+        ],
     },
     {
         key: 'finance',
