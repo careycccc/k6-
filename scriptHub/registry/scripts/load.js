@@ -11,6 +11,10 @@
  *     4 个脚本现在都能正常执行了，不再需要 runnable:false/unavailableReason。
  *   - httpbinLoadDemo.js 是本平台自带的、不依赖项目后端的压测效果演示脚本，用来真实验证
  *     实时报告/聚合对比功能（菜单里和业务脚本明确区分，归在"系统管理→平台自检"）。
+ *   - mixedLoadScenario.js 是"混合压测"：登录注册单独设并发规模，其余在线人数按
+ *     充值/提现/浏览/投注/活动参与五类业务行为比例切分，对应 RunnerGo"一个计划
+ *     导入多场景、各自独立配置并发"的设计（k6 原生 options.scenarios 多场景机制）。
+ *     会产生真实的充值/提现申请/投注/抽奖，执行前要确认账号池来源和压测规模。
  */
 
 module.exports = [
@@ -80,6 +84,27 @@ module.exports = [
             { key: 'TENANT', label: '租户ID', type: 'select', default: '3004', options: ['3001', '3002', '3003', '3004', '3005', '3006', '3007', '3101'] },
             { key: 'ENVIRONMENT', label: '环境', type: 'select', default: 'local', options: ['local', 'staging', 'production'] },
             { key: 'SOAK_MODE', label: '时长模式', type: 'select', default: 'short', options: [{ value: 'short', label: 'short(30分钟)' }, { value: 'long', label: 'long(8小时)' }] },
+        ],
+    },
+    {
+        id: 'load.mixedScenario',
+        menu: ['system', 'selfcheck'],
+        kind: 'load',
+        title: '混合压测(登录注册+充值+提现+浏览+投注+活动)',
+        description: '按业务行为比例混合压测：登录注册单独设并发规模，剩余"在线人数"按充值/提现/首页浏览/投注/活动参与(转盘)五类业务比例切分，每类各自独立场景并发执行。⚠️ 会产生真实的充值/提现申请/投注/抽奖，提现场景默认不走审核放款(避免触发完整后台流程)，但仍会在后台堆积"Wait"状态提现订单。',
+        scriptPath: 'k6/tests/performance/mixed/mixedLoadScenario.js',
+        runnable: true,
+        params: [
+            { key: 'TENANT_ID', label: '租户ID', type: 'select', default: '3004', options: ['3001', '3002', '3003', '3004', '3005', '3006', '3007', '3101'] },
+            { key: 'ACCOUNTS_CSV', label: '账号池CSV路径(留空=仓库自带sample占位假数据)', type: 'text', default: '', required: false },
+            { key: 'TOTAL_ONLINE_VUS', label: '在线人数(单机k6建议几百以内，10万级需分布式方案)', type: 'text', default: '200', required: false },
+            { key: 'LOGIN_REGISTER_VUS', label: '登录/注册并发数(独立设置，不计入在线人数比例)', type: 'text', default: '20', required: false },
+            { key: 'DURATION', label: '压测持续时长', type: 'text', default: '60s', required: false },
+            { key: 'PCT_RECHARGE', label: '充值占比(%)', type: 'text', default: '5', required: false },
+            { key: 'PCT_WITHDRAW', label: '提现占比(%)', type: 'text', default: '3', required: false },
+            { key: 'PCT_BROWSE', label: '首页浏览占比(%)', type: 'text', default: '15', required: false },
+            { key: 'PCT_BET', label: '投注占比(%)', type: 'text', default: '50', required: false },
+            { key: 'WITHDRAW_AUDIT', label: '提现是否走审核放款', type: 'select', default: 'false', options: [{ value: 'false', label: 'false(仅申请，不审核，默认)' }, { value: 'true', label: 'true(完整走审核放款流程)' }] },
         ],
     },
 ];

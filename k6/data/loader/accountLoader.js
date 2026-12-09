@@ -7,7 +7,9 @@
  * 默认读仓库自带的 sample 占位文件，真实数据用环境变量指向真实文件，不直接
  * 覆盖 sample 文件本身）——这个模式在那边已经验证过可用，这里不是另起一套。
  *
- * CSV 格式：第一行固定表头 `userName,password`，之后每行一个账号。
+ * CSV 格式：第一行固定表头 `userName,password`（可选第三列 `userId`——充值/提现等
+ * 场景需要 userId 参数，第三列缺失时该行 `userId` 为 `undefined`，不影响只读
+ * userName/password 的既有调用方），之后每行一个账号。
  * 路径优先级：-e ACCOUNTS_CSV=真实文件路径 > 默认的 k6/data/csv/accounts.sample.csv
  *   （sample 文件是提交进仓库的假数据占位，只用来验证压测脚本本身能跑通；
  *    真实压测前把真实账号池 CSV 放到任意路径，用 ACCOUNTS_CSV 指向它——
@@ -21,7 +23,7 @@
  * 用法：
  *   import { loadAccounts, getAccount } from '../../../data/loader/accountLoader.js';
  *   const ACCOUNTS = loadAccounts();           // 只在 init 阶段调一次(SharedArray 要求)
- *   const account = getAccount(ACCOUNTS);      // VU 执行阶段调，每次取一个 {userName, password}
+ *   const account = getAccount(ACCOUNTS);      // VU 执行阶段调，每次取一个 {userName, password, userId?}
  */
 
 /* global open */
@@ -47,12 +49,12 @@ function loadCsvAccounts(path) {
             .split(/\r?\n/)
             .map((line) => line.trim())
             .filter((line) => line && !line.startsWith('#'));
-        // 第一行固定表头 userName,password，跳过它
+        // 第一行固定表头 userName,password(,userId 可选)，跳过它
         const dataLines = lines[0] && /^userName\s*,\s*password/i.test(lines[0]) ? lines.slice(1) : lines;
         return dataLines
             .map((line) => {
-                const [userName, password] = line.split(',').map((s) => s.trim());
-                return { userName, password };
+                const [userName, password, userId] = line.split(',').map((s) => s.trim());
+                return { userName, password, userId: userId || undefined };
             })
             .filter((acc) => acc.userName && acc.password);
     });

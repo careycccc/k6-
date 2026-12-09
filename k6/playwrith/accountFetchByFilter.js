@@ -30,6 +30,11 @@
  *   $env:NEW_PWD="abcd1234"; node accountFetchByFilter.js
  *   # 临时关掉集团路由，强制走商户自己登录(排查问题用，对齐 USE_GROUP_ADMIN 开关)：
  *   $env:USE_GROUP_ADMIN="false"; node accountFetchByFilter.js
+ *   # 顺带导出成 accountLoader.js 能直接读的 CSV(userName,password,userId)，
+ *   # 供 k6/tests/performance/mixed/mixedLoadScenario.js 等压测脚本当账号池用
+ *   # (不会覆盖仓库自带的 accounts.sample.csv 占位文件，自己指定真实路径，
+ *   # 且这个真实文件不要提交进 git)：
+ *   $env:TENANT="3004"; $env:COUNT="50"; $env:EXPORT_CSV="C:\\tmp\\real-accounts.csv"; node accountFetchByFilter.js
  *
  * ⚠️ 这个脚本会真实把查到的这批账号密码改成 NEW_PWD（默认 qwer1234），是有副作用
  *    的写操作，不是只读查询——运行前确认这批账号不是你还需要保留原密码的重要账号。
@@ -132,6 +137,7 @@ const COUNT      = Math.max(1, parseInt(process.env.COUNT || '20', 10));
 const PAGE_SIZE  = Math.min(COUNT, 500);
 const LANG       = process.env.LANG_CODE || 'zh';
 const NEW_PWD    = process.env.NEW_PWD || 'qwer1234';
+const EXPORT_CSV = process.env.EXPORT_CSV || '';
 
 // ───── "YYYY-MM-DD" ↔ 该租户时区下的起止毫秒时间戳 ─────
 const DAY_MS = 24 * 3600 * 1000;
@@ -367,12 +373,22 @@ async function resolveLoginRoute(tenant, t) {
   //    所有过程日志(登录/翻页/改密进度)都走 console.error(stderr)，这里才是
   //    真正的"结果"，走 console.log(stdout)——方便单独复制这一段，不夹杂日志。
   console.log('');
+  const plainAccounts = [];
   for (const u of final) {
     const acc = String(u.account);
     const plain = acc.startsWith(COUNTRY_CODE) ? acc.slice(COUNTRY_CODE.length) : acc;
+    plainAccounts.push({ plain, userId: u.userId });
     console.log(plain);
   }
   console.log('');
   console.log(`区号：${COUNTRY_CODE}`);
   console.log(`密码：${NEW_PWD}`);
+
+  // 5) 可选：导出成 accountLoader.js 能直接读的 CSV(userName,password,userId)，
+  //    供混合压测脚本等多 VU 场景当账号池；不传 EXPORT_CSV 则不写文件(保持既有行为不变)。
+  if (EXPORT_CSV) {
+    const csvLines = ['userName,password,userId', ...plainAccounts.map((a) => `${a.plain},${NEW_PWD},${a.userId}`)];
+    fs.writeFileSync(EXPORT_CSV, csvLines.join('\n') + '\n', 'utf-8');
+    console.error(`[账号获取] ✅ 已导出 ${plainAccounts.length} 条账号到 ${EXPORT_CSV}（该文件含真实账号密码，不要提交进 git）`);
+  }
 })().catch((e) => { console.error('[账号获取] 运行失败:', e.message); process.exit(1); });
