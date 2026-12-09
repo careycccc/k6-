@@ -20,6 +20,7 @@ const retentionScripts = require('./retention');
 const groupReportScripts = require('./groupReport');
 const agentHierarchyScripts = require('./agentHierarchy');
 const agentL3Scripts = require('./agentL3');
+const agentL6Scripts = require('./agentL6');
 const financeScripts = require('./finance');
 
 const ALL_SCRIPTS = [
@@ -35,6 +36,7 @@ const ALL_SCRIPTS = [
     ...groupReportScripts,
     ...agentHierarchyScripts,
     ...agentL3Scripts,
+    ...agentL6Scripts,
     ...financeScripts,
 ];
 

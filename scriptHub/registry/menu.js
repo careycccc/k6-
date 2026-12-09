@@ -46,6 +46,7 @@ module.exports = [
         children: [
             { key: 'hierarchy', title: '代理层级' },
             { key: 'agentL3', title: '三级代理/有效邀请' },
+            { key: 'agentL6', title: '六级代理/多级返佣' },
         ],
     },
     {

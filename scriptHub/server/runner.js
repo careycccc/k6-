@@ -28,18 +28,26 @@ const ERROR_RE = /\[ERROR\]/;
 const TAIL_KEEP = 40;
 
 /**
- * 把表单填写的参数值，转成子进程的命令行参数列表。
+ * 把表单填写的参数值，转成子进程的命令行参数列表 + 额外环境变量。
  * locked 类型的参数固定用注册表里的 value，不接受表单覆盖。
  *
- * 两种风格（由 scriptEntry.argStyle 决定，默认 'k6-env'）：
+ * 三种风格（由 scriptEntry.argStyle 决定，默认 'k6-env'）：
  *   - 'k6-env'：k6 脚本自己用 `__ENV.XXX` 读参数，对应 `-e KEY=VAL`。
  *   - 'node-flag'：项目里既有的 Node Runner 包装器（如 retentionVerifyRunner.js）
  *     用 `k6/libs/node/args.js` 的 `parseArgs(process.argv)` 读参数，对应
  *     `--key value`（没有 `-e` 前缀，key 也不是大写 ENV 名而是 param.key 原样）。
+ *   - 'node-env'：像 sixearn/multiThread/runner.js 这类纯 Node 调度器，顶层直接
+ *     读 `process.env.XXX`（README 里用 `$env:KEY=VAL; node runner.js` 这种写法），
+ *     不接受任何命令行参数——这里返回空 args + 一份 env 覆盖表，调用方 spawn 时
+ *     合并进子进程的 env。
+ *
+ * 返回 { args, env }：args 给命令行用，env 是要合并进子进程 process.env 的键值对
+ * （只有 'node-env' 风格会有内容，其余两种风格 env 始终是 {}）。
  */
 function buildEnvArgs(scriptEntry, formValues) {
     const argStyle = scriptEntry.argStyle || 'k6-env';
     const args = [];
+    const env = {};
     for (const p of scriptEntry.params) {
         let val;
         if (p.type === 'locked') {
@@ -57,11 +65,13 @@ function buildEnvArgs(scriptEntry, formValues) {
         }
         if (argStyle === 'node-flag') {
             args.push(`--${p.key}`, `${val}`);
+        } else if (argStyle === 'node-env') {
+            env[p.key] = `${val}`;
         } else {
             args.push('-e', `${p.key}=${val}`);
         }
     }
-    return args;
+    return { args, env };
 }
 
 /**
@@ -134,9 +144,9 @@ function extractK6Summary(summaryJson) {
  */
 function runScript(scriptEntry, formValues) {
     return new Promise((resolve, reject) => {
-        let envArgs;
+        let envArgs, extraEnv;
         try {
-            envArgs = buildEnvArgs(scriptEntry, formValues);
+            ({ args: envArgs, env: extraEnv } = buildEnvArgs(scriptEntry, formValues));
         } catch (e) {
             reject(e);
             return;
@@ -176,6 +186,7 @@ function runScript(scriptEntry, formValues) {
         const child = spawn(bin, spawnArgs, {
             cwd: path.dirname(scriptAbsPath),
             windowsHide: true,
+            env: { ...process.env, ...extraEnv },
         });
 
         const markers = [];

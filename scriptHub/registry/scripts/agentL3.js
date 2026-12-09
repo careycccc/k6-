@@ -1,7 +1,16 @@
-// 三级代理(agentL3)：runAgentL3Validation.test.js是通用验证入口；
-// inviteCondition/子目录是"有效邀请达标条件+生效游戏"专项，runner.js
-// 按--script参数可以跑baseline.js(只读基线)或scenarios.js(会改配置+造数据)，
-// 这里登记为两个不同的条目，--script锁定不同值，分别归到验证/执行两类。
+// 三级代理(agentL3)：3级代理的"有效邀请达标"判断走的是专属接口族
+// /api/AgentL3/*（GetConfig/GetListInviteTaskConfig/GetListRebateLevelRate/
+// GetPageListInvitedList），和六级代理(见 agentL6.js)用的 /api/RebateLevel/*
+// 返佣报表体系完全是两套互不相关的接口——同样是"代理"，判定规则和数据源都
+// 不一样，不要混为一谈。查"下级/整个团队"这一步，3级/6级/通用层级三者倒是
+// 共用同一个底层接口 /api/Agent/GetPageListAgentList，只是各自的筛选/截断
+// 逻辑不同（agentL3Api.js 的 getAllTeamMembersL3 是从 agentL3Validation.js
+// 的 getAllTeamMembers 移植并去掉专属逻辑而来）。
+//
+// runAgentL3Validation.test.js是通用验证入口；inviteCondition/子目录是
+// "有效邀请达标条件+生效游戏"专项，runner.js按--script参数可以跑baseline.js
+// (只读基线)或scenarios.js(会改配置+造数据)，这里登记为两个不同的条目，
+// --script锁定不同值，分别归到验证/执行两类。
 
 const TENANT_OPTS = ['3001', '3002', '3003', '3004', '3005', '3006', '3007', '3101'];
 
@@ -11,7 +20,7 @@ module.exports = [
         menu: ['agent', 'agentL3'],
         kind: 'verify',
         title: '三级代理验证入口',
-        description: '对指定TARGET_UID跑三级代理(AgentL3)规则验证。',
+        description: '对指定TARGET_UID跑三级代理(AgentL3)规则验证，走/api/AgentL3/*专属接口族(非六级返佣的RebateLevel体系)。',
         scriptPath: 'k6/tests/api/agentL3/runAgentL3Validation.test.js',
         params: [
             { key: 'TENANT_ID', label: '租户ID', type: 'select', required: true, default: '3004', options: TENANT_OPTS },
