@@ -105,6 +105,7 @@ async function openFeaturePage(top, sub, topTitle, subTitle) {
         { kind: 'create', title: '创建' },
         { kind: 'seed', title: '执行 / 造数' },
         { kind: 'verify', title: '验证' },
+        { kind: 'load', title: '压测' },
     ];
     const cardsEl = document.getElementById('cards');
     cardsEl.innerHTML = SECTIONS.map((sec) => {
@@ -196,6 +197,10 @@ function collectParams(scriptId) {
 
 function bindCardEvents(s) {
     const btn = document.querySelector(`[data-run-id="${s.id}"]`);
+    if (!btn) {
+        console.warn(`[ScriptHub] 脚本 ${s.id} (kind=${s.kind}) 没有对应卡片，可能是 SECTIONS 漏配了这个 kind`);
+        return;
+    }
     btn.addEventListener('click', () => runScript(s));
 }
 
