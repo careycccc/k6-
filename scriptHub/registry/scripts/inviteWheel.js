@@ -135,6 +135,7 @@ module.exports = [
         title: '出款审核·条件组三(新增)批次验证',
         description: '出款自动审核"通过规则条件组三(新增)"分批改规则→等待→并发跑用例，跑完自动恢复原始配置。是auditG3Verify.js的Node包装器。',
         scriptPath: `${DIR}/auditG3Runner.js`,
+        testCasesPath: `${DIR}/auditG3TestCases.md`,
         execMode: 'node',
         argStyle: 'node-flag',
         params: [
