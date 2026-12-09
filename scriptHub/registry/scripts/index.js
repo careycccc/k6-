@@ -24,6 +24,7 @@ const agentL3Scripts = require('./agentL3');
 const agentL6Scripts = require('./agentL6');
 const financeScripts = require('./finance');
 const operationScripts = require('./operation');
+const systemToolsScripts = require('./systemTools');
 
 const ALL_SCRIPTS = [
     ...memberScripts,
@@ -42,6 +43,7 @@ const ALL_SCRIPTS = [
     ...agentL6Scripts,
     ...financeScripts,
     ...operationScripts,
+    ...systemToolsScripts,
 ];
 
 // 启动期自检：id 必须唯一，menu 必须是 [一级key, 二级key]，否则直接报错，

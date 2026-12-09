@@ -85,6 +85,7 @@ module.exports = [
         title: '系统管理',
         children: [
             { key: 'selfcheck', title: '平台自检' },
+            { key: 'accountFetch', title: '账号获取' },
         ],
     },
 ];
