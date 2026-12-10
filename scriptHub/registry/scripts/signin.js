@@ -31,9 +31,10 @@
  *     实际执行；vipSegmentInheritanceVerify3006.js 则相反——脚本体里
  *     `if (__ENV.TENANT_ID !== TENANT_ID)` 会严格校验，和 typeRoutingVerify3004
  *     一样必须锁死成 3006。这两个脚本 2026-12-10 由另一个并行会话
- *     （分支 claude/pensive-shaw-7362cd）新增，登记时脚本文件还没合并到本
- *     分支，先用 runnable:false 标注，合并后去掉这两个字段即可执行——不是
- *     本次新增的 bug，是跨分支协作的正常中间状态。
+ *     （分支 claude/pensive-shaw-7362cd）新增，登记当天脚本文件还没合并到
+ *     本分支，曾短暂标过 runnable:false；该分支已 cherry-pick 进
+ *     feature/viz-integration-v2 并 merge 进本分支(commit 310a355f /
+ *     62564e01)，现在可以正常执行了。
  *   - testCasesPath 统一指向同一份 TESTCASES.md，不为单个脚本另起一份用例
  *     摘要文档：这份文件本身由负责 freeWeeklySuite 业务开发的会话持续维护
  *     （包括本次两个新脚本对应的"10.11节"），scriptHub 只负责引用，不复制
@@ -88,8 +89,6 @@ module.exports = [
         description: '为"同类型(免费+充值-按自然周)跨VIP段进度继承"需求新建两个干净的专属活动：VIP5专属(临时)/VIP10专属(临时)，7天门槛都直接等于目标VIP本身，避开3006现有活动的VIP段占用，不干扰其它测试。已跑过一次，创建了activityId=100029(VIP5)/100030(VIP10)，配合下面的 vipSegmentInheritanceVerify3006 使用，一般不需要重跑。',
         scriptPath: `${SUITE_DIR}/createInheritanceTestActivities3006.js`,
         testCasesPath: `${SUITE_DIR}/TESTCASES.md`,
-        runnable: false,
-        unavailableReason: '脚本文件当前只存在于并行开发分支 claude/pensive-shaw-7362cd，尚未合并到本分支，合并后去掉这两个字段(runnable/unavailableReason)即可执行。',
         params: [
             { key: 'TENANT_ID', label: '租户ID', type: 'locked', value: '3006' },
         ],
@@ -192,8 +191,6 @@ module.exports = [
         description: '验证"免费+充值-按自然周"同一类型内，VIP段从5切到10(活动100029→100030)时签到/累计里程碑进度是否继承。day1注册新账号+锁VIP=5(今天锁，预期次日生效，不签到)；day2~day4在活动100029连续签到(day4触发3天累计里程碑，故意不领，签到后立即锁VIP=10)；day5(核心验证)核对VIP是否已变10、是否路由到活动100030、已签天数/里程碑是否继承；day6可选，交叉验证累计天数是继承延续计数还是独立重计数。day2起必须带上day1日志里打印的ACCOUNT/USER_ID(同一账号贯穿全程)，这是个跨多天手动推进的脚本，不是一次性跑完的。',
         scriptPath: `${SUITE_DIR}/vipSegmentInheritanceVerify3006.js`,
         testCasesPath: `${SUITE_DIR}/TESTCASES.md`,
-        runnable: false,
-        unavailableReason: '脚本文件当前只存在于并行开发分支 claude/pensive-shaw-7362cd，尚未合并到本分支，合并后去掉这两个字段(runnable/unavailableReason)即可执行。',
         params: [
             { key: 'TENANT_ID', label: '租户ID', type: 'locked', value: '3006' },
             {
