@@ -91,7 +91,10 @@ function extractRawSections(filePath, matchers) {
         const nextSameOrHigher = headings.slice(hIdx + 1).find((h) => h.level <= heading.level);
         const endLineIdx = nextSameOrHigher ? nextSameOrHigher.lineIdx : lines.length;
 
-        const raw = lines.slice(heading.lineIdx, endLineIdx).join('\n').trim();
+        // 从标题行的下一行开始截取（标题本身已经单独展示在 tc-raw-section-heading
+        // 里，正文不需要把"### xxx"这行原样再重复一遍，否则抽屉里同一个标题会连续
+        // 出现两次——美化过的加粗标题 + 正文第一行原始 Markdown 标记）。
+        const raw = lines.slice(heading.lineIdx + 1, endLineIdx).join('\n').trim();
         return { matcher, title: heading.title, raw: inlineMdToHtml(raw) };
     });
 }

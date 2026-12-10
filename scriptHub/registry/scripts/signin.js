@@ -35,6 +35,27 @@
  *     本分支，曾短暂标过 runnable:false；该分支已 cherry-pick 进
  *     feature/viz-integration-v2 并 merge 进本分支(commit 310a355f /
  *     62564e01)，现在可以正常执行了。
+ *   - vipSegmentInheritanceVerify3006.js 2026-12-10 当天晚些时候由同一会话
+ *     重写(commit 168dec89)：原参数只有 `-e STAGE=day1~day6` 单场景(只验证
+ *     "升级+milestone累计继承"一个维度)，重写后改成 `-e SCENARIO=<upgrade|
+ *     downgrade|premium|resign|fullProgress> -e STAGE=dayN` 两级参数——
+ *     5个场景各自独立账号/独立节奏，且各自的 STAGE 取值范围不同(已读脚本
+ *     export default 里的分支逻辑逐一核实，不是照抄注释)：
+ *     upgrade/downgrade=day1~day6，premium=day1~day5，resign=day1~day4，
+ *     fullProgress=day1~day8。前端表单目前没有"按 SCENARIO 动态过滤 STAGE
+ *     选项"的联动能力(加这个能力要动 app.js 通用表单渲染逻辑，为一个脚本的
+ *     特殊性改通用代码不值得)，所以 STAGE 的 select 选项列出全部 8 个取值，
+ *     每个选项的 label 里原样写清楚各个 SCENARIO 在这一天分别做什么/要不要
+ *     选——选错 SCENARIO/STAGE 组合，脚本自己的 `if (STAGE === 'xxx')` 分支
+ *     判断不到就会落到 `logger.error('未知STAGE=...')`，不会误执行错的业务
+ *     操作。原单场景版(2026-12-10注册的账号8809213001852/userId=118862那次)
+ *     已被用户明确废弃(节奏跨自然周重置点导致验证失真，TESTCASES.md 10.11.1
+ *     节记录)，不再使用；如果本机 scriptHub/runs/ 目录下残留这个脚本旧版本
+ *     跑出的历史记录 json(该目录 .gitignore 排除，不随代码库同步)，那条记录
+ *     的 params 里只有 STAGE 没有 SCENARIO 字段，一看就能分辨是重写前的产物，
+ *     不代表新版本已经跑过——这是本地文件系统的既成事实，不是本次改动要处理
+ *     的代码逻辑，不在 registry/server 层面做"版本号兼容性标注"这种为了一个
+ *     历史遗留边缘情况而牺牲通用性的过度设计。
  *   - testCasesPath 统一指向同一份 TESTCASES.md，不为单个脚本另起一份用例
  *     摘要文档：这份文件本身由负责 freeWeeklySuite 业务开发的会话持续维护
  *     （包括本次两个新脚本对应的"10.11节"），scriptHub 只负责引用，不复制
@@ -48,10 +69,25 @@
  *     确认哪些脚本能明确对应到一个或几个章节标题(不是瞎猜/关键词模糊匹配)：
  *     typeRoutingVerify3004→10.3/10.3b/10.10，vipDowngradeCrossDayProbe→
  *     10.3b/10.7，dailyRoutineAdvance→10.7/10.8，expiredForfeitVerify→10.8b，
- *     createInheritanceTestActivities3006/vipSegmentInheritanceVerify3006→
- *     10.11。其余4个脚本(createFreeWeekly3003/3006/3007、seedAccounts)在文档
- *     里只是被各章节表格/段落顺带提及，没有一个标题"属于"它们，如实不配置这
- *     个字段，继续展示通用清单，不为了凑格式编一个不准确的章节映射。
+ *     createInheritanceTestActivities3006→10.11，vipSegmentInheritanceVerify3006
+ *     →10.11/10.11.1/10.11.2/10.11.3。其余4个脚本(createFreeWeekly3003/3006/
+ *     3007、seedAccounts)在文档里只是被各章节表格/段落顺带提及，没有一个标题
+ *     "属于"它们，如实不配置这个字段，继续展示通用清单，不为了凑格式编一个
+ *     不准确的章节映射。
+ *     2026-12-10晚些时候脚本重写为5场景版后，TESTCASES.md新增10.11.1(P0
+ *     跨自然周缺陷)/10.11.2(P1断言措辞不准)/10.11.3(P2覆盖缺口扩充为5场景，
+ *     含一张按SCENARIO分行的"验证目标/节奏/核心断言"表格)三个三级小节——
+ *     vipSegmentInheritanceVerify3006 的 testCaseSections 已同步扩展为含
+ *     全部4节(10.11本身只是"3006新建专属活动"的背景说明，两个脚本都共用这对
+ *     活动100029/100030，所以仍对两个脚本都展示；10.11.1~10.11.3是脚本重写
+ *     过程记录，只和验证脚本本身相关，createInheritanceTestActivities3006
+ *     不需要)。10.11.3节的表格本身就是按SCENARIO(upgrade/downgrade/premium/
+ *     resign/fullProgress)分5行写的，原样展示这4节已经能让用户在"查看用例"
+ *     里一次看到5个场景各自的验证目标/节奏/断言，不需要再把表格按行拆成5个
+ *     独立区块——拆行需要新写"按列值过滤表格行"的解析逻辑，且这张表的表头
+ *     ("SCENARIO"/"核心断言")和现有 parseTestCaseFile() 识别"用例表格"用的
+ *     固定 hint("编号"/"预期"/"期望")不吻合，强行适配只为这一张表加一套新
+ *     hint，收益(省去用户自己扫一眼表格5行)配不上复杂度，不做。
  *     server/testcaseParser.js 的 extractRawSections() 按这里声明的标题关键词
  *     原样截取对应章节的 Markdown 原文（不强行拆成 caseId/字段，这些补测记录
  *     本来就是叙述文字+非标准表格，硬拆等于编造原文没有的格式）。
@@ -209,26 +245,38 @@ module.exports = [
         menu: ['activity', 'signin'],
         kind: 'verify',
         title: '3006同类型跨VIP段进度继承验证',
-        description: '验证"免费+充值-按自然周"同一类型内，VIP段从5切到10(活动100029→100030)时签到/累计里程碑进度是否继承。day1注册新账号+锁VIP=5(今天锁，预期次日生效，不签到)；day2~day4在活动100029连续签到(day4触发3天累计里程碑，故意不领，签到后立即锁VIP=10)；day5(核心验证)核对VIP是否已变10、是否路由到活动100030、已签天数/里程碑是否继承；day6可选，交叉验证累计天数是继承延续计数还是独立重计数。day2起必须带上day1日志里打印的ACCOUNT/USER_ID(同一账号贯穿全程)，这是个跨多天手动推进的脚本，不是一次性跑完的。',
+        description: '验证"免费+充值-按自然周"同一类型内，VIP段在5↔10之间切换(活动100029↔100030)时，签到/累计里程碑/充值加赠/补签这几条独立奖励线是否各自继承。2026-12-10重写为5场景(SCENARIO)：upgrade(VIP5→10升级，milestone继承，day1~day6)/downgrade(VIP10→5降级，对称性验证，day1~day6)/premium(充值加赠继承，day1~day5)/resign(漏签补签继承，day1~day4)/fullProgress(进度已满+跨自然周健壮性，day1~day8，不追求继承)。5个场景各自独立账号，不要混用；day1不需要ACCOUNT/USER_ID(会注册新账号并打印)，day2起必须带上day1日志里打印的ACCOUNT/USER_ID。全部场景的day1都要选在自然周的周一当天开始(避免中途跨周一00:00自动重置污染断言)，这是重写过程中确认的P0修复点。原单场景版本(只覆盖upgrade+milestone一个维度)已废弃，不要再用旧的day1~day6单一节奏套用到其它SCENARIO。',
         scriptPath: `${SUITE_DIR}/vipSegmentInheritanceVerify3006.js`,
         testCasesPath: `${SUITE_DIR}/TESTCASES.md`,
-        testCaseSections: ['10.11 '],
+        testCaseSections: ['10.11 ', '10.11.1 ', '10.11.2 ', '10.11.3 '],
         params: [
             { key: 'TENANT_ID', label: '租户ID', type: 'locked', value: '3006' },
             {
-                key: 'STAGE', label: '阶段', type: 'select', required: true, default: 'day1',
+                key: 'SCENARIO', label: '场景', type: 'select', required: true, default: 'upgrade',
                 options: [
-                    { value: 'day1', label: 'day1（今天：注册新账号+锁VIP=5，不签到，预期次日才真正生效）' },
-                    { value: 'day2', label: 'day2（次日：VIP应已变5，活动100029签到第1天）' },
-                    { value: 'day3', label: 'day3（次日：活动100029签到第2天）' },
-                    { value: 'day4', label: 'day4（次日：活动100029签到第3天·触发3天里程碑故意不领，签到后立即锁VIP=10）' },
-                    { value: 'day5', label: 'day5（次日·核心验证：VIP应变10，核对是否路由到活动100030且继承进度）' },
-                    { value: 'day6', label: 'day6（可选：继续观察累计天数是继承延续计数还是独立重计数）' },
+                    { value: 'upgrade', label: 'upgrade（VIP5→VIP10升级，milestone累计继承，day1~day6）' },
+                    { value: 'downgrade', label: 'downgrade（VIP10→VIP5降级，验证继承是否对称生效，day1~day6）' },
+                    { value: 'premium', label: 'premium（充值加赠premium奖励线是否也继承，day1~day5）' },
+                    { value: 'resign', label: 'resign（漏签未补记录切VIP后能否继续补签，day1~day4）' },
+                    { value: 'fullProgress', label: 'fullProgress（进度已满+必然跨自然周的健壮性验证，不追求继承，day1~day8）' },
                 ],
             },
-            { key: 'ACCOUNT', label: '账号(day2起必填，取day1日志里打印的手机号)', type: 'text', default: '', required: false },
+            {
+                key: 'STAGE', label: '阶段', type: 'select', required: true, default: 'day1',
+                options: [
+                    { value: 'day1', label: 'day1（全部场景通用：选自然周周一当天，注册新账号+锁定起始VIP，不签到，预期次日才真正生效）' },
+                    { value: 'day2', label: 'day2（upgrade/downgrade/premium：签到day1；resign：故意不签到，留着day1漏签；fullProgress：签到第1天，核对VIP已变起始VIP）' },
+                    { value: 'day3', label: 'day3（upgrade/downgrade：签到day2；premium：签到day2+充值300触发premium门槛故意不领；resign：签到day2(day1仍漏签未补)，签到后立即锁目标VIP；fullProgress：签到第2天）' },
+                    { value: 'day4', label: 'day4（upgrade/downgrade：签到day3触发3天milestone故意不领，签到后立即锁目标VIP；premium：签到day3，签到后立即锁目标VIP；resign·核心验证：VIP应已变目标VIP，尝试补签day1；fullProgress：签到第3天，顺手充值1200冲最高档premium）' },
+                    { value: 'day5', label: 'day5（upgrade/downgrade·核心验证：VIP应已变目标VIP，核对是否路由到目标活动+继承已签天数/milestone；premium·核心验证：核对premium是否仍能在目标活动领取；fullProgress：签到第4天；resign无此阶段）' },
+                    { value: 'day6', label: 'day6（upgrade/downgrade可选：继续签到，核对5天milestone是否触发；fullProgress：签到第5天；premium/resign无此阶段）' },
+                    { value: 'day7', label: 'day7（仅fullProgress：签满第7天，领完当周全部奖励，签到后立即锁目标VIP）' },
+                    { value: 'day8', label: 'day8（仅fullProgress·核心验证：必然跨自然周，VIP应已变目标VIP，只验证目标活动能否正常签到，不对是否继承做断言）' },
+                ],
+            },
+            { key: 'ACCOUNT', label: '账号(day2起必填，取当次SCENARIO day1日志里打印的手机号)', type: 'text', default: '', required: false },
             { key: 'PASSWORD', label: '密码', type: 'text', default: 'qwer1234', required: false },
-            { key: 'USER_ID', label: '用户ID(day2起必填，取day1日志里打印的userId)', type: 'text', default: '', required: false },
+            { key: 'USER_ID', label: '用户ID(day2起必填，取当次SCENARIO day1日志里打印的userId)', type: 'text', default: '', required: false },
         ],
     },
 ];
