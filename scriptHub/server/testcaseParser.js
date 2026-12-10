@@ -55,6 +55,48 @@ function inlineMdToHtml(raw) {
 }
 
 /**
+ * 按"脚本专属章节"原样截取一份用例文档里的若干段落（不做表格结构化）。
+ *
+ * 背景：像 freeWeeklySuite/TESTCASES.md 这类文档本质是"需求梳理+多轮补测的演进
+ * 日志"，只有最前面"五、测试用例清单"(A~I) 是整齐的"编号+预期"表格，能被
+ * parseTestCaseFile() 解析成结构化 case；后续"九/十"章节里按日期记录的单脚本
+ * 补测过程(比如 10.3 节讲 typeRoutingVerify3004.js)大多是叙述文字+非标准表格
+ * (比如"|用例|结果|"只有2列，没有独立"编号"列)，parseTestCaseFile() 识别不出
+ * case，但这些内容恰恰是"该脚本的专属记录"——与其编一套新的表格识别规则硬拆出
+ * 伪结构化字段（那样等于编造文档本来没有的格式），不如原样把这一段 Markdown
+ * 文本整段返回，忠实于原文。
+ *
+ * matcher 是章节标题文字里的一个子串（不含 #，按 includes 匹配，第一个匹配到
+ * 的标题生效）；调用方通过"子串精确到什么程度"控制颗粒度，比如 '10.3 '（带尾
+ * 随空格）只命中"### 10.3 新/老类型签到分配..."，不会误命中"### 10.3b ..."。
+ *
+ * 返回 [{ matcher, title, raw }]，title/raw 在没找到匹配标题时为 null（调用方
+ * 据此如实提示"未找到对应章节"，不是报错也不是假装有内容）。
+ */
+function extractRawSections(filePath, matchers) {
+    const text = fs.readFileSync(filePath, 'utf8');
+    const lines = text.split(/\r?\n/);
+
+    const headings = [];
+    lines.forEach((line, idx) => {
+        const m = /^(#{2,4})\s+(.+)$/.exec(line);
+        if (m) headings.push({ level: m[1].length, title: m[2].trim(), lineIdx: idx });
+    });
+
+    return matchers.map((matcher) => {
+        const hIdx = headings.findIndex((h) => h.title.includes(matcher));
+        if (hIdx === -1) return { matcher, title: null, raw: null };
+
+        const heading = headings[hIdx];
+        const nextSameOrHigher = headings.slice(hIdx + 1).find((h) => h.level <= heading.level);
+        const endLineIdx = nextSameOrHigher ? nextSameOrHigher.lineIdx : lines.length;
+
+        const raw = lines.slice(heading.lineIdx, endLineIdx).join('\n').trim();
+        return { matcher, title: heading.title, raw: inlineMdToHtml(raw) };
+    });
+}
+
+/**
  * 解析一份用例文档，返回 { groups: [{ title, cases: [{caseId, fields}] }] }。
  * 找不到任何符合规则的用例表格时返回 { groups: [] }（调用方据此判断"这份文档
  * 目前解析不出结构化用例"，不是报错）。
@@ -121,4 +163,4 @@ function parseTestCaseFile(filePath) {
     return { groups };
 }
 
-module.exports = { parseTestCaseFile };
+module.exports = { parseTestCaseFile, extractRawSections };

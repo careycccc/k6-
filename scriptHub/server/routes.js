@@ -11,7 +11,7 @@ const { SCENES } = require('../registry/scenes');
 const plansStore = require('./plansStore');
 const { runScript } = require('./runner');
 const liveRunner = require('./liveRunner');
-const { parseTestCaseFile } = require('./testcaseParser');
+const { parseTestCaseFile, extractRawSections } = require('./testcaseParser');
 
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 const RUNS_DIR = path.join(__dirname, '..', 'runs');
@@ -223,7 +223,15 @@ async function handleRequest(req, res) {
             }
             try {
                 const parsed = parseTestCaseFile(absPath);
-                sendJson(res, 200, { title: entry.title, sourcePath: entry.testCasesPath, groups: parsed.groups });
+                // testCaseSections：脚本注册表里按需声明的"该脚本专属章节"标题关键词
+                // (见 signin.js 顶部注释)。不是所有脚本都有专属章节——同一份 TESTCASES.md
+                // 常常被多个脚本的条目共用 testCasesPath，大部分脚本只能共享展示
+                // "五、测试用例清单"(groups) 这部分通用设计用例，relatedSections
+                // 留空是如实反映"这个脚本目前没有更细粒度的专属记录"，不是遗漏。
+                const relatedSections = Array.isArray(entry.testCaseSections) && entry.testCaseSections.length > 0
+                    ? extractRawSections(absPath, entry.testCaseSections)
+                    : [];
+                sendJson(res, 200, { title: entry.title, sourcePath: entry.testCasesPath, groups: parsed.groups, relatedSections });
             } catch (e) {
                 sendJson(res, 500, { error: `用例文档解析失败: ${e.message}` });
             }

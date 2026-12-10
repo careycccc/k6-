@@ -377,3 +377,44 @@ body {
     padding: 0 4px;
     font-size: 12px;
 }
+
+/* 查看用例抽屉里的"该脚本专属记录/通用清单"两段分隔小标题，比 .tc-group-title
+   高一级（group-title 是通用清单内部 A~I 各组标题），样式弱化区分层级。 */
+.tc-section-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-2);
+    margin: 20px 0 10px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border);
+}
+.tc-section-title:first-child { margin-top: 0; padding-top: 0; border-top: none; }
+
+/* 专属章节原文：不做表格结构化，直接保留 Markdown 原文的换行/缩进，等宽字体
+   方便辨认原文里残留的 | 表格分隔符。 */
+.tc-raw-section {
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 12px 14px;
+    margin-bottom: 12px;
+    background: #fafbfc;
+}
+.tc-raw-section-heading {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--primary);
+    margin-bottom: 8px;
+}
+.tc-raw-section-body {
+    font-family: "SFMono-Regular", Consolas, "Courier New", monospace;
+    font-size: 12px;
+    line-height: 1.7;
+    white-space: pre-wrap;
+    word-break: break-word;
+    color: var(--text-1);
+}
+.tc-raw-section-body code {
+    background: #eef1f4;
+    border-radius: 3px;
+    padding: 0 4px;
+}

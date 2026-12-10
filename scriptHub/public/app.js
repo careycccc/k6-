@@ -378,6 +378,22 @@ function renderTestCaseGroups(groups) {
     `).join('');
 }
 
+// relatedSections 是脚本注册表按需声明的"该脚本专属章节"，后端原样截取对应章节的
+// Markdown 原文返回（不是结构化 case，因为这些补测记录本来就是叙述性文字+非标准
+// 表格，硬拆成 caseId/fields 等于编造文档没有的格式）。section.raw 已经是后端
+// testcaseParser.js 处理过 HTML 转义 + **粗体**/`代码` 内联转换后的安全 HTML，这里
+// 不再二次 escapeHtml。section.title 为 null 表示没找到这个章节标题，如实提示。
+function renderRelatedSections(sections) {
+    if (!sections || sections.length === 0) return '';
+    return `
+        <div class="tc-section-title">该脚本专属记录（摘自 TESTCASES.md 对应章节，原文未改写）</div>
+        ${sections.map((s) => s.title
+        ? `<div class="tc-raw-section"><div class="tc-raw-section-heading">${escapeHtml(s.title)}</div><div class="tc-raw-section-body">${s.raw}</div></div>`
+        : `<div class="tc-empty">未找到标题包含"${escapeHtml(s.matcher)}"的章节（registry 配置的章节关键词可能需要核对）。</div>`
+    ).join('')}
+    `;
+}
+
 async function openTestCasesDrawer(scriptId, scriptTitle) {
     testcaseDrawerTitleEl.textContent = `用例 · ${scriptTitle}`;
     testcaseDrawerBodyEl.innerHTML = `<div class="tc-empty">加载中…</div>`;
@@ -386,8 +402,11 @@ async function openTestCasesDrawer(scriptId, scriptTitle) {
     try {
         const data = await fetchJson(`/api/scripts/${encodeURIComponent(scriptId)}/testcases`);
         const total = (data.groups || []).reduce((n, g) => n + g.cases.length, 0);
+        const hasRelated = data.relatedSections && data.relatedSections.length > 0;
         testcaseDrawerBodyEl.innerHTML = `
-            <div class="tc-source-path">来源：${escapeHtml(data.sourcePath)}（共 ${total} 条）</div>
+            <div class="tc-source-path">来源：${escapeHtml(data.sourcePath)}（通用清单共 ${total} 条）</div>
+            ${renderRelatedSections(data.relatedSections)}
+            ${hasRelated ? '<div class="tc-section-title">套件通用用例清单（A~I，全部脚本共享参考）</div>' : ''}
             ${renderTestCaseGroups(data.groups)}
         `;
     } catch (e) {

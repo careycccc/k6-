@@ -39,6 +39,22 @@
  *     摘要文档：这份文件本身由负责 freeWeeklySuite 业务开发的会话持续维护
  *     （包括本次两个新脚本对应的"10.11节"），scriptHub 只负责引用，不复制
  *     一份出来维护——避免制造第二份容易分叉不同步的拷贝。
+ *   - testCaseSections（可选）：用户2026-12-10反馈"不同脚本的查看用例内容完全
+ *     一样"——根因是上面这条("统一指向同一份文件")本身没问题，但之前"查看
+ *     用例"只原样渲染 testcaseParser.js 解析出的"五、测试用例清单"(A~I，9组
+ *     114条，这是整个套件的通用设计用例，天然所有脚本共享，不该拆开)，完全没
+ *     有体现"九/十"章节里按日期记录的、各脚本专属的补测过程(比如10.3节专门讲
+ *     typeRoutingVerify3004.js)。逐节通读过TESTCASES.md"九、十"章节全文后，
+ *     确认哪些脚本能明确对应到一个或几个章节标题(不是瞎猜/关键词模糊匹配)：
+ *     typeRoutingVerify3004→10.3/10.3b/10.10，vipDowngradeCrossDayProbe→
+ *     10.3b/10.7，dailyRoutineAdvance→10.7/10.8，expiredForfeitVerify→10.8b，
+ *     createInheritanceTestActivities3006/vipSegmentInheritanceVerify3006→
+ *     10.11。其余4个脚本(createFreeWeekly3003/3006/3007、seedAccounts)在文档
+ *     里只是被各章节表格/段落顺带提及，没有一个标题"属于"它们，如实不配置这
+ *     个字段，继续展示通用清单，不为了凑格式编一个不准确的章节映射。
+ *     server/testcaseParser.js 的 extractRawSections() 按这里声明的标题关键词
+ *     原样截取对应章节的 Markdown 原文（不强行拆成 caseId/字段，这些补测记录
+ *     本来就是叙述文字+非标准表格，硬拆等于编造原文没有的格式）。
  */
 
 const SUITE_DIR = 'k6/tests/api/activity/signin/freeWeeklySuite';
@@ -89,6 +105,7 @@ module.exports = [
         description: '为"同类型(免费+充值-按自然周)跨VIP段进度继承"需求新建两个干净的专属活动：VIP5专属(临时)/VIP10专属(临时)，7天门槛都直接等于目标VIP本身，避开3006现有活动的VIP段占用，不干扰其它测试。已跑过一次，创建了activityId=100029(VIP5)/100030(VIP10)，配合下面的 vipSegmentInheritanceVerify3006 使用，一般不需要重跑。',
         scriptPath: `${SUITE_DIR}/createInheritanceTestActivities3006.js`,
         testCasesPath: `${SUITE_DIR}/TESTCASES.md`,
+        testCaseSections: ['10.11 '],
         params: [
             { key: 'TENANT_ID', label: '租户ID', type: 'locked', value: '3006' },
         ],
@@ -116,6 +133,7 @@ module.exports = [
         description: '对核心角色账号逐个补齐"今天该做的事"（签到/领milestone/领premium），可安全每天重跑。',
         scriptPath: `${SUITE_DIR}/dailyRoutineAdvance.js`,
         testCasesPath: `${SUITE_DIR}/TESTCASES.md`,
+        testCaseSections: ['10.7 ', '10.8 '],
         params: [
             {
                 key: 'TENANT_ID', label: '租户ID', type: 'select', required: true, default: '3004',
@@ -132,6 +150,7 @@ module.exports = [
         description: 'VIP跨越新/老类型活动门槛时的路由归属验证，分day1/day2/nextcycle三阶段跑。',
         scriptPath: `${SUITE_DIR}/typeRoutingVerify3004.js`,
         testCasesPath: `${SUITE_DIR}/TESTCASES.md`,
+        testCaseSections: ['10.3 ', '10.3b ', '10.10 '],
         params: [
             { key: 'TENANT_ID', label: '租户ID', type: 'locked', value: '3004' },
             {
@@ -152,6 +171,7 @@ module.exports = [
         description: '用VIP锁定/解锁接口模拟VIP降级，验证"今天签到归属"是否要等到第二天才按新VIP重算。',
         scriptPath: `${SUITE_DIR}/vipDowngradeCrossDayProbe.js`,
         testCasesPath: `${SUITE_DIR}/TESTCASES.md`,
+        testCaseSections: ['10.3b ', '10.7 '],
         params: [
             { key: 'TENANT_ID', label: '租户ID', type: 'locked', value: '3004' },
             {
@@ -172,6 +192,7 @@ module.exports = [
         description: '验证充值加赠奖励达标后故意不领取，过了当天expireTime是否真的作废。固定用专用对照账号912026112323，两阶段隔天运行。',
         scriptPath: `${SUITE_DIR}/expiredForfeitVerify.js`,
         testCasesPath: `${SUITE_DIR}/TESTCASES.md`,
+        testCaseSections: ['10.8b '],
         params: [
             { key: 'TENANT_ID', label: '租户ID', type: 'locked', value: '3004' },
             {
@@ -191,6 +212,7 @@ module.exports = [
         description: '验证"免费+充值-按自然周"同一类型内，VIP段从5切到10(活动100029→100030)时签到/累计里程碑进度是否继承。day1注册新账号+锁VIP=5(今天锁，预期次日生效，不签到)；day2~day4在活动100029连续签到(day4触发3天累计里程碑，故意不领，签到后立即锁VIP=10)；day5(核心验证)核对VIP是否已变10、是否路由到活动100030、已签天数/里程碑是否继承；day6可选，交叉验证累计天数是继承延续计数还是独立重计数。day2起必须带上day1日志里打印的ACCOUNT/USER_ID(同一账号贯穿全程)，这是个跨多天手动推进的脚本，不是一次性跑完的。',
         scriptPath: `${SUITE_DIR}/vipSegmentInheritanceVerify3006.js`,
         testCasesPath: `${SUITE_DIR}/TESTCASES.md`,
+        testCaseSections: ['10.11 '],
         params: [
             { key: 'TENANT_ID', label: '租户ID', type: 'locked', value: '3006' },
             {
