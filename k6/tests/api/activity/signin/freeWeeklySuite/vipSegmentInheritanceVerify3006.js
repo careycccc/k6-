@@ -124,7 +124,7 @@ import { getFrontUserInfo } from '../../../user/userManagement.js';
 import { hybridRecharge } from '../../../recharge/rechargeService.js';
 import { getDailyCheckInUserList, getDailyCheckInInfoById } from '../signinApi.js';
 import { getWeeklyCheckInData, weeklyCheckIn, weeklyReSign, claimWeeklyReward, runDailyRoutine, REWARD_SOURCE } from './freeWeeklySigninApi.js';
-import { getUserVipInfo, lockVipLevel, unlockVipLevel, ensureVipLevel, getVipLevelConfig } from './vipProgressHelper.js';
+import { getUserVipInfo, lockVipLevel, unlockVipLevel, ensureVipLevel, getVipLevelConfig, satisfyResignCondition } from './vipProgressHelper.js';
 
 export const options = { scenarios: { verify: { executor: 'shared-iterations', vus: 1, iterations: 1, maxDuration: '10m' } } };
 
@@ -647,6 +647,11 @@ function runResign(adminToken, token, cfg, originActivityId, targetActivityId) {
             const day1 = data?.data?.days?.find((d) => d.dayIndex === 1);
             logger.info(`[${LP}DayFast3] ⭐核心观察⭐ 新活动${targetActivityId}里day1状态=${JSON.stringify(day1)}(继承预期仍是"未签可补"；不继承则可能是"未来天数"或其它状态)`);
 
+            // 2026-12-10用户提醒：补签不是无条件的，resign.condition=2(全部达标)要求先真实
+            // 充值300+凑够有效投注500，不能直接调weeklyReSign就假设会成功
+            const condMet = satisfyResignCondition(token, adminToken, USER_ID, 300, 500);
+            check(condMet, { [`${LP}DayFast3 补签条件(充值300+有效投注500)应满足`]: (c) => c.success === true });
+
             const resign = weeklyReSign(token, 1);
             logger.info(`[${LP}DayFast3] 尝试补签day1: ${msgOf(resign)}`);
             check(resign, {
@@ -698,6 +703,11 @@ function runResign(adminToken, token, cfg, originActivityId, targetActivityId) {
 
             const day1 = data?.data?.days?.find((d) => d.dayIndex === 1);
             logger.info(`[${LP}Day4] ⭐核心观察⭐ 新活动${targetActivityId}里day1状态=${JSON.stringify(day1)}(继承预期仍是"未签可补"；不继承则可能是"未来天数"或其它状态)`);
+
+            // 2026-12-10用户提醒：补签不是无条件的，resign.condition=2(全部达标)要求先真实
+            // 充值300+凑够有效投注500，不能直接调weeklyReSign就假设会成功
+            const condMet = satisfyResignCondition(token, adminToken, USER_ID, 300, 500);
+            check(condMet, { [`${LP}Day4 补签条件(充值300+有效投注500)应满足`]: (c) => c.success === true });
 
             const resign = weeklyReSign(token, 1);
             logger.info(`[${LP}Day4] 尝试补签day1: ${msgOf(resign)}`);
