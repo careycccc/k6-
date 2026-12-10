@@ -124,7 +124,7 @@ import { getFrontUserInfo } from '../../../user/userManagement.js';
 import { hybridRecharge } from '../../../recharge/rechargeService.js';
 import { getDailyCheckInUserList, getDailyCheckInInfoById } from '../signinApi.js';
 import { getWeeklyCheckInData, weeklyCheckIn, weeklyReSign, claimWeeklyReward, runDailyRoutine, REWARD_SOURCE } from './freeWeeklySigninApi.js';
-import { getUserVipInfo, lockVipLevel, unlockVipLevel } from './vipProgressHelper.js';
+import { getUserVipInfo, lockVipLevel, unlockVipLevel, ensureVipLevel, getVipLevelConfig } from './vipProgressHelper.js';
 
 export const options = { scenarios: { verify: { executor: 'shared-iterations', vus: 1, iterations: 1, maxDuration: '10m' } } };
 
@@ -146,8 +146,18 @@ const SCENARIOS = {
     downgrade: { originVip: 10, targetVip: 5, label: 'VIP10→VIP5降级(对称性验证)' },
     premium: { originVip: 5, targetVip: 10, label: '充值加赠(premium)继承' },
     resign: { originVip: 5, targetVip: 10, label: '漏签未补(resign)记录继承' },
-    fullProgress: { originVip: 5, targetVip: 10, label: '进度已满+跨自然周健壮性(非继承性验证)' }
+    fullProgress: { originVip: 5, targetVip: 10, label: '进度已满+跨自然周健壮性(非继承性验证)' },
+    existing: { originVip: 0, targetVip: 6, label: '100023(VIP0)→100024(VIP6-7)真实活动继承验证(非专属新建活动)' }
 };
+
+// 2026-12-10用户纠正：判断"是否同类型"必须按后台"活动类型"列的文字，不是按VIP段/活动ID顺序
+// ——100023/100024/100029/100030都是"免费+充值-按自然周"，100027/100028是"充值-自定义周期
+// 不连续"，100025/100026是"充值-(按月)每日连续"，后两组都是不同类型，不在这次继承验证范围内。
+// `existing`场景用的是100023/100024这组"老早就存在的正式活动"(不是我们专门新建的干净活动)，
+// 和upgrade/downgrade/premium/resign这4个用100029/100030的场景验证的是同一条规则，
+// 作为对真实配置场景的补充验证。
+const EXISTING_ORIGIN_ACTIVITY_ID = 100023; // 免费+充值vip0
+const EXISTING_TARGET_ACTIVITY_ID = 100024; // 免费+充值vip6-7
 
 function activityIdOf(vip) {
     return vip === 5 ? ACTIVITY_VIP5 : ACTIVITY_VIP10;
@@ -205,6 +215,51 @@ function lockVipSafely(adminToken, userId, targetVip) {
     const ok = lockVipLevel(adminToken, userId, targetVip, TENANT_ID, false);
     sleep(1);
     unlockVipLevel(adminToken, userId, TENANT_ID, false);
+    return ok;
+}
+
+/**
+ * 2026-12-10用户要求：`existing`场景优先走真实充值+打码量升级VIP，等最多5分钟(5次轮询，
+ * 每次60秒)确认，仍未生效再用后台锁定兜底——不要像其它场景那样一开始就直接锁定。
+ * `maxRealRechargeAmount`：真实充值门槛超过这个值就不现实(比如VIP6=10000/VIP7=20000这种
+ * 大额门槛)，直接跳过真实充值这一步，走锁定。
+ */
+function ensureVipOrLockFallback(adminToken, token, userId, targetVip, maxRealRechargeAmount, label) {
+    const before = getUserVipInfo(token);
+    if (before?.level >= targetVip) {
+        logger.info(`[${label}] 当前VIP=${before.level}已达标，无需操作`);
+        return true;
+    }
+
+    const liveConfig = getVipLevelConfig(adminToken, TENANT_ID);
+    const levelConfig = liveConfig?.find((c) => c.level === targetVip);
+    const rechargeThreshold = levelConfig?.recharges;
+
+    if (rechargeThreshold !== undefined && rechargeThreshold <= maxRealRechargeAmount) {
+        logger.info(`[${label}] VIP${targetVip}真实充值门槛=${rechargeThreshold}(≤${maxRealRechargeAmount})，走真实充值+打码量`);
+        const result = ensureVipLevel({
+            userToken: token, adminToken, userId, tenantId: TENANT_ID, targetVipLevel: targetVip, forceTenant: false
+        });
+        logger.info(`[${label}] ensureVipLevel结果: success=${result?.success}, finalLevel=${result?.finalLevel}`);
+
+        for (let i = 1; i <= 5; i++) {
+            const vip = getUserVipInfo(token);
+            logger.info(`[${label}] 第${i}次轮询VIP=${vip?.level}(期望>=${targetVip})`);
+            if (vip?.level >= targetVip) {
+                logger.info(`[${label}] ✅ 真实充值/打码量已生效，VIP=${vip.level}`);
+                return true;
+            }
+            if (i < 5) sleep(60);
+        }
+        logger.warn(`[${label}] ⚠️ 真实充值等待5分钟仍未生效，改用后台锁定兜底`);
+    } else {
+        logger.info(`[${label}] VIP${targetVip}真实充值门槛=${rechargeThreshold}(>${maxRealRechargeAmount}，不现实)，直接走后台锁定`);
+    }
+
+    const ok = lockVipSafely(adminToken, userId, targetVip);
+    sleep(2);
+    const after = getUserVipInfo(token);
+    logger.info(`[${label}] 锁定兜底后VIP=${after?.level}(锁定当天不会立即生效，预期次日才真正体现)`);
     return ok;
 }
 
@@ -716,6 +771,81 @@ function runFullProgress(adminToken, token, cfg, originActivityId, targetActivit
     logger.error(`${LP} 未知STAGE=${STAGE}`);
 }
 
+/**
+ * `existing`场景：用100023(VIP0)/100024(VIP6-7)这组老早就存在的正式活动验证继承，而不是
+ * 专属新建的100029/100030。和那4个场景的关键差异：
+ *   - day1不锁VIP——新注册账号天然VIP0，正好匹配100023的targetDetail=0，不需要操作。
+ *   - 100023的day1门槛实测是vipLevel=1(不是0)，VIP0账号直接签day1预期会失败，需要先把VIP
+ *     真实充值到1才能签——这是之前发现的"100023本周VIP门槛全部≥1"这个配置缺陷的直接体现。
+ *   - **核心观察点（不是预设结论）**：VIP从0充值到1之后，账号是否还会被路由到100023（因为
+ *     100023的targetDetail=0，理论上只有VIP恰好是0的账号才匹配），还是被切到了别的VIP1-2
+ *     活动——这个问题本身也是这次验证要揭示的，不提前假设答案。
+ *   - VIP控制方式用`ensureVipOrLockFallback`：VIP0→1用真实充值(门槛200，很小，必然走真实
+ *     路径)；VIP1→6用真实充值优先，但VIP6门槛10000过大，预期会走锁定兜底。
+ */
+function runExisting(adminToken, token, userId) {
+    const LP = '[Existing]';
+
+    if (STAGE === 'dayFast2') {
+        group(`${LP}DayFast2: VIP0尝试签100023的day1(预期门槛不够失败)，充值真实升级VIP到1后重试，成功后立即升级VIP到6`, () => {
+            const before = dumpWeekly(token, `${LP}DayFast2-VIP0时`);
+            check(before, { [`${LP}DayFast2 VIP0时GetData应成功(命中100023，targetDetail=0匹配)`]: (d) => d.success === true });
+
+            const trySignVip0 = weeklyCheckIn(token);
+            logger.info(`[${LP}DayFast2] VIP0时尝试签到day1: ${msgOf(trySignVip0)}(预期因门槛vipLevel=1不够而失败，这是已知的100023配置缺陷，不是本次新发现的bug)`);
+
+            logger.info(`[${LP}DayFast2] 开始把VIP从0真实充值升级到1(门槛很小，走真实路径)`);
+            const ok1 = ensureVipOrLockFallback(adminToken, token, userId, 1, 2000, `${LP}DayFast2-升VIP1`);
+            check(ok1, { [`${LP}DayFast2 升级VIP=1操作应成功(真实充值)`]: (v) => v === true });
+
+            const vip1 = getUserVipInfo(token);
+            logger.info(`[${LP}DayFast2] 升级后VIP=${vip1?.level}`);
+
+            const afterVip1 = dumpWeekly(token, `${LP}DayFast2-VIP1后`);
+            logger.info(`[${LP}DayFast2] ⭐核心观察⭐ VIP从0变1后GetData=${msgOf(afterVip1)}(观察：是否仍命中100023，还是切到了别的VIP1-2活动——通过后面签到成功与否+记录表activityId核对)`);
+
+            const sign = weeklyCheckIn(token);
+            logger.info(`[${LP}DayFast2] VIP1时尝试签到day1: ${msgOf(sign)}`);
+            check(sign, { [`${LP}DayFast2 VIP1时day1签到应成功`]: (r) => r.success === true });
+
+            const records = dumpRecordTable(adminToken, userId, `${LP}DayFast2-签到后`);
+            const hit23 = records.some((r) => r.activityId === EXISTING_ORIGIN_ACTIVITY_ID);
+            logger.info(`[${LP}DayFast2] ⭐核心观察⭐ 签到记录里是否命中100023=${hit23}(records里实际activityId=${JSON.stringify(records.map((r) => r.activityId))})`);
+
+            logger.info(`[${LP}DayFast2] 开始把VIP升级到6(门槛10000过大，预期走锁定兜底)`);
+            const ok2 = ensureVipOrLockFallback(adminToken, token, userId, 6, 2000, `${LP}DayFast2-升VIP6`);
+            check(ok2, { [`${LP}DayFast2 升级VIP=6操作应成功(真实充值或锁定兜底)`]: (v) => v === true });
+        });
+        return;
+    }
+
+    if (STAGE === 'dayFast3') {
+        group(`${LP}DayFast3(核心验证): VIP应已变成6(或7)，核对是否路由到100024且day1进度是否继承`, () => {
+            const vip = getUserVipInfo(token);
+            logger.info(`[${LP}DayFast3] 当前VIP=${vip?.level}(预期>=6)`);
+            check(vip, { [`${LP}DayFast3 VIP应已变为6或以上`]: (v) => v?.level >= 6 });
+
+            const data = dumpWeekly(token, `${LP}DayFast3-切换后`);
+            check(data, { [`${LP}DayFast3 GetData应成功(预期命中100024)`]: (d) => d.success === true });
+
+            const days = data?.data?.days || [];
+            const signedDays = days.filter((d) => d.status === 3).map((d) => d.dayIndex);
+            logger.info(`[${LP}DayFast3] ⭐核心观察⭐ 新活动里已签天数=${JSON.stringify(signedDays)}(继承预期应含1；不继承则为空)`);
+            check(signedDays, {
+                [`${LP}DayFast3 核心断言-若继承则day1应已标记已签(本次观察性断言，失败即代表没有继承)`]: (s) => s.includes(1)
+            });
+
+            const records = dumpRecordTable(adminToken, userId, `${LP}DayFast3`);
+            checkNoDuplicateAcrossActivities(records, EXISTING_ORIGIN_ACTIVITY_ID, EXISTING_TARGET_ACTIVITY_ID, `${LP}DayFast3`);
+
+            logger.info(`[${LP}DayFast3] 说明：这组用的是真实存在的正式活动(100023/100024)，不是专属新建的干净活动，结论对实际业务配置更有代表性`);
+        });
+        return;
+    }
+
+    logger.error(`${LP} 未知STAGE=${STAGE}`);
+}
+
 export default function () {
     if (__ENV.TENANT_ID !== TENANT_ID) {
         logger.error('[VipSegmentInheritance] 必须 -e TENANT_ID=3006 运行');
@@ -726,16 +856,32 @@ export default function () {
         logger.error(`[VipSegmentInheritance] 未知SCENARIO=${SCENARIO}，可选: ${Object.keys(SCENARIOS).join('/')}`);
         return;
     }
-    const originActivityId = activityIdOf(cfg.originVip);
-    const targetActivityId = activityIdOf(cfg.targetVip);
+    const isExisting = SCENARIO === 'existing';
+    const originActivityId = isExisting ? EXISTING_ORIGIN_ACTIVITY_ID : activityIdOf(cfg.originVip);
+    const targetActivityId = isExisting ? EXISTING_TARGET_ACTIVITY_ID : activityIdOf(cfg.targetVip);
 
     const adminToken = groupAdminLogin(GROUP_ADMIN_TEST_WITHDRAW_SUPERVISOR);
     if (!adminToken) return;
 
     if (STAGE === 'day1') {
-        group(`[${SCENARIO}]Day1: 注册新账号，锁定VIP=${cfg.originVip}(今天锁，预期次日才真正生效) —— ${cfg.label}`, () => {
-            registerAndLock(adminToken, cfg.originVip, `[${SCENARIO}]Day1`);
-        });
+        if (isExisting) {
+            group(`[existing]Day1: 注册新账号(天然VIP0，正好匹配100023的targetDetail=0，不需要锁定) —— ${cfg.label}`, () => {
+                const account = registerPhoneAccount(TENANT_ID, PASSWORD);
+                if (!account) { logger.error('[existing]Day1 注册失败'); return; }
+                const token = account.token;
+                const userInfo = getFrontUserInfo(token);
+                const userId = userInfo?.userId;
+                logger.info(`[existing]Day1 ⭐注册成功，请把下面这行抄到脚本ACCOUNT/USER_ID常量里(或-e传入)⭐ account=${account.username}, password=${PASSWORD}, userId=${userId}`);
+                const vip = getUserVipInfo(token);
+                logger.info(`[existing]Day1 注册后VIP=${vip?.level}(预期0，正好匹配100023)`);
+                check(vip, { 'existing Day1 新注册账号应天然是VIP0': (v) => v?.level === 0 });
+                dumpRecordTable(adminToken, userId, '[existing]Day1');
+            });
+        } else {
+            group(`[${SCENARIO}]Day1: 注册新账号，锁定VIP=${cfg.originVip}(今天锁，预期次日才真正生效) —— ${cfg.label}`, () => {
+                registerAndLock(adminToken, cfg.originVip, `[${SCENARIO}]Day1`);
+            });
+        }
         return;
     }
 
@@ -754,5 +900,7 @@ export default function () {
         runResign(adminToken, token, cfg, originActivityId, targetActivityId);
     } else if (SCENARIO === 'fullProgress') {
         runFullProgress(adminToken, token, cfg, originActivityId, targetActivityId);
+    } else if (SCENARIO === 'existing') {
+        runExisting(adminToken, token, USER_ID);
     }
 }
