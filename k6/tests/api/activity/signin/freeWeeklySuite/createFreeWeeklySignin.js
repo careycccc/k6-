@@ -25,6 +25,7 @@
 import { tenantRequest } from '../../../../../libs/http/tenantRequest.js';
 import { getActiveLangs } from '../../../../../config/languageConfig.js';
 import { logger } from '../../../../../libs/utils/logger.js';
+import { getDailyCheckInList } from '../signinApi.js';
 
 const TAG = 'CreateFreeWeekly';
 
@@ -101,6 +102,22 @@ export function createFreeWeeklyActivity(adminToken, tenantId, cfg) {
         return { success: false, msg: resp?.msg, raw: resp?.raw };
     }
 
-    logger.info(`[${TAG}] 创建成功: ${JSON.stringify(resp.data)}`);
-    return { success: true, activityId: resp.data?.id ?? resp.data, raw: resp.raw };
+    logger.info(`[${TAG}] 创建成功，原始返回data=${JSON.stringify(resp.data)}`);
+
+    // 2026-12-10实测确认：Add接口的data只是布尔值true(不含新建的id)，之前这里的
+    // `resp.data?.id ?? resp.data`取不到真实id——改成按活动名称反查活动列表拿到真实id，
+    // 不再假设Add接口会把id回传在响应体里
+    let activityId = typeof resp.data === 'number' ? resp.data : resp.data?.id;
+    if (!activityId) {
+        const list = getDailyCheckInList(adminToken);
+        const match = (list?.list || []).find((it) => it.activityName === cfg.activityName);
+        activityId = match?.id ?? null;
+        if (activityId) {
+            logger.info(`[${TAG}] 按活动名称"${cfg.activityName}"反查到真实id=${activityId}`);
+        } else {
+            logger.warn(`[${TAG}] Add接口未直接返回id，按名称反查活动列表也没找到，调用方需要自己再查一次`);
+        }
+    }
+
+    return { success: true, activityId, raw: resp.raw };
 }
