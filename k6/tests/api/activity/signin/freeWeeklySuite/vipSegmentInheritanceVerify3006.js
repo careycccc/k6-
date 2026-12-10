@@ -57,17 +57,45 @@
  *   - 锁定当天不会立即生效，要**次日**才会真正把VIP等级数值改成锁定的那一档。
  *
  * ============================================================================
+ * ⚠️ 2026-12-10当晚紧急追加：周六下午就要上线，来不及等下一个周一，改用"3天压缩版"
+ * ============================================================================
+ * 用户明确要求"从现在开始继承验证"，但周六下午就要上线——按上面P0修复的保守方案(等下周一
+ * 开始，走完整5~6天流程)根本来不及。**压缩方案**：upgrade/downgrade/premium/resign这4个
+ * 场景新增`dayFast2`/`dayFast3`两个STAGE，把原本5天的流程压成3天(day1今天12-10周四 →
+ * dayFast2明天12-11周五 → dayFast3后天12-12周六，核心验证)——**这3天完全落在周四~周六
+ * 之间，不会跨越任何一个周一00:00**，天然避开P0问题，不需要等到下周一。
+ *
+ * **代价（必须如实告知用户）**：压缩版只验证"至少1天签到进度是否继承"这个最基础的核心
+ * 问题，原day2~day6里"3天累计milestone是否继承"这类需要更长窗口的深入验证点**验证不了**
+ * （3天窗口里只够签1天，milestone(3/5/7天档)根本触发不了）——这部分深入验证，以及
+ * downgrade/premium/resign各自更完整的流程，等上线后有更从容的自然周窗口时再用原有的
+ * day2~day6/day5补测，不是不测，是推迟。
+ *
+ * 原有的day2~day6分支代码**保留不变**（完整版，上线后有空再用来补测milestone等深入场景），
+ * dayFast2/dayFast3是新增的独立快速通道，两套互不冲突。
+ *
+ * ============================================================================
  * **运行方式**：-e TENANT_ID=3006 -e SCENARIO=<upgrade|downgrade|premium|resign|fullProgress> -e STAGE=dayN
  * ============================================================================
  *   day1不需要传ACCOUNT/USER_ID（会注册新账号并打印出来）；**跑完把日志里打印的
- *   account/password/userId抄到下面对应SCENARIO的ACCOUNT/USER_ID环境变量里**，后续day2
+ *   account/password/userId抄到下面对应SCENARIO的ACCOUNT/USER_ID环境变量里**，后续dayN
  *   及之后都要传同一个账号。5个场景各自独立账号，不要混用。
  *
  *   k6 run -e TENANT_ID=3006 -e SCENARIO=upgrade -e STAGE=day1 vipSegmentInheritanceVerify3006.js
- *   k6 run -e TENANT_ID=3006 -e SCENARIO=upgrade -e STAGE=day2 -e ACCOUNT=xxx -e USER_ID=xxx vipSegmentInheritanceVerify3006.js
- *   ...（day3~day6同理，downgrade/premium/resign/fullProgress各自独立跑，互不干扰）
+ *   k6 run -e TENANT_ID=3006 -e SCENARIO=upgrade -e STAGE=dayFast2 -e ACCOUNT=xxx -e USER_ID=xxx vipSegmentInheritanceVerify3006.js
+ *   k6 run -e TENANT_ID=3006 -e SCENARIO=upgrade -e STAGE=dayFast3 -e ACCOUNT=xxx -e USER_ID=xxx vipSegmentInheritanceVerify3006.js
  *
- * **各场景STAGE节奏**：
+ * **压缩版(dayFast2/dayFast3)节奏，upgrade/downgrade/premium/resign通用**：
+ *   - upgrade/downgrade:  dayFast2(VIP验证生效+签到day1+签到后立即锁定targetVIP) →
+ *                         dayFast3核心(VIP应变target，核对days[]是否含1(1天进度继承)+反查
+ *                         记录表无重复计数)
+ *   - premium:            dayFast2(VIP验证生效+签到day1+充值300触发premium门槛故意不领+
+ *                         签到后立即锁定targetVIP) → dayFast3核心(VIP应变target，核对
+ *                         premium(300档)是否仍可领取)
+ *   - resign:             dayFast2(VIP验证生效+**故意不签到**+立即锁定targetVIP) →
+ *                         dayFast3核心(VIP应变target，尝试补签day1看是否成功)
+ *
+ * **完整版(day2~day6，保留给上线后有更充裕自然周窗口时用，day1必须选在周一开始，见上面P0)**：
  *   - upgrade:      day1(注册锁VIP5) → day2/3(签到day1/2) → day4(签到day3触发3天milestone，
  *                    故意不领，签到后锁VIP10) → day5核心(VIP应变10，查是否路由到100030+继承
  *                    days[1,2,3]+milestone[3]仍待领+尝试claim+反查记录表无重复计数)
@@ -81,7 +109,9 @@
  *                    尝试weeklyReSign补签day1，看是否成功)
  *   - fullProgress:  day1(注册锁VIP5) → day2~day6(连续签到+用runDailyRoutine把能领的都领掉)
  *                    → day7(签满第7天，领完当周全部奖励，签到后锁VIP10) → day8核心(**必然跨
- *                    自然周**，VIP应变10，只验证100030能否正常签到，不追求继承)
+ *                    自然周**，VIP应变10，只验证100030能否正常签到，不追求继承)——**这个场景
+ *                    结构上需要7天窗口，没有压缩版，来不及在周六上线前完成，只能延后到上线
+ *                    后用正常自然周窗口补测**
  */
 
 import { check, group, sleep } from 'k6';
@@ -178,6 +208,24 @@ function lockVipSafely(adminToken, userId, targetVip) {
     return ok;
 }
 
+/** 检查从今天起windowDays天内(含今天)是否会跨越一个周一00:00(自然周重置点)——压缩版用3天，完整版用7天 */
+function checkWindowSafety(label, windowDays) {
+    const today = new Date();
+    const mondayOffsets = [];
+    for (let i = 0; i < windowDays; i++) {
+        const d = new Date(today);
+        d.setDate(d.getDate() + i);
+        if (d.getDay() === 1) mondayOffsets.push(i);
+    }
+    // 第0天(今天)如果就是周一，是"从周一开始"的正常情形，不算跨越；只有i>0的周一才是"中途跨越"
+    const crossedMondays = mondayOffsets.filter((i) => i > 0);
+    if (crossedMondays.length > 0) {
+        logger.warn(`[${label}] ⚠️ 本次${windowDays}天窗口会在第${crossedMondays.map((i) => i + 1).join(',')}天撞上周一00:00自然周重置点，核心验证结论可能被"自然周重置清零"污染，不可靠`);
+    } else {
+        logger.info(`[${label}] ✅ 本次${windowDays}天窗口(今天起)不会跨越任何一个周一00:00，可以放心推进`);
+    }
+}
+
 function registerAndLock(adminToken, originVip, label) {
     const account = registerPhoneAccount(TENANT_ID, PASSWORD);
     if (!account) { logger.error(`[${label}] 注册失败`); return; }
@@ -186,10 +234,10 @@ function registerAndLock(adminToken, originVip, label) {
     const userId = userInfo?.userId;
     logger.info(`[${label}] ⭐注册成功，请把下面这行抄到脚本ACCOUNT/USER_ID常量里(或-e传入)⭐ account=${account.username}, password=${PASSWORD}, userId=${userId}`);
 
-    const dow = new Date().getDay(); // 0=周日,1=周一...6=周六
-    if (dow !== 1) {
-        logger.warn(`[${label}] ⚠️ 今天不是周一(getDay()=${dow})——按P0修复要求，这4个场景的day1应该选在周一开始，否则后续节奏可能跨自然周重置点，验证结论会失真`);
-    }
+    // 2026-12-10紧急压缩版用3天窗口，完整版用7天窗口——调用方自己决定接下来走哪条路径，
+    // 这里两个窗口长度都检查一遍，日志里都能看到
+    checkWindowSafety(label, 3);
+    checkWindowSafety(label, 7);
 
     const vip = getUserVipInfo(token);
     logger.info(`[${label}] 注册后VIP=${vip?.level}(预期0)`);
@@ -204,6 +252,53 @@ function registerAndLock(adminToken, originVip, label) {
 }
 
 function runUpgradeOrDowngrade(adminToken, token, cfg, originActivityId, targetActivityId, labelPrefix) {
+    if (STAGE === 'dayFast2') {
+        group(`${labelPrefix}DayFast2(压缩版): VIP应已变${cfg.originVip}，签到day1后立即锁定VIP=${cfg.targetVip}`, () => {
+            const vip = getUserVipInfo(token);
+            logger.info(`[${labelPrefix}DayFast2] 当前VIP=${vip?.level}(预期${cfg.originVip})`);
+            check(vip, { [`${labelPrefix}DayFast2 VIP应已变为${cfg.originVip}`]: (v) => v?.level === cfg.originVip });
+
+            const before = dumpWeekly(token, `${labelPrefix}DayFast2-签到前`);
+            check(before, { [`${labelPrefix}DayFast2 GetData应成功(命中某个有效活动，接口不暴露activityId无法直接验证)`]: (d) => d.success === true });
+
+            const sign = weeklyCheckIn(token);
+            logger.info(`[${labelPrefix}DayFast2] WeeklyCheckIn: ${msgOf(sign)}`);
+            check(sign, { [`${labelPrefix}DayFast2 今日签到应成功`]: (r) => r.success === true });
+            dumpWeekly(token, `${labelPrefix}DayFast2-签到后`);
+            dumpRecordTable(adminToken, USER_ID, `${labelPrefix}DayFast2`);
+
+            logger.info(`[${labelPrefix}DayFast2] 压缩版：开始把VIP锁定到${cfg.targetVip}(今天锁，预期明天才真正生效)`);
+            const ok = lockVipSafely(adminToken, USER_ID, cfg.targetVip);
+            logger.info(`[${labelPrefix}DayFast2] 锁定VIP=${cfg.targetVip}操作: ${ok ? '已发起(锁定+立即解锁)' : '失败'}`);
+            check(ok, { [`${labelPrefix}DayFast2 锁定VIP=${cfg.targetVip}操作应成功发起`]: (v) => v === true });
+        });
+        return;
+    }
+
+    if (STAGE === 'dayFast3') {
+        group(`${labelPrefix}DayFast3(压缩版核心验证): VIP应已变成${cfg.targetVip}，核对1天签到进度是否继承(milestone等深入场景延后)`, () => {
+            const vip = getUserVipInfo(token);
+            logger.info(`[${labelPrefix}DayFast3] 当前VIP=${vip?.level}(预期${cfg.targetVip}，锁定应已在隔天生效)`);
+            check(vip, { [`${labelPrefix}DayFast3 VIP应已变为${cfg.targetVip}`]: (v) => v?.level === cfg.targetVip });
+
+            const data = dumpWeekly(token, `${labelPrefix}DayFast3-切换后`);
+            check(data, { [`${labelPrefix}DayFast3 GetData应成功(命中某个有效活动，接口不暴露activityId无法直接验证)`]: (d) => d.success === true });
+
+            const days = data?.data?.days || [];
+            const signedDays = days.filter((d) => d.status === 3).map((d) => d.dayIndex);
+            logger.info(`[${labelPrefix}DayFast3] ⭐核心观察⭐ 新活动${targetActivityId}里已签天数=${JSON.stringify(signedDays)}(继承预期应含1；不继承则为空)`);
+            check(signedDays, {
+                [`${labelPrefix}DayFast3 核心断言-若继承则day1应已标记已签(本次观察性断言，失败即代表没有继承)`]: (s) => s.includes(1)
+            });
+
+            const records = dumpRecordTable(adminToken, USER_ID, `${labelPrefix}DayFast3`);
+            checkNoDuplicateAcrossActivities(records, originActivityId, targetActivityId, `${labelPrefix}DayFast3`);
+
+            logger.info(`[${labelPrefix}DayFast3] 说明：这是紧急压缩版，只验证了1天签到进度是否继承；milestone(3/5/7天累计)等更深入的验证点，等上线后有更充裕自然周窗口时用完整版day2~day6补测`);
+        });
+        return;
+    }
+
     if (STAGE === 'day2') {
         group(`${labelPrefix}Day2: VIP应已变${cfg.originVip}，活动${originActivityId}签到第1天`, () => {
             const vip = getUserVipInfo(token);
@@ -323,6 +418,66 @@ function runUpgradeOrDowngrade(adminToken, token, cfg, originActivityId, targetA
 function runPremium(adminToken, token, cfg, originActivityId, targetActivityId) {
     const LP = '[Premium]';
 
+    if (STAGE === 'dayFast2') {
+        group(`${LP}DayFast2(压缩版): VIP应已变${cfg.originVip}，签到day1+充值300触发premium门槛(故意不领)后立即锁VIP=${cfg.targetVip}`, () => {
+            const vip = getUserVipInfo(token);
+            check(vip, { [`${LP}DayFast2 VIP应已变为${cfg.originVip}`]: (v) => v?.level === cfg.originVip });
+
+            dumpWeekly(token, `${LP}DayFast2-签到前`);
+            const sign = weeklyCheckIn(token);
+            logger.info(`[${LP}DayFast2] WeeklyCheckIn: ${msgOf(sign)}`);
+            check(sign, { [`${LP}DayFast2 今日签到应成功`]: (r) => r.success === true });
+
+            logger.info(`[${LP}DayFast2] 开始充值300触发premium最低档`);
+            const rechargeResult = hybridRecharge({
+                userToken: token, adminToken, userId: USER_ID, amount: 300,
+                frontendFirst: true, remark: 'freeWeeklySuite-premium继承验证(压缩版)', forceTenant: false
+            });
+            check(rechargeResult, { [`${LP}DayFast2 充值300应成功`]: (r) => r?.success === true });
+
+            let data = null;
+            for (let i = 1; i <= 6; i++) {
+                data = dumpWeekly(token, `${LP}DayFast2-充值后轮询第${i}次`);
+                const tier = data?.data?.premiumTiers?.find((t) => t.minRecharge === 300);
+                if ((data?.data?.todayRecharge || 0) >= 300 && tier) break;
+                sleep(5);
+            }
+            const tier300 = data?.data?.premiumTiers?.find((t) => t.minRecharge === 300);
+            logger.info(`[${LP}DayFast2] ⭐premium(300档)状态=${JSON.stringify(tier300)}(应可领，故意不领)`);
+            check(tier300, { [`${LP}DayFast2 premium(300档)应已达标可领取(故意不领)`]: (t) => !!t && (data?.data?.todayRecharge || 0) >= 300 });
+
+            logger.info(`[${LP}DayFast2] 开始把VIP锁定到${cfg.targetVip}`);
+            const ok = lockVipSafely(adminToken, USER_ID, cfg.targetVip);
+            check(ok, { [`${LP}DayFast2 锁定VIP=${cfg.targetVip}操作应成功发起`]: (v) => v === true });
+        });
+        return;
+    }
+
+    if (STAGE === 'dayFast3') {
+        group(`${LP}DayFast3(压缩版核心验证): VIP应已变成${cfg.targetVip}，核对premium(300档)是否能在新活动继续查到/领取`, () => {
+            const vip = getUserVipInfo(token);
+            check(vip, { [`${LP}DayFast3 VIP应已变为${cfg.targetVip}`]: (v) => v?.level === cfg.targetVip });
+
+            const data = dumpWeekly(token, `${LP}DayFast3-切换后`);
+            check(data, { [`${LP}DayFast3 GetData应成功`]: (d) => d.success === true });
+
+            const tier300 = data?.data?.premiumTiers?.find((t) => t.minRecharge === 300);
+            logger.info(`[${LP}DayFast3] ⭐核心观察⭐ 新活动${targetActivityId}里premium(300档)状态=${JSON.stringify(tier300)}(继承预期仍可领；不继承则todayRecharge被清零/档位不可领)`);
+            const todayRecharge = data?.data?.todayRecharge || 0;
+            check({ tier300, todayRecharge }, {
+                [`${LP}DayFast3 核心断言-若继承则premium(300档)应仍可领取(本次观察性断言)`]: (o) => !!o.tier300 && o.todayRecharge >= 300
+            });
+
+            const claim = claimWeeklyReward(token, REWARD_SOURCE.PREMIUM, 300);
+            logger.info(`[${LP}DayFast3] 尝试领取旧活动产生的premium(300档)奖励: ${msgOf(claim)}`);
+            check(claim, { [`${LP}DayFast3 旧活动产生的premium(300档)奖励应能在新活动里成功领取(本次观察性断言)`]: (r) => r.success === true });
+
+            const records = dumpRecordTable(adminToken, USER_ID, `${LP}DayFast3`);
+            checkNoDuplicateAcrossActivities(records, originActivityId, targetActivityId, `${LP}DayFast3`);
+        });
+        return;
+    }
+
     if (STAGE === 'day2') {
         group(`${LP}Day2: VIP应已变${cfg.originVip}，活动${originActivityId}签到第1天`, () => {
             const vip = getUserVipInfo(token);
@@ -409,6 +564,45 @@ function runPremium(adminToken, token, cfg, originActivityId, targetActivityId) 
 
 function runResign(adminToken, token, cfg, originActivityId, targetActivityId) {
     const LP = '[Resign]';
+
+    if (STAGE === 'dayFast2') {
+        group(`${LP}DayFast2(压缩版): VIP应已变${cfg.originVip}，**故意不签到**(留着day1漏签)，立即锁定VIP=${cfg.targetVip}`, () => {
+            const vip = getUserVipInfo(token);
+            check(vip, { [`${LP}DayFast2 VIP应已变为${cfg.originVip}`]: (v) => v?.level === cfg.originVip });
+
+            const data = dumpWeekly(token, `${LP}DayFast2-只查不签`);
+            check(data, { [`${LP}DayFast2 GetData应成功(本阶段故意不调WeeklyCheckIn，留出day1漏签)`]: (d) => d.success === true });
+            logger.warn(`[${LP}DayFast2] 本阶段故意不签到——day1(今天)会变成漏签记录，留给DayFast3核心验证用`);
+
+            logger.info(`[${LP}DayFast2] 开始把VIP锁定到${cfg.targetVip}`);
+            const ok = lockVipSafely(adminToken, USER_ID, cfg.targetVip);
+            check(ok, { [`${LP}DayFast2 锁定VIP=${cfg.targetVip}操作应成功发起`]: (v) => v === true });
+        });
+        return;
+    }
+
+    if (STAGE === 'dayFast3') {
+        group(`${LP}DayFast3(压缩版核心验证): VIP应已变成${cfg.targetVip}，尝试补签day1，看漏签记录能否继承`, () => {
+            const vip = getUserVipInfo(token);
+            check(vip, { [`${LP}DayFast3 VIP应已变为${cfg.targetVip}`]: (v) => v?.level === cfg.targetVip });
+
+            const data = dumpWeekly(token, `${LP}DayFast3-切换后`);
+            check(data, { [`${LP}DayFast3 GetData应成功`]: (d) => d.success === true });
+
+            const day1 = data?.data?.days?.find((d) => d.dayIndex === 1);
+            logger.info(`[${LP}DayFast3] ⭐核心观察⭐ 新活动${targetActivityId}里day1状态=${JSON.stringify(day1)}(继承预期仍是"未签可补"；不继承则可能是"未来天数"或其它状态)`);
+
+            const resign = weeklyReSign(token, 1);
+            logger.info(`[${LP}DayFast3] 尝试补签day1: ${msgOf(resign)}`);
+            check(resign, {
+                [`${LP}DayFast3 核心断言-若继承则day1漏签记录应能在新活动里成功补签(本次观察性断言，失败即代表没有继承)`]: (r) => r.success === true
+            });
+
+            const records = dumpRecordTable(adminToken, USER_ID, `${LP}DayFast3`);
+            checkNoDuplicateAcrossActivities(records, originActivityId, targetActivityId, `${LP}DayFast3`);
+        });
+        return;
+    }
 
     if (STAGE === 'day2') {
         group(`${LP}Day2: VIP应已变${cfg.originVip}，**故意不签到**(留着day1漏签)`, () => {
