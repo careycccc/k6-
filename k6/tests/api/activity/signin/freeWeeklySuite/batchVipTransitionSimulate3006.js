@@ -1,0 +1,329 @@
+/**
+ * freeWeeklySuite —— 批量模拟"真实用户VIP自然增长/降低，从老类型(充值-自定义周期不连续)
+ * 活动过渡到新类型(免费+充值-按自然周)活动"这条路径的签到进度继承，比"同类型内部VIP段切换"
+ * (`vipSegmentInheritanceVerify3006.js`)更贴近3006商户真实的多活动VIP分段部署情况。
+ *
+ * **需求口径(2026-12-10用户澄清)**：用户明确"老活动"指100027(VIP3-4)/100028(VIP11-12)——
+ * 明天(12-11)才生效的那两个"充值-自定义周期不连续"活动，"新活动"指100029(VIP5)/100030
+ * (VIP10)这组"免费+充值-按自然周"专属活动。验证两条自然VIP过渡路径：
+ *   - VIP3/4(100027) → 升级到VIP5(100029)：跨活动类型的自然升级，之前在100027的签到进度
+ *     是否继承到100029。
+ *   - VIP11/12(100028) → 降级到VIP10(100030)：跨活动类型的降级，同样验证进度继承。
+ *
+ * **⚠️ 用户强调的操作风险(必须精确把控VIP，不能冲过头)**：如果充值/打码量控制不精确，
+ * 目标VIP3的账号冲到了VIP5，这个账号明天就不再匹配100027(targetDetail="3,4")了，会
+ * 直接废掉这条验证路径。本脚本对VIP3/4组用`ensureVipLevel`的`pinBelowLevel`机制精确
+ * 卡位(充值+打码量都夹在"刚好够目标VIP，但不到下一级门槛"的安全区间内，不随机浮动)；
+ * VIP11/12组因为真实充值门槛(11万/12万)过大不现实，直接用`lockVipLevel`精确锁定(本身
+ * 就不存在"冲过头"问题)。"随机"体现在：目标VIP是组内哪个具体值(3或4/11或12)随机分配。
+ *
+ * **⚠️ 2026-12-10用户补充的等待策略**：充值投注发起后，不要用短sleep就去查VIP——先统一
+ * 等5分钟查一次，还没变化再等5分钟(累计10分钟)查一次，10分钟都没变化就**跳过这个账号**
+ * (记录为"未确认生效"但不阻塞整批，继续处理下一个)，不要无限等待。为了不让"每个账号各自
+ * 等最多10分钟"拖垮总耗时(5个账号最坏要50分钟)，本脚本改成"批量发起充值→统一等待→批量
+ * 确认"两阶段模式：先把5个账号的充值/下注都发起完，再统一sleep等待，最后一次性查完。
+ *
+ * **⚠️ 2026-12-10用户提醒：补签不是无条件的**——100029/100030(`weeklyConfig.resign`
+ * `condition:2`)要求充值300+有效投注500全部达标才能真正补签成功，已封装成
+ * `vipProgressHelper.js`的`satisfyResignCondition`。**100027/100028的`weeklyConfig`
+ * 实测是`null`——这两个老类型活动根本没有"补签"这个功能**，之前设想"老活动也做随机补签"
+ * 是想当然，已撤回；"随机漏签又补"的模拟只在vip5Base组(100029，确认有resign配置)里做。
+ *
+ * **4个VIP5"老账号"的作用**：用户要求额外找4个已是VIP5的老账号，今天就在100029签到，
+ * 补充真实数据样本——这4个不涉及"明天切老活动"的路径(VIP5本来就在100029范围内，不会
+ * 倒退到VIP3/4)，是独立的辅助数据。2026-12-10当晚尝试过`GetPageList`按`vipLevel`筛选
+ * 查现成VIP5老账号，接口返回空(这个筛选参数对服务端可能不生效)，翻页搜索成本较高——
+ * 改为新注册4个专用账号，避免复用已经在跑其它场景(upgrade/premium/resign)的账号导致
+ * 互相干扰。这4个账号"老账号"的语义弱化为"独立于VIP3/4/11/12过渡路径之外、专门产出
+ * 100029真实数据的第三组账号"，不是真正意义上历史已存在的账号。
+ *
+ * **k6限制**：脚本内部不能直接写文件，每组账号信息打印为`##ACCT##{...}`标记行，执行者
+ * 需要手动把这些行追加到`state/batchVipTransition3006.ndjson`，供后续STAGE用`open()`读取
+ * (这是项目既有惯例，见`vipDowngradeCrossDayProbe.js`头部注释)。
+ *
+ * **运行方式**：
+ *   k6 run -e TENANT_ID=3006 -e GROUP=lowVip   -e STAGE=day1 batchVipTransitionSimulate3006.js   (5个账号，目标VIP3/4)
+ *   k6 run -e TENANT_ID=3006 -e GROUP=highVip  -e STAGE=day1 batchVipTransitionSimulate3006.js   (5个账号，目标VIP11/12)
+ *   k6 run -e TENANT_ID=3006 -e GROUP=vip5Base -e STAGE=day1 batchVipTransitionSimulate3006.js   (4个账号，锁VIP5，次日生效)
+ *
+ * **后续节奏**：
+ *   - lowVip/highVip组：day1(今晚)充值/锁定到位(不签到，100027/100028明天才开)；
+ *     day2(明天12-11)在对应老活动签到(探测`getActivityInformationList`返回结构，老类型
+ *     没有独立签到按钮，真正的"充值触发+领取"流程明天实测后再精细化)；
+ *     day3(后天12-12)继续推进VIP到目标(lowVip升到5/highVip降到10)，核心验证是否路由+继承。
+ *   - vip5Base组：day1(今晚)只锁VIP5(次日生效)；day2(明天)VIP验证=5后签到day1；
+ *     day3(后天)随机(50/50)决定——直接正常签到day2，或者故意跳过后立即用
+ *     `satisfyResignCondition`+`weeklyReSign`补签(模拟真实用户"随机漏签又随机补")。
+ */
+
+import { check, group, sleep } from 'k6';
+import { logger } from '../../../../../libs/utils/logger.js';
+import { groupAdminLogin } from '../../../../../libs/http/groupRouting.js';
+import { GROUP_ADMIN_TEST_WITHDRAW_SUPERVISOR } from '../../../../../config/groupAdminConfig.js';
+import { loginByPasswordRetry } from '../../../common/auth.js';
+import { registerPhoneAccount } from '../../../../../services/registerService.js';
+import { getFrontUserInfo } from '../../../user/userManagement.js';
+import { getDailyCheckInUserList } from '../signinApi.js';
+import { getActivityInformationList } from '../../common/activityInfoApi.js';
+import { getWeeklyCheckInData, weeklyCheckIn, weeklyReSign } from './freeWeeklySigninApi.js';
+import { getUserVipInfo, lockVipLevel, unlockVipLevel, ensureVipLevel, satisfyResignCondition } from './vipProgressHelper.js';
+
+export const options = { scenarios: { verify: { executor: 'shared-iterations', vus: 1, iterations: 1, maxDuration: '30m' } } };
+
+const TENANT_ID = '3006';
+const GROUP = __ENV.GROUP || 'lowVip';
+const STAGE = __ENV.STAGE || 'day1';
+const PASSWORD = 'qwer1234';
+
+const ACTIVITY_100027 = 100027;
+const ACTIVITY_100028 = 100028;
+
+let savedAccounts = [];
+if (STAGE !== 'day1') {
+    try {
+        savedAccounts = open('./state/batchVipTransition3006.ndjson').split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l)).filter((a) => a.group === GROUP);
+    } catch (e) {
+        savedAccounts = [];
+    }
+}
+
+function msgOf(r) {
+    return `success=${r?.success}, msgCode=${r?.msgCode}, msg=${r?.msg || r?.raw?.msg}`;
+}
+
+function lockVipSafely(adminToken, userId, targetVip) {
+    unlockVipLevel(adminToken, userId, TENANT_ID, false);
+    sleep(1);
+    const ok = lockVipLevel(adminToken, userId, targetVip, TENANT_ID, false);
+    sleep(1);
+    unlockVipLevel(adminToken, userId, TENANT_ID, false);
+    return ok;
+}
+
+function registerOne(tag) {
+    const account = registerPhoneAccount(TENANT_ID, PASSWORD);
+    if (!account) { logger.error(`[${tag}] 注册失败`); return null; }
+    const token = account.token;
+    const userInfo = getFrontUserInfo(token);
+    const userId = userInfo?.userId;
+    logger.info(`[${tag}] 注册成功 account=${account.username}, userId=${userId}`);
+    return { account: account.username, userId, token };
+}
+
+/**
+ * 批量确认：对一批账号统一等待5分钟→查一次→没达标的再等5分钟(累计10分钟)→再查一次→
+ * 仍未达标的标记为未确认生效(但保留账号本身，不丢弃，只是日志提醒)。
+ */
+function batchConfirmVip(entries, label) {
+    logger.info(`[${label}] 全部${entries.length}个账号的充值/下注已发起，开始统一等待5分钟确认VIP生效`);
+    sleep(300);
+    let pending = entries.filter((e) => {
+        const vip = getUserVipInfo(e.token);
+        const ok = vip?.level >= e.targetVip;
+        logger.info(`[${label}] 第1轮(5分钟)确认 userId=${e.userId} 当前VIP=${vip?.level}(期望${e.targetVip}) ${ok ? '✅已生效' : '⏳未生效'}`);
+        return !ok;
+    });
+    if (pending.length === 0) {
+        logger.info(`[${label}] 全部账号5分钟内已确认生效`);
+        return;
+    }
+    logger.warn(`[${label}] 还有${pending.length}个账号未生效，再等5分钟(累计10分钟)`);
+    sleep(300);
+    pending = pending.filter((e) => {
+        const vip = getUserVipInfo(e.token);
+        const ok = vip?.level >= e.targetVip;
+        logger.info(`[${label}] 第2轮(10分钟)确认 userId=${e.userId} 当前VIP=${vip?.level}(期望${e.targetVip}) ${ok ? '✅已生效' : '⚠️仍未生效，跳过本账号'}`);
+        return !ok;
+    });
+    if (pending.length > 0) {
+        logger.warn(`[${label}] 等待10分钟后仍有${pending.length}个账号(userId=${pending.map((e) => e.userId).join(',')})未确认VIP生效，按用户要求跳过不再等待，明天实测时再单独核实`);
+    }
+}
+
+function runLowVipDay1() {
+    const adminToken = groupAdminLogin(GROUP_ADMIN_TEST_WITHDRAW_SUPERVISOR);
+    if (!adminToken) return;
+    const entries = [];
+    // 阶段1：批量发起充值+下注(不等待确认)
+    for (let i = 0; i < 5; i++) {
+        const tag = `[lowVip-${i + 1}]`;
+        const reg = registerOne(tag);
+        if (!reg) continue;
+        const targetVip = Math.random() < 0.5 ? 3 : 4;
+        const pinBelow = targetVip + 1; // 3→不冲到4；4→不冲到5
+        logger.info(`${tag} 随机分配目标VIP=${targetVip}(卡位上限<VIP${pinBelow})`);
+
+        const result = ensureVipLevel({
+            userToken: reg.token, adminToken, userId: reg.userId, tenantId: TENANT_ID,
+            targetVipLevel: targetVip, pinBelowLevel: pinBelow, forceTenant: false
+        });
+        logger.info(`${tag} ensureVipLevel结果: success=${result?.success}, finalLevel=${result?.finalLevel}`);
+        check(result, { [`${tag} 充值/下注操作应成功发起`]: (r) => r?.success === true });
+
+        const row = { group: 'lowVip', account: reg.account, password: PASSWORD, userId: reg.userId, targetVip, token: reg.token, createdAt: new Date().toISOString() };
+        entries.push(row);
+    }
+    // 阶段2：统一等待确认(5分钟+5分钟)
+    batchConfirmVip(entries, '[lowVip]');
+    // 阶段3：打印落盘标记(不含token，token不持久化)
+    for (const e of entries) {
+        const persist = { group: e.group, account: e.account, password: e.password, userId: e.userId, targetVip: e.targetVip, createdAt: e.createdAt };
+        console.log(`##ACCT##${JSON.stringify(persist)}`);
+    }
+    logger.info(`[lowVip] 本组共处理${entries.length}个账号，请把上面所有##ACCT##行追加到state/batchVipTransition3006.ndjson`);
+}
+
+function runHighVipDay1() {
+    const adminToken = groupAdminLogin(GROUP_ADMIN_TEST_WITHDRAW_SUPERVISOR);
+    if (!adminToken) return;
+    const results = [];
+    for (let i = 0; i < 5; i++) {
+        const tag = `[highVip-${i + 1}]`;
+        const reg = registerOne(tag);
+        if (!reg) continue;
+        const targetVip = Math.random() < 0.5 ? 11 : 12;
+        logger.info(`${tag} 随机分配目标VIP=${targetVip}(真实充值门槛过大,直接锁定,不存在冲过头问题)`);
+
+        const ok = lockVipSafely(adminToken, reg.userId, targetVip);
+        check(ok, { [`${tag} 锁定VIP=${targetVip}应成功发起`]: (v) => v === true });
+
+        const row = { group: 'highVip', account: reg.account, password: PASSWORD, userId: reg.userId, targetVip, createdAt: new Date().toISOString() };
+        console.log(`##ACCT##${JSON.stringify(row)}`);
+        results.push(row);
+    }
+    logger.info(`[highVip] 本组共处理${results.length}个账号，请把上面所有##ACCT##行追加到state/batchVipTransition3006.ndjson`);
+}
+
+function runVip5BaseDay1() {
+    const adminToken = groupAdminLogin(GROUP_ADMIN_TEST_WITHDRAW_SUPERVISOR);
+    if (!adminToken) return;
+    const results = [];
+    for (let i = 0; i < 4; i++) {
+        const tag = `[vip5Base-${i + 1}]`;
+        const reg = registerOne(tag);
+        if (!reg) continue;
+
+        const ok = lockVipSafely(adminToken, reg.userId, 5);
+        check(ok, { [`${tag} 锁定VIP=5应成功发起`]: (v) => v === true });
+
+        const row = { group: 'vip5Base', account: reg.account, password: PASSWORD, userId: reg.userId, targetVip: 5, createdAt: new Date().toISOString() };
+        console.log(`##ACCT##${JSON.stringify(row)}`);
+        results.push(row);
+    }
+    logger.info(`[vip5Base] 本组共处理${results.length}个账号(今晚只锁VIP5,次日生效)，请把上面所有##ACCT##行追加到state/batchVipTransition3006.ndjson`);
+}
+
+/** lowVip/highVip组day2：对应老活动探测进度结构(老类型没有独立签到按钮，真正流程待明天实测) */
+function runTransitionDay2(originActivityId, label) {
+    const adminToken = groupAdminLogin(GROUP_ADMIN_TEST_WITHDRAW_SUPERVISOR);
+    if (!adminToken) return;
+    if (savedAccounts.length === 0) {
+        logger.error(`[${label}Day2] state/batchVipTransition3006.ndjson里没有找到group=${GROUP}的账号，day1是否已手动落盘？`);
+        return;
+    }
+    for (const acc of savedAccounts) {
+        const tag = `[${label}-${acc.userId}]`;
+        const token = loginByPasswordRetry(acc.account, acc.password);
+        if (!token) { logger.error(`${tag} 登录失败`); continue; }
+
+        const vip = getUserVipInfo(token);
+        logger.info(`${tag} 当前VIP=${vip?.level}(期望${acc.targetVip})`);
+
+        const infoList = getActivityInformationList(token);
+        const activity = Array.isArray(infoList) ? infoList.find((a) => a.activityId === originActivityId || a.id === originActivityId) : null;
+        logger.info(`${tag} 活动咨询列表里是否命中${originActivityId}=${!!activity}, 完整返回=${JSON.stringify(infoList)}`);
+
+        const records = getDailyCheckInUserList(adminToken, acc.userId);
+        logger.info(`${tag} 后台记录表: ${JSON.stringify(records?.list)}`);
+    }
+}
+
+/** vip5Base组day2：VIP应已变5，正常签到day1 */
+function runVip5BaseDay2() {
+    const adminToken = groupAdminLogin(GROUP_ADMIN_TEST_WITHDRAW_SUPERVISOR);
+    if (!adminToken) return;
+    if (savedAccounts.length === 0) {
+        logger.error('[vip5BaseDay2] state/batchVipTransition3006.ndjson里没有找到group=vip5Base的账号');
+        return;
+    }
+    for (const acc of savedAccounts) {
+        const tag = `[vip5Base-${acc.userId}]`;
+        const token = loginByPasswordRetry(acc.account, acc.password);
+        if (!token) { logger.error(`${tag} 登录失败`); continue; }
+
+        const vip = getUserVipInfo(token);
+        logger.info(`${tag} 当前VIP=${vip?.level}(期望5)`);
+        check(vip, { [`${tag} VIP应已变为5`]: (v) => v?.level === 5 });
+
+        const data = getWeeklyCheckInData(token);
+        logger.info(`${tag} GetWeeklyCheckInData: ${msgOf(data)}`);
+
+        const sign = weeklyCheckIn(token);
+        logger.info(`${tag} WeeklyCheckIn: ${msgOf(sign)}`);
+        check(sign, { [`${tag} 今日签到应成功`]: (r) => r.success === true });
+    }
+}
+
+/** vip5Base组day3：随机(50/50)决定正常签到day2，或故意跳过后立即补签(满足条件后) */
+function runVip5BaseDay3() {
+    const adminToken = groupAdminLogin(GROUP_ADMIN_TEST_WITHDRAW_SUPERVISOR);
+    if (!adminToken) return;
+    if (savedAccounts.length === 0) {
+        logger.error('[vip5BaseDay3] state/batchVipTransition3006.ndjson里没有找到group=vip5Base的账号');
+        return;
+    }
+    for (const acc of savedAccounts) {
+        const tag = `[vip5Base-${acc.userId}]`;
+        const token = loginByPasswordRetry(acc.account, acc.password);
+        if (!token) { logger.error(`${tag} 登录失败`); continue; }
+
+        const willSkipThenResign = Math.random() < 0.5;
+        logger.info(`${tag} 本次随机决定: ${willSkipThenResign ? '故意跳过day2，随后立即补签' : '正常签到day2'}`);
+
+        if (!willSkipThenResign) {
+            const sign = weeklyCheckIn(token);
+            logger.info(`${tag} 正常签到: ${msgOf(sign)}`);
+            check(sign, { [`${tag} 正常签到应成功`]: (r) => r.success === true });
+        } else {
+            logger.info(`${tag} 故意不调WeeklyCheckIn，模拟漏签`);
+            const condMet = satisfyResignCondition(token, adminToken, acc.userId, 300, 500);
+            check(condMet, { [`${tag} 补签条件(充值300+有效投注500)应满足`]: (c) => c.success === true });
+            const resign = weeklyReSign(token, 2);
+            logger.info(`${tag} 补签day2: ${msgOf(resign)}`);
+            check(resign, { [`${tag} 补签day2应成功`]: (r) => r.success === true });
+        }
+    }
+}
+
+export default function () {
+    if (__ENV.TENANT_ID !== TENANT_ID) {
+        logger.error('[BatchVipTransition] 必须 -e TENANT_ID=3006 运行');
+        return;
+    }
+
+    if (STAGE === 'day1') {
+        group(`[${GROUP}] Day1: 批量注册+把VIP精确控制到目标段位(不冲过头)`, () => {
+            if (GROUP === 'lowVip') runLowVipDay1();
+            else if (GROUP === 'highVip') runHighVipDay1();
+            else if (GROUP === 'vip5Base') runVip5BaseDay1();
+            else logger.error(`[BatchVipTransition] 未知GROUP=${GROUP}`);
+        });
+        return;
+    }
+
+    if (STAGE === 'day2') {
+        if (GROUP === 'lowVip') runTransitionDay2(ACTIVITY_100027, 'LowVip');
+        else if (GROUP === 'highVip') runTransitionDay2(ACTIVITY_100028, 'HighVip');
+        else if (GROUP === 'vip5Base') runVip5BaseDay2();
+        else logger.error(`[BatchVipTransition] 未知GROUP=${GROUP}`);
+        return;
+    }
+
+    if (STAGE === 'day3') {
+        if (GROUP === 'vip5Base') runVip5BaseDay3();
+        else logger.error(`[BatchVipTransition] GROUP=${GROUP}的day3待明天实测100027/100028的getActivityInformationList返回结构后补充(老类型没有独立签到按钮，流程比新类型复杂，不能提前假设)`);
+        return;
+    }
+
+    logger.error(`[BatchVipTransition] STAGE=${STAGE}暂未实现`);
+}
