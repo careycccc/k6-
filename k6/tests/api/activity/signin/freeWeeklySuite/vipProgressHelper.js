@@ -210,6 +210,38 @@ function placeSingleControlledBet(userToken, targetWager) {
     return ok ? { amount: actualWager } : false;
 }
 
+/**
+ * 2026-12-10用户提醒：freeWeeklySuite这批活动的`weeklyConfig.resign`配置都是
+ * `condition:2`(充值+投注全部达标)+`rechargeAmount:300`+`validBetAmount:500`——补签不是
+ * 无条件的，每次调用`weeklyReSign`之前都要先真实充值300+精确下注到有效投注500，不能
+ * 直接调接口就假设会成功。这两个进度条是"一次性"的(用户既有结论：补签成功后会清零，
+ * 不是"今日累计充值/投注总额达标就能无限补")，每次补签都要重新攒够。
+ * @param {string} userToken
+ * @param {string} adminToken
+ * @param {number|string} userId
+ * @param {number} rechargeAmount 本次要充值的金额(对应resign.rechargeAmount门槛)
+ * @param {number} validBetAmount 本次要凑够的有效投注额(对应resign.validBetAmount门槛)
+ * @returns {{success:boolean}}
+ */
+export function satisfyResignCondition(userToken, adminToken, userId, rechargeAmount, validBetAmount) {
+    const rechargeResult = hybridRecharge({
+        userToken, adminToken, userId, amount: rechargeAmount,
+        frontendFirst: true, remark: 'freeWeeklySuite-补签条件', forceTenant: false
+    });
+    if (!rechargeResult || !rechargeResult.success) {
+        logger.error(`[${TAG}] 补签条件-充值${rechargeAmount}失败: ${rechargeResult?.message}`);
+        return { success: false };
+    }
+    sleep(3);
+    const betResult = placeSingleControlledBet(userToken, turnoverToWager(validBetAmount));
+    if (!betResult) {
+        logger.error(`[${TAG}] 补签条件-下注凑够有效投注${validBetAmount}失败`);
+        return { success: false };
+    }
+    logger.info(`[${TAG}] userId=${userId} 补签条件已满足: 充值${rechargeAmount}+下注${betResult.amount}(有效投注约${Math.round(betResult.amount * 0.98)})`);
+    return { success: true };
+}
+
 /** 打码量门槛→名义投注额(有效投注=投注额×98%，留10%冗余)，下注和预充下注本金共用同一口径 */
 function turnoverToWager(targetTurnover) {
     // 向上取整到下注基数(20)的整数倍，预充的下注本金和实际下注额才能严格一致
