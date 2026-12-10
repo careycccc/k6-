@@ -44,14 +44,33 @@ module.exports = [
         menu: ['activity', 'inviteWheel'],
         kind: 'seed',
         title: '每日造数(新注册+留存复参与)',
-        description: '新注册总代走完整邀请转盘流程 + 老账号按概率登录/重新参与，自动把账号状态落盘。是inviteWheelRetention.day.js的Node包装器。',
+        description: '新注册总代走完整邀请转盘流程 + 老账号按概率登录/重新参与，自动把账号状态落盘。是inviteWheelRetention.day.js的Node包装器。参数已对照 inviteWheelRunner.js 头部注释 + __ENV 读取点逐个核实补全(2026-12-10)；底层k6脚本本身还支持 VU_GAP/MAX_REG_ATTEMPTS 两个参数，但 runner 没有做对应的 --flag 透传(parseArgs/envs 组装里都没有这两项)，无法通过本表单配置，只能走k6脚本内置默认值(1秒错峰/最多重试3次)——这是runner本身的限制，不是本次登记遗漏。',
         scriptPath: `${DIR}/inviteWheelRunner.js`,
         execMode: 'node',
         argStyle: 'node-flag',
         params: [
             { key: 'tenant', label: '租户ID', type: 'select', required: true, default: '3004', options: TENANT_OPTS },
+            { key: 'agents', label: '总代个数(留空=1~3随机)', type: 'text', default: '', required: false },
             { key: 'subs', label: '每总代下级数', type: 'text', default: '3' },
             { key: 'rounds', label: '轮数', type: 'text', default: '2' },
+            { key: 'retention-vus', label: '老账号留存检查并发VU数', type: 'text', default: '5', required: false },
+            { key: 'country', label: '手机号区号(留空=按租户默认)', type: 'text', default: '', required: false },
+            { key: 'login-rate', label: '老账号登录概率(0~1)', type: 'text', default: '0.72', required: false },
+            { key: 'reparticipate-rate', label: '登录后重新走完整流程概率(0~1)', type: 'text', default: '0.20', required: false },
+            { key: 'fission-rate', label: '下级裂变参与概率(0~1，只转一次轮盘不递归)', type: 'text', default: '0.5', required: false },
+            {
+                key: 'skip-register', label: '是否跳过新总代造数(只做老账号留存检查)', type: 'select', default: '', required: false,
+                // ⚠️ "否"这个选项的 value 必须是空字符串，不能是 'false'：node-flag 风格下
+                // runner.js 的 buildEnvArgs 只在值非空时才会拼 --skip-register <val>；而
+                // inviteWheelRunner.js 自己的 parseArgs 对"存在的 --flag"一律按 !!字符串
+                // 判真假——传 --skip-register false 这个 'false' 字符串本身是truthy，会被
+                // 误判成"要跳过"。空字符串让 buildEnvArgs 直接不传这个 flag，才是真正的"否"。
+                options: [{ value: '', label: '否(默认，正常执行)' }, { value: '1', label: '是(跳过，只做老账号留存检查)' }],
+            },
+            {
+                key: 'skip-retention', label: '是否跳过老账号留存检查(只做新总代造数)', type: 'select', default: '', required: false,
+                options: [{ value: '', label: '否(默认，正常执行)' }, { value: '1', label: '是(跳过，只做新总代造数)' }],
+            },
         ],
     },
     // ------------------------- 验证 -------------------------
