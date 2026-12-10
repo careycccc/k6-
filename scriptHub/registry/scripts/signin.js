@@ -88,6 +88,27 @@
  *     无关——检查本会话此前三次commit(6d405589/2b490162/3635511a)的改动
  *     记录，从未添加过任何100027/100028相关的registry条目/参数/testCaseSection，
  *     无需做任何撤回操作，如实在回复里告知peer这一点。
+ *   - batchVipTransitionSimulate3006.js 2026-12-10当晚新增(commit 8cced1f7)：
+ *     和 vipSegmentInheritanceVerify3006.js 是完全独立的脚本/文件，参数命名
+ *     不同(`GROUP=<lowVip|highVip|vip5Base>` 而不是 `SCENARIO`，已读脚本源码
+ *     确认)，因此新增一条独立的 registry 条目，不是在原条目里加 SCENARIO 选项
+ *     (peer自己也判断对了这一点)。目的是验证"VIP从100027/100028这两个老类型
+ *     活动自然过渡到100029/100030这两个新类型活动"的跨活动类型路由+继承——
+ *     这和上面"100027/100028跟VIP段继承验证完全无关"的澄清不矛盾：那条澄清
+ *     说的是"不能把100027/100028当成同类型VIP段继承的专属验证目标"，这次是
+ *     完全不同的新验证目标("跨类型自然过渡"本身)，由这个新脚本独立覆盖。
+ *     ⚠️关键限制(已读脚本 day2/day3 分支逻辑确认，不是猜的)：这个脚本的
+ *     day2/day3 从本地文件 `state/batchVipTransition3006.ndjson` 用 `open()`
+ *     读取 day1 产出的账号列表(k6 沙箱不能直接写文件，脚本只能把结果打印成
+ *     `##ACCT##` 标记行，需要执行者手动追加进这个文件)——这个目录已被
+ *     `.gitignore` 排除(`k6/tests/api/activity/signin/freeWeeklySuite/state/`)，
+ *     不随代码库同步，必须是同一台机器上 day1→day2 连续操作；scriptHub 平台
+ *     本身只负责"填表单→spawn k6→读结果"，没有"编辑本地文件"这个环节，没法
+ *     自动完成这一步，已如实写进 description，不假装平台能把这步自动化。另外
+ *     脚本里 lowVip/highVip 这两组的 day3 分支当前版本只会打印
+ *     "待明天实测后补充"并报错(不是真的支持)，STAGE 的 day3 选项 label 里
+ *     已标注清楚只有 vip5Base 组已实现，避免用户选错组合得到一个看似"失败"
+ *     实则"功能本来就没写"的误导性结果。
  *   - testCasesPath 统一指向同一份 TESTCASES.md，不为单个脚本另起一份用例
  *     摘要文档：这份文件本身由负责 freeWeeklySuite 业务开发的会话持续维护
  *     （包括本次两个新脚本对应的"10.11节"），scriptHub 只负责引用，不复制
@@ -102,10 +123,10 @@
  *     typeRoutingVerify3004→10.3/10.3b/10.10，vipDowngradeCrossDayProbe→
  *     10.3b/10.7，dailyRoutineAdvance→10.7/10.8，expiredForfeitVerify→10.8b，
  *     createInheritanceTestActivities3006→10.11，vipSegmentInheritanceVerify3006
- *     →10.11/10.11.1/10.11.2/10.11.3/10.11.4/10.11.5。其余4个脚本
- *     (createFreeWeekly3003/3006/3007、seedAccounts)在文档里只是被各章节
- *     表格/段落顺带提及，没有一个标题"属于"它们，如实不配置这个字段，继续
- *     展示通用清单，不为了凑格式编一个不准确的章节映射。
+ *     →10.11/10.11.1/10.11.2/10.11.3/10.11.4/10.11.5，batchVipTransitionSimulate3006
+ *     →10.11.6。其余4个脚本(createFreeWeekly3003/3006/3007、seedAccounts)在
+ *     文档里只是被各章节表格/段落顺带提及，没有一个标题"属于"它们，如实不
+ *     配置这个字段，继续展示通用清单，不为了凑格式编一个不准确的章节映射。
  *     2026-12-10晚些时候脚本重写为5场景版后，TESTCASES.md新增10.11.1(P0
  *     跨自然周缺陷)/10.11.2(P1断言措辞不准)/10.11.3(P2覆盖缺口扩充为5场景，
  *     含一张按SCENARIO分行的"验证目标/节奏/核心断言"表格)三个三级小节——
@@ -123,7 +144,10 @@
  *     2026-12-10当晚又新增10.11.4(紧急压缩版dayFast2/dayFast3，含当晚已执行
  *     的4个场景账号对照表)，testCaseSections同步追加这一节；当晚再新增10.11.5
  *     (existing场景，用100023/100024真实活动补充验证，含该场景账号信息)，
- *     testCaseSections同步追加这一节。
+ *     testCaseSections同步追加这一节。当晚第三次新增10.11.6(批量VIP过渡模拟，
+ *     含resign补签条件bug修复说明+14个账号清单)，这节对应全新独立脚本
+ *     batchVipTransitionSimulate3006，配在它自己的 registry 条目里，不是
+ *     vipSegmentInheritanceVerify3006 条目的 testCaseSections 里。
  *     server/testcaseParser.js 的 extractRawSections() 按这里声明的标题关键词
  *     原样截取对应章节的 Markdown 原文（不强行拆成 caseId/字段，这些补测记录
  *     本来就是叙述文字+非标准表格，硬拆等于编造原文没有的格式）。
@@ -281,7 +305,7 @@ module.exports = [
         menu: ['activity', 'signin'],
         kind: 'verify',
         title: '3006同类型跨VIP段进度继承验证',
-        description: '验证"免费+充值-按自然周"同一类型内，VIP段切换时签到/累计里程碑/充值加赠/补签这几条独立奖励线是否各自继承。2026-12-10重写为6场景(SCENARIO)：upgrade(VIP5→10升级，活动100029↔100030专属新建，milestone继承，day1~day6)/downgrade(VIP10→5降级，100029↔100030，对称性验证，day1~day6)/premium(100029↔100030充值加赠继承，day1~day5)/resign(100029↔100030漏签补签继承，day1~day4)/fullProgress(100029↔100030进度已满+跨自然周健壮性，day1~day8，不追求继承)/existing(VIP0→6，用100023↔100024这组真实存在的正式活动补充验证，不是专属新建活动，day1+压缩版dayFast2/dayFast3，无完整版)。6个场景各自独立账号，不要混用；day1不需要ACCOUNT/USER_ID(会注册新账号并打印)，day2/dayFast2起必须带上day1日志里打印的ACCOUNT/USER_ID。upgrade/downgrade/premium/resign这4个场景的day1都要选在自然周的周一当天开始(避免中途跨周一00:00自动重置污染断言，这是P0修复点)；existing场景不锁VIP(天然VIP0)，当天即可开始不受周一限制。原单场景版本(只覆盖upgrade+milestone一个维度)已废弃，不要再用旧的day1~day6单一节奏套用到其它SCENARIO。⚠️2026-12-10当晚紧急追加"3天压缩版"：因周六(12-12)下午要上线，来不及等下一个周一，upgrade/downgrade/premium/resign新增dayFast2/dayFast3两个STAGE(day1→dayFast2→dayFast3三天压完，不跨自然周重置点)，只验证"至少1天签到进度是否继承"这个最基础结论，milestone等深入验证点推迟到上线后用完整版day2~day6补测；fullProgress没有压缩版，延后到上线后再测；原有day2~day6完整版代码保留不变，两套互不冲突。当晚又追加existing场景(100023的VIP门槛配置缺陷：7天门槛都≥1，VIP0账号必须先真实充值升级到VIP1才能签到day1，这是已知配置问题不是本次新bug)，existing只有day1+dayFast2+dayFast3三阶段，没有day2~day8完整版这条路径。⚠️100027/100028经用户两次来回确认属于"充值-自定义周期不连续"这个不同活动类型，和这次"免费+充值-按自然周"VIP段继承验证完全无关，不在这个脚本/这个registry条目的范围内。12-10晚已执行5个场景的day1，账号/userId对照表见"查看用例"里的10.11.4/10.11.5节(或下面params说明)。',
+        description: '验证"免费+充值-按自然周"同一类型内，VIP段切换时签到/累计里程碑/充值加赠/补签这几条独立奖励线是否各自继承。2026-12-10重写为6场景(SCENARIO)：upgrade(VIP5→10升级，活动100029↔100030专属新建，milestone继承，day1~day6)/downgrade(VIP10→5降级，100029↔100030，对称性验证，day1~day6)/premium(100029↔100030充值加赠继承，day1~day5)/resign(100029↔100030漏签补签继承，day1~day4)/fullProgress(100029↔100030进度已满+跨自然周健壮性，day1~day8，不追求继承)/existing(VIP0→6，用100023↔100024这组真实存在的正式活动补充验证，不是专属新建活动，day1+压缩版dayFast2/dayFast3，无完整版)。6个场景各自独立账号，不要混用；day1不需要ACCOUNT/USER_ID(会注册新账号并打印)，day2/dayFast2起必须带上day1日志里打印的ACCOUNT/USER_ID。upgrade/downgrade/premium/resign这4个场景的day1都要选在自然周的周一当天开始(避免中途跨周一00:00自动重置污染断言，这是P0修复点)；existing场景不锁VIP(天然VIP0)，当天即可开始不受周一限制。原单场景版本(只覆盖upgrade+milestone一个维度)已废弃，不要再用旧的day1~day6单一节奏套用到其它SCENARIO。⚠️2026-12-10当晚紧急追加"3天压缩版"：因周六(12-12)下午要上线，来不及等下一个周一，upgrade/downgrade/premium/resign新增dayFast2/dayFast3两个STAGE(day1→dayFast2→dayFast3三天压完，不跨自然周重置点)，只验证"至少1天签到进度是否继承"这个最基础结论，milestone等深入验证点推迟到上线后用完整版day2~day6补测；fullProgress没有压缩版，延后到上线后再测；原有day2~day6完整版代码保留不变，两套互不冲突。当晚又追加existing场景(100023的VIP门槛配置缺陷：7天门槛都≥1，VIP0账号必须先真实充值升级到VIP1才能签到day1，这是已知配置问题不是本次新bug)，existing只有day1+dayFast2+dayFast3三阶段，没有day2~day8完整版这条路径。⚠️重要bug修复(2026-12-10当晚)：resign场景的dayFast3/day4此前直接调weeklyReSign完全没有满足"充值300+有效投注500"这个补签前置条件(resign.condition=2要求全部达标)，之前任何一次resign场景的补签结果都可能是"没满足条件导致失败"而非"没有继承导致失败"——已修复为先调用satisfyResignCondition满足条件再补签，之前的resign验证结论如果显示补签失败，不能直接当作"不继承"的证据，需要用修复后的版本重新跑。⚠️100027/100028经用户两次来回确认属于"充值-自定义周期不连续"这个不同活动类型，和这次同类型VIP段继承验证完全无关，不在这个脚本/这个registry条目的范围内——但"VIP从100027/100028自然过渡到100029/100030"这条跨活动类型的路由+继承，是另一个独立验证目标，由新脚本batchVipTransitionSimulate3006.js覆盖(见下面独立的registry条目)，两者不矛盾。12-10晚已执行5个场景的day1，账号/userId对照表见"查看用例"里的10.11.4/10.11.5节(或下面params说明)。',
         scriptPath: `${SUITE_DIR}/vipSegmentInheritanceVerify3006.js`,
         testCasesPath: `${SUITE_DIR}/TESTCASES.md`,
         testCaseSections: ['10.11 ', '10.11.1 ', '10.11.2 ', '10.11.3 ', '10.11.4 ', '10.11.5 '],
@@ -316,6 +340,35 @@ module.exports = [
             { key: 'ACCOUNT', label: '账号(day2/dayFast2起必填，取当次SCENARIO对应day1日志里打印的手机号；12-10已跑的5个账号见上方SCENARIO选项说明)', type: 'text', default: '', required: false },
             { key: 'PASSWORD', label: '密码', type: 'text', default: 'qwer1234', required: false },
             { key: 'USER_ID', label: '用户ID(day2/dayFast2起必填，取当次SCENARIO对应day1日志里打印的userId；12-10已跑的5个账号见上方SCENARIO选项说明)', type: 'text', default: '', required: false },
+        ],
+    },
+    {
+        id: 'signin.batchVipTransitionSimulate3006',
+        menu: ['activity', 'signin'],
+        kind: 'verify',
+        title: '3006批量VIP自然过渡继承模拟',
+        description: '和上面vipSegmentInheritanceVerify3006.js是独立脚本，参数完全不同(GROUP而不是SCENARIO)。验证"VIP自然增长/降低，从老类型(100027/100028，充值-自定义周期不连续)活动过渡到新类型(100029/100030，免费+充值-按自然周)活动"这条真实用户路径的签到进度继承，比单账号精确构造更贴近3006商户真实的多活动VIP分段部署情况。三组：lowVip(5个账号，随机目标VIP3或4，真实充值+打码量精确卡位不冲过头，day2在100027签到，day3待明天实测100027返回结构后补充)/highVip(5个账号，随机目标VIP11或12，真实门槛过大直接锁定，day2在100028签到，day3同样待补充)/vip5Base(4个账号，锁VIP5，不涉及老活动路径，纯粹补充100029真实数据样本，day2签到day1，day3随机50/50正常签到或故意漏签后用satisfyResignCondition满足条件再补签)。⚠️关键限制：day2/day3依赖day1打印的##ACCT##标记行被手动追加到本地文件k6/tests/api/activity/signin/freeWeeklySuite/state/batchVipTransition3006.ndjson(k6脚本内部不能直接写文件，这是项目既有惯例)——这个文件不跟随git同步(.gitignore排除)，必须是同一台执行机器上day1→day2连续操作，scriptHub平台本身没有"编辑本地文件"的能力，不能自动完成这一步，执行者需要自己在day1跑完后手工追加。lowVip/highVip的day3这次尚未实现(脚本里直接报错提示"待明天实测后补充")，STAGE选项已如实标注。12-10晚已执行3组共14个账号day1，完整账号/userId/目标VIP清单见"查看用例"10.11.6节。',
+        scriptPath: `${SUITE_DIR}/batchVipTransitionSimulate3006.js`,
+        testCasesPath: `${SUITE_DIR}/TESTCASES.md`,
+        testCaseSections: ['10.11.6 '],
+        params: [
+            { key: 'TENANT_ID', label: '租户ID', type: 'locked', value: '3006' },
+            {
+                key: 'GROUP', label: '账号组', type: 'select', required: true, default: 'lowVip',
+                options: [
+                    { value: 'lowVip', label: 'lowVip（5个账号，随机目标VIP3或4，精确卡位真实充值，day1~day2已实现，day3待明天实测100027结构后补充）' },
+                    { value: 'highVip', label: 'highVip（5个账号，随机目标VIP11或12，真实门槛过大直接锁定，day1~day2已实现，day3待明天实测100028结构后补充）' },
+                    { value: 'vip5Base', label: 'vip5Base（4个账号，锁VIP5，独立于老活动路径之外补充100029真实数据，day1~day3全部已实现，day3随机50/50正常签到或漏签后补签）' },
+                ],
+            },
+            {
+                key: 'STAGE', label: '阶段', type: 'select', required: true, default: 'day1',
+                options: [
+                    { value: 'day1', label: 'day1（全部组通用：批量注册+把VIP精确控制到目标段位，今天只充值/锁定不签到；执行完把打印的##ACCT##行手动追加到state/batchVipTransition3006.ndjson）' },
+                    { value: 'day2', label: 'day2（lowVip/highVip：登录对应老活动探测getActivityInformationList返回结构，不做强断言；vip5Base：VIP验证=5后正常签到day1）' },
+                    { value: 'day3', label: 'day3（⚠️仅vip5Base组已实现：随机50/50正常签到day2或故意漏签后满足补签条件再补签；lowVip/highVip选day3会直接报错"待明天实测后补充"，这两组当前版本只支持到day2）' },
+                ],
+            },
         ],
     },
 ];
