@@ -1357,3 +1357,22 @@ pinBelowLevel就报警"的检测，不会再像第一次那样悄悄放过。用
 另新增`checkNoDuplicateAcrossActivities`辅助函数：核对同一个`dayIndex+rewardSource+tierValue`组合不应该同时出现在origin和target两个activityId下的后台记录表里(排除"继承"被错误实现成"复制"导致报表重复计数的风险)——不对"记录最终挂在哪个activityId下"做武断假设，只做数据完整性兜底。
 
 **当前状态**：5场景脚本已写好未跑(所有场景day1都要等到下一个周一才能开始，当前2026-12-10是周四)。
+
+### 10.11.4 2026-12-10当晚紧急追加：周六下午就要上线，改用"3天压缩版"(dayFast2/dayFast3)
+
+用户明确要求"从现在开始继承验证"，但系统周六(12-12)下午就要上线——等下一个周一的保守方案(10.11.1)来不及。**压缩方案**：upgrade/downgrade/premium/resign这4个场景新增`dayFast2`/`dayFast3`两个STAGE，把流程压成3天：day1(今天12-10周四)→dayFast2(明天12-11周五)→dayFast3(后天12-12周六，核心验证)——这3天完全落在周四~周六之间，不会跨越任何一个周一00:00，天然避开10.11.1的P0问题，不需要等下周一。
+
+**代价**：压缩版只验证"至少1天签到进度是否继承"这个最基础问题，原5~6天流程里"3天累计milestone是否继承"这类需要更长窗口的深入验证点这次验证不了——这部分深入验证，以及downgrade/premium/resign各自更完整的流程，留到上线后有更从容的自然周窗口时用原有day2~day6补测。`fullProgress`场景(进度已满+跨自然周)结构上需要完整7天窗口，没有压缩版，这次来不及验证，完全延后到上线后。
+
+**今晚(12-10)已执行day1，4个场景各自注册了独立账号+锁定起始VIP**：
+
+| SCENARIO | account | password | userId | 起始VIP(次日生效) | checks |
+|---|---|---|---|---|---|
+| upgrade | 8806430008969 | qwer1234 | 118863 | 5 | 100%(2/2) |
+| downgrade | 8806508009139 | qwer1234 | 118864 | 10 | 100%(2/2) |
+| premium | 8806526009882 | qwer1234 | 118865 | 5 | 100%(2/2) |
+| resign | 8806542000528 | qwer1234 | 118866 | 5 | 100%(2/2) |
+
+**明天(12-11周五)要做的事**：4个场景各自执行`-e STAGE=dayFast2`(传对应account/userId)——upgrade/downgrade是"VIP验证生效+签到day1+签到后立即锁定targetVIP"；premium额外要充值300触发premium门槛(故意不领)；resign则是"故意不签到，留着day1漏签"+立即锁定targetVIP。
+
+**后天(12-12周六)核心验证**：4个场景各自执行`-e STAGE=dayFast3`——upgrade/downgrade核对days[]是否含1(1天进度继承)；premium核对premium(300档)是否仍可领取；resign核对能否补签day1——这是赶在上线前必须拿到的最基础结论。
