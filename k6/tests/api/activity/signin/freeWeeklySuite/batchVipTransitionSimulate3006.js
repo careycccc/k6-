@@ -63,10 +63,11 @@ import { GROUP_ADMIN_TEST_WITHDRAW_SUPERVISOR } from '../../../../../config/grou
 import { loginByPasswordRetry } from '../../../common/auth.js';
 import { registerPhoneAccount } from '../../../../../services/registerService.js';
 import { getFrontUserInfo } from '../../../user/userManagement.js';
-import { getDailyCheckInUserList } from '../signinApi.js';
+import { getDailyCheckInUserList, receiveDailyCheckInReward } from '../signinApi.js';
 import { getActivityInformationList } from '../../common/activityInfoApi.js';
-import { getWeeklyCheckInData, weeklyCheckIn, weeklyReSign } from './freeWeeklySigninApi.js';
+import { getWeeklyCheckInData, weeklyCheckIn, weeklyReSign, claimWeeklyReward, REWARD_SOURCE, getUserFinancialList } from './freeWeeklySigninApi.js';
 import { getUserVipInfo, lockVipLevel, unlockVipLevel, ensureVipLevel, satisfyResignCondition } from './vipProgressHelper.js';
+import { hybridRecharge } from '../../../recharge/rechargeService.js';
 
 export const options = { scenarios: { verify: { executor: 'shared-iterations', vus: 1, iterations: 1, maxDuration: '30m' } } };
 
@@ -111,6 +112,65 @@ function registerOne(tag) {
 }
 
 /**
+ * 2026-12-10用户质疑修复：lowVip/highVip组day1原来只做了"充值升VIP"，完全没有调用
+ * 签到/补签接口——必须在"充值升VIP"之前先完成"今天的签到"，此时VIP还是0/1，服务端会
+ * 路由命中100023(VIP0/1档)；如果先把VIP冲到3/4/11/12，今天根本没有对应活动可签
+ * (100027/100028要明天才开)，"今天的签到"这个动作就彻底落空了。
+ *
+ * "随机"体现在：60%概率直接正常签到，40%概率故意先不签、满足补签条件(充值300+有效投注
+ * 500)后用WeeklyReSign补签今天——模拟真实用户"有的当天准时签，有的忘了过会儿才补"。
+ */
+function runTodaySignOrResign(token, adminToken, userId, tag) {
+    const willResign = Math.random() < 0.4;
+    if (!willResign) {
+        const sign = weeklyCheckIn(token);
+        logger.info(`${tag} 今日签到(正常): ${msgOf(sign)}`);
+        check(sign, { [`${tag} 今日签到应成功`]: (r) => r.success === true });
+        return { mode: 'sign', result: sign };
+    }
+    logger.info(`${tag} 本次随机决定：故意先不签到，满足补签条件后再找回`);
+    const condMet = satisfyResignCondition(token, adminToken, userId, 300, 500);
+    check(condMet, { [`${tag} 补签条件(充值300+有效投注500)应满足`]: (c) => c.success === true });
+    const data = getWeeklyCheckInData(token);
+    const todayIndex = data?.data?.todayIndex;
+    if (!todayIndex) {
+        logger.error(`${tag} 拿不到todayIndex(GetWeeklyCheckInData: ${msgOf(data)})，无法补签`);
+        return { mode: 'resign', result: { success: false } };
+    }
+    const resign = weeklyReSign(token, todayIndex);
+    logger.info(`${tag} 今日补签(todayIndex=${todayIndex}): ${msgOf(resign)}`);
+    check(resign, { [`${tag} 补签应成功`]: (r) => r.success === true });
+    return { mode: 'resign', result: resign };
+}
+
+/**
+ * 2026-12-10用户要求"领取需要随机一点"：对当前已达标的每一档premium充值加赠，各自独立
+ * 50%概率决定要不要领(不是像runDailyRoutine那样达标就全领)，模拟真实用户"有的领有的不领"。
+ * lowVip/highVip组day1的milestone门槛(最低3天)今天肯定没达标，不处理这一项。
+ */
+function maybeClaimPremium(token, tag) {
+    const data = getWeeklyCheckInData(token);
+    if (!data?.success) {
+        logger.info(`${tag} GetWeeklyCheckInData失败，跳过premium随机领取: ${msgOf(data)}`);
+        return;
+    }
+    const todayRecharge = data.data?.todayRecharge || 0;
+    const reachedTiers = (data.data?.premiumTiers || []).filter((t) => todayRecharge >= t.minRecharge);
+    if (reachedTiers.length === 0) {
+        logger.info(`${tag} 当前todayRecharge=${todayRecharge}，没有达标的premium档位`);
+        return;
+    }
+    for (const tier of reachedTiers) {
+        if (Math.random() >= 0.5) {
+            logger.info(`${tag} premium档位minRecharge=${tier.minRecharge}已达标，本次随机决定不领(模拟真实用户有的不领)`);
+            continue;
+        }
+        const claimResult = claimWeeklyReward(token, REWARD_SOURCE.PREMIUM, tier.minRecharge);
+        logger.info(`${tag} premium档位minRecharge=${tier.minRecharge}随机决定领取: ${msgOf(claimResult)}`);
+    }
+}
+
+/**
  * 批量确认：对一批账号统一等待5分钟→查一次→没达标的再等5分钟(累计10分钟)→再查一次→
  * 仍未达标的标记为未确认生效(但保留账号本身，不丢弃，只是日志提醒)。
  */
@@ -149,6 +209,11 @@ function runLowVipDay1() {
         const tag = `[lowVip-${i + 1}]`;
         const reg = registerOne(tag);
         if (!reg) continue;
+
+        // 必须先完成"今天的签到/补签"(此时VIP还是0/1，命中100023)，再升VIP到目标段，
+        // 否则VIP一旦冲到3/4，今天找不到对应活动(100027明天才开)，"今天的签到"就落空了
+        runTodaySignOrResign(reg.token, adminToken, reg.userId, tag);
+
         const targetVip = Math.random() < 0.5 ? 3 : 4;
         const pinBelow = targetVip + 1; // 3→不冲到4；4→不冲到5
         logger.info(`${tag} 随机分配目标VIP=${targetVip}(卡位上限<VIP${pinBelow})`);
@@ -159,6 +224,8 @@ function runLowVipDay1() {
         });
         logger.info(`${tag} ensureVipLevel结果: success=${result?.success}, finalLevel=${result?.finalLevel}`);
         check(result, { [`${tag} 充值/下注操作应成功发起`]: (r) => r?.success === true });
+
+        maybeClaimPremium(reg.token, tag);
 
         const row = { group: 'lowVip', account: reg.account, password: PASSWORD, userId: reg.userId, targetVip, token: reg.token, createdAt: new Date().toISOString() };
         entries.push(row);
@@ -181,6 +248,12 @@ function runHighVipDay1() {
         const tag = `[highVip-${i + 1}]`;
         const reg = registerOne(tag);
         if (!reg) continue;
+
+        // 同lowVip：先完成"今天的签到/补签"(VIP还是0/1，命中100023)，再锁定到11/12，
+        // 否则锁定后今天在100027/100028(明天才开)什么都签不了
+        runTodaySignOrResign(reg.token, adminToken, reg.userId, tag);
+        maybeClaimPremium(reg.token, tag);
+
         const targetVip = Math.random() < 0.5 ? 11 : 12;
         logger.info(`${tag} 随机分配目标VIP=${targetVip}(真实充值门槛过大,直接锁定,不存在冲过头问题)`);
 
@@ -206,15 +279,37 @@ function runVip5BaseDay1() {
         const ok = lockVipSafely(adminToken, reg.userId, 5);
         check(ok, { [`${tag} 锁定VIP=5应成功发起`]: (v) => v === true });
 
+        // 2026-12-10实测：VIP锁定几乎立即生效(几分钟内)，不是"次日才生效"(项目既有假设已
+        // 被推翻，向用户汇报)。短暂等待后直接确认+完成"今天的签到/补签"，不推迟到day2。
+        logger.info(`${tag} 锁定VIP=5后等待30秒确认生效`);
+        sleep(30);
+        const vip = getUserVipInfo(reg.token);
+        logger.info(`${tag} 当前VIP=${vip?.level}(期望5)`);
+        check(vip, { [`${tag} VIP应已变为5`]: (v) => v?.level === 5 });
+
+        runTodaySignOrResign(reg.token, adminToken, reg.userId, tag);
+        maybeClaimPremium(reg.token, tag);
+
         const row = { group: 'vip5Base', account: reg.account, password: PASSWORD, userId: reg.userId, targetVip: 5, createdAt: new Date().toISOString() };
         console.log(`##ACCT##${JSON.stringify(row)}`);
         results.push(row);
     }
-    logger.info(`[vip5Base] 本组共处理${results.length}个账号(今晚只锁VIP5,次日生效)，请把上面所有##ACCT##行追加到state/batchVipTransition3006.ndjson`);
+    logger.info(`[vip5Base] 本组共处理${results.length}个账号(今晚锁定VIP5并完成今天的签到/补签，不再推迟到day2)，请把上面所有##ACCT##行追加到state/batchVipTransition3006.ndjson`);
 }
 
-/** lowVip/highVip组day2：对应老活动探测进度结构(老类型没有独立签到按钮，真正流程待明天实测) */
-function runTransitionDay2(originActivityId, label) {
+/**
+ * lowVip/highVip组day2：2026-12-11实测确认100027/100028已生效，对应老活动做真实的
+ * 充值+随机领取(不再是"探测性查询"，之前设想的"明天实测后补充"现在就是这一步)。
+ *
+ * 2026-12-11关键修正：`GetActivityInformationList`返回数组里，"每日签到"这张卡片固定
+ * `id=28`，真实的`activityId`/`rewardDetail`(含dayIndex/rechargeAmount门槛/rewardType/
+ * rewardAmount/当前已充值)嵌套在`tipsDetail`里，不是顶层`activityId`字段——之前`find`
+ * 逻辑按顶层字段匹配，永远匹配不上，是个死代码，已修正为从`tipsDetail`取。
+ *
+ * "领取需要随机一点"(用户2026-12-10晚要求)：充值到位、确认`status===1`可领后，70%概率
+ * 调用ReceiveDailyCheckInReward领取，30%概率故意不领(模拟真实用户达标了也没点)。
+ */
+function runTransitionDay2(expectedActivityId, label) {
     const adminToken = groupAdminLogin(GROUP_ADMIN_TEST_WITHDRAW_SUPERVISOR);
     if (!adminToken) return;
     if (savedAccounts.length === 0) {
@@ -226,19 +321,88 @@ function runTransitionDay2(originActivityId, label) {
         const token = loginByPasswordRetry(acc.account, acc.password);
         if (!token) { logger.error(`${tag} 登录失败`); continue; }
 
-        const vip = getUserVipInfo(token);
+        let vip = getUserVipInfo(token);
         logger.info(`${tag} 当前VIP=${vip?.level}(期望${acc.targetVip})`);
+        if ((vip?.level || 0) < acc.targetVip) {
+            logger.warn(`${tag} VIP未达到目标值(day1可能未确认生效)，重新尝试升级`);
+            const result = ensureVipLevel({
+                userToken: token, adminToken, userId: acc.userId, tenantId: TENANT_ID,
+                targetVipLevel: acc.targetVip, pinBelowLevel: acc.targetVip + 1, forceTenant: false
+            });
+            logger.info(`${tag} 重新升级结果: success=${result?.success}, finalLevel=${result?.finalLevel}`);
+            sleep(60);
+            vip = getUserVipInfo(token);
+            logger.info(`${tag} 重新确认VIP=${vip?.level}`);
+            check(vip, { [`${tag} VIP应达到${acc.targetVip}`]: (v) => (v?.level || 0) >= acc.targetVip });
+        }
 
         const infoList = getActivityInformationList(token);
-        const activity = Array.isArray(infoList) ? infoList.find((a) => a.activityId === originActivityId || a.id === originActivityId) : null;
-        logger.info(`${tag} 活动咨询列表里是否命中${originActivityId}=${!!activity}, 完整返回=${JSON.stringify(infoList)}`);
+        const signinCard = Array.isArray(infoList) ? infoList.find((a) => a.id === 28) : null;
+        const detail = signinCard?.tipsDetail;
+        logger.info(`${tag} 每日签到卡片: activityId=${detail?.activityId}, activityName=${detail?.activityName}, dayIndex=${detail?.rewardDetail?.dayIndex}, 门槛=${detail?.rewardDetail?.rechargeAmount}, 今日已充值=${detail?.rechargeAmount}, status=${detail?.rewardDetail?.status}`);
+        check(detail, { [`${tag} 应命中${expectedActivityId}`]: (d) => d?.activityId === expectedActivityId });
+
+        if (!detail || detail.rewardDetail?.status !== 1) {
+            logger.warn(`${tag} 今天没有可领取的档位(status=${detail?.rewardDetail?.status})，跳过充值/领取`);
+            continue;
+        }
+
+        // 2026-12-11实测教训：直接传门槛金额(200)会导致前台充值因"金额不达标"(多数渠道
+        // 最低门槛是1000)全部失败，退到manualRecharge.js的后台兜底——该函数第80-89行有个
+        // 真实bug：响应不含msgCode/code字段时无条件判定成功("可能是data对象")，导致假成功
+        // 不落库(已向用户汇报，未改动这个被多处复用的公共文件)。改传≥1500确保走前台真实成功。
+        const threshold = detail.rewardDetail.rechargeAmount;
+        const rechargeAmount = Math.max(threshold, 1500);
+        const rechargeResult = hybridRecharge({
+            userToken: token, adminToken, userId: acc.userId, amount: rechargeAmount,
+            frontendFirst: true, remark: 'freeWeeklySuite-老活动day2', forceTenant: false
+        });
+        logger.info(`${tag} 充值${rechargeAmount}结果: success=${rechargeResult?.success}, method=${rechargeResult?.method}`);
+        check(rechargeResult, { [`${tag} 充值${rechargeAmount}应成功`]: (r) => r?.success === true });
+        sleep(10);
+
+        // 不只信success标志(后台兜底有假成功风险)，用真实流水核实这笔充值是否真的落库
+        const financialAfter = getUserFinancialList(token);
+        const landedRecord = (financialAfter || []).find((r) => r.type === 'Recharge' && r.amount >= rechargeAmount - 1);
+        logger.info(`${tag} 流水核实: 是否找到对应Recharge记录=${!!landedRecord}`);
+        check(landedRecord, { [`${tag} 充值应真实落库(不是假成功)`]: (r) => !!r });
+        if (!landedRecord) {
+            logger.error(`${tag} 充值疑似假成功未落库，不尝试领取`);
+            continue;
+        }
+
+        // 2026-12-11实测：即使充值已真实落库，todayRecharge进度条反映到这张卡片上仍有延迟
+        // (项目既有经验："todayRecharge识别延迟比VIP短，但同样不是瞬时的")——轮询确认，
+        // 不要一次性sleep后就断言失败。最多等3轮(每轮30秒，累计90秒)。
+        let refreshed = null;
+        for (let poll = 1; poll <= 3; poll++) {
+            sleep(30);
+            const infoListAfter = getActivityInformationList(token);
+            const cardAfter = Array.isArray(infoListAfter) ? infoListAfter.find((a) => a.id === 28) : null;
+            refreshed = cardAfter?.tipsDetail;
+            logger.info(`${tag} 第${poll}轮(${poll * 30}秒)确认: 今日已充值=${refreshed?.rechargeAmount}, status=${refreshed?.rewardDetail?.status}`);
+            if (refreshed?.rewardDetail?.status === 1) break;
+        }
+        if (refreshed?.rewardDetail?.status !== 1) {
+            logger.warn(`${tag} 等待90秒后status仍不是1(当前${refreshed?.rewardDetail?.status})，跳过领取，留给后续人工核实`);
+            continue;
+        }
+
+        const willClaim = Math.random() < 0.7;
+        if (!willClaim) {
+            logger.info(`${tag} 本次随机决定不领取(模拟真实用户达标也不点领取)`);
+            continue;
+        }
+        const receiveResult = receiveDailyCheckInReward(token, detail.activityId, detail.rewardDetail.rewardType);
+        logger.info(`${tag} 领取结果: ${JSON.stringify(receiveResult)}`);
+        check(receiveResult, { [`${tag} 领取应成功`]: (r) => r?.success === true || r?.msgCode === 0 });
 
         const records = getDailyCheckInUserList(adminToken, acc.userId);
         logger.info(`${tag} 后台记录表: ${JSON.stringify(records?.list)}`);
     }
 }
 
-/** vip5Base组day2：VIP应已变5，正常签到day1 */
+/** vip5Base组day2：VIP应仍是5，正常签到"今天"(day1已经签过那一天了，这是第二次) */
 function runVip5BaseDay2() {
     const adminToken = groupAdminLogin(GROUP_ADMIN_TEST_WITHDRAW_SUPERVISOR);
     if (!adminToken) return;
@@ -253,18 +417,24 @@ function runVip5BaseDay2() {
 
         const vip = getUserVipInfo(token);
         logger.info(`${tag} 当前VIP=${vip?.level}(期望5)`);
-        check(vip, { [`${tag} VIP应已变为5`]: (v) => v?.level === 5 });
+        check(vip, { [`${tag} VIP应仍为5`]: (v) => v?.level === 5 });
 
         const data = getWeeklyCheckInData(token);
-        logger.info(`${tag} GetWeeklyCheckInData: ${msgOf(data)}`);
+        logger.info(`${tag} GetWeeklyCheckInData: ${msgOf(data)}, todayIndex=${data?.data?.todayIndex}`);
 
         const sign = weeklyCheckIn(token);
-        logger.info(`${tag} WeeklyCheckIn: ${msgOf(sign)}`);
+        logger.info(`${tag} WeeklyCheckIn(今天): ${msgOf(sign)}`);
         check(sign, { [`${tag} 今日签到应成功`]: (r) => r.success === true });
+
+        maybeClaimPremium(token, tag);
     }
 }
 
-/** vip5Base组day3：随机(50/50)决定正常签到day2，或故意跳过后立即补签(满足条件后) */
+/**
+ * vip5Base组day3：随机(50/50)决定正常签到"今天"，或故意跳过后立即补签。
+ * 2026-12-10修正：dayIndex代表"自然周第几天(周一=1)"，不是"账号累计签到次数"——之前这里
+ * 写死传2是错的，补签的是"今天"，必须用GetWeeklyCheckInData.todayIndex动态取。
+ */
 function runVip5BaseDay3() {
     const adminToken = groupAdminLogin(GROUP_ADMIN_TEST_WITHDRAW_SUPERVISOR);
     if (!adminToken) return;
@@ -278,7 +448,7 @@ function runVip5BaseDay3() {
         if (!token) { logger.error(`${tag} 登录失败`); continue; }
 
         const willSkipThenResign = Math.random() < 0.5;
-        logger.info(`${tag} 本次随机决定: ${willSkipThenResign ? '故意跳过day2，随后立即补签' : '正常签到day2'}`);
+        logger.info(`${tag} 本次随机决定: ${willSkipThenResign ? '故意跳过今天，随后立即补签' : '正常签到今天'}`);
 
         if (!willSkipThenResign) {
             const sign = weeklyCheckIn(token);
@@ -288,10 +458,18 @@ function runVip5BaseDay3() {
             logger.info(`${tag} 故意不调WeeklyCheckIn，模拟漏签`);
             const condMet = satisfyResignCondition(token, adminToken, acc.userId, 300, 500);
             check(condMet, { [`${tag} 补签条件(充值300+有效投注500)应满足`]: (c) => c.success === true });
-            const resign = weeklyReSign(token, 2);
-            logger.info(`${tag} 补签day2: ${msgOf(resign)}`);
-            check(resign, { [`${tag} 补签day2应成功`]: (r) => r.success === true });
+            const data = getWeeklyCheckInData(token);
+            const todayIndex = data?.data?.todayIndex;
+            if (!todayIndex) {
+                logger.error(`${tag} 拿不到todayIndex(GetWeeklyCheckInData: ${msgOf(data)})，无法补签`);
+                continue;
+            }
+            const resign = weeklyReSign(token, todayIndex);
+            logger.info(`${tag} 补签今天(todayIndex=${todayIndex}): ${msgOf(resign)}`);
+            check(resign, { [`${tag} 补签应成功`]: (r) => r.success === true });
         }
+
+        maybeClaimPremium(token, tag);
     }
 }
 
