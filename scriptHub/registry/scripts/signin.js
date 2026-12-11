@@ -109,6 +109,23 @@
  *     "待明天实测后补充"并报错(不是真的支持)，STAGE 的 day3 选项 label 里
  *     已标注清楚只有 vip5Base 组已实现，避免用户选错组合得到一个看似"失败"
  *     实则"功能本来就没写"的误导性结果。
+ *   - batchVipTransitionSimulate3006.js 2026-12-11修复(commit 420c57c5)：peer
+ *     提前预告"day1其实完全没调签到/补签接口，正在修复，commit后要重新拉取"，
+ *     收到commit完成通知后重新完整读了一遍脚本源码(507行全文，不是只看diff/
+ *     commit message)，确认以下几点关键行为变化，逐一同步进description：
+ *     ①三组day1新增runTodaySignOrResign(60%正常签到/40%故意漏签后满足补签
+ *     条件再补签)+maybeClaimPremium(达标premium档位各自独立50%概率随机领)，
+ *     且lowVip/highVip必须先签到再升VIP(顺序不能反，否则VIP冲过头后当天就
+ *     没活动可签了)；②vip5Base的"锁VIP次日生效"这个此前写进description的
+ *     假设已被脚本注释明确推翻("实测几乎立即生效，不是次日")，day1现在直接
+ *     完成当天签到，这处旧描述必须删除，不能将错就错留着；③day2
+ *     (lowVip/highVip)从"探测性查询不做强断言"重写成真实的"充值→轮询确认
+ *     →随机领取"完整流程，且发现两个值得写进description提醒用户的真实陷阱
+ *     (老活动充值加赠的"领取窗口"会过期作废、manualRecharge.js的假成功bug
+ *     在小额充值走后台兜底时会触发)；④day3的dayIndex取值从硬编码改成动态
+ *     读todayIndex。这些都是直接影响"这个表单填出来的参数实际会让脚本做
+ *     什么"的行为变化，不是无关紧要的代码风格调整，必须精确同步，不能因为
+ *     "参数结构没变"就只草草扫一眼diff。
  *   - testCasesPath 统一指向同一份 TESTCASES.md，不为单个脚本另起一份用例
  *     摘要文档：这份文件本身由负责 freeWeeklySuite 业务开发的会话持续维护
  *     （包括本次两个新脚本对应的"10.11节"），scriptHub 只负责引用，不复制
@@ -124,9 +141,10 @@
  *     10.3b/10.7，dailyRoutineAdvance→10.7/10.8，expiredForfeitVerify→10.8b，
  *     createInheritanceTestActivities3006→10.11，vipSegmentInheritanceVerify3006
  *     →10.11/10.11.1/10.11.2/10.11.3/10.11.4/10.11.5，batchVipTransitionSimulate3006
- *     →10.11.6。其余4个脚本(createFreeWeekly3003/3006/3007、seedAccounts)在
- *     文档里只是被各章节表格/段落顺带提及，没有一个标题"属于"它们，如实不
- *     配置这个字段，继续展示通用清单，不为了凑格式编一个不准确的章节映射。
+ *     →10.11.6/10.11.7/10.11.8。其余4个脚本(createFreeWeekly3003/3006/3007、
+ *     seedAccounts)在文档里只是被各章节表格/段落顺带提及，没有一个标题"属于"
+ *     它们，如实不配置这个字段，继续展示通用清单，不为了凑格式编一个不准确
+ *     的章节映射。
  *     2026-12-10晚些时候脚本重写为5场景版后，TESTCASES.md新增10.11.1(P0
  *     跨自然周缺陷)/10.11.2(P1断言措辞不准)/10.11.3(P2覆盖缺口扩充为5场景，
  *     含一张按SCENARIO分行的"验证目标/节奏/核心断言"表格)三个三级小节——
@@ -147,7 +165,11 @@
  *     testCaseSections同步追加这一节。当晚第三次新增10.11.6(批量VIP过渡模拟，
  *     含resign补签条件bug修复说明+14个账号清单)，这节对应全新独立脚本
  *     batchVipTransitionSimulate3006，配在它自己的 registry 条目里，不是
- *     vipSegmentInheritanceVerify3006 条目的 testCaseSections 里。
+ *     vipSegmentInheritanceVerify3006 条目的 testCaseSections 里。次日
+ *     (2026-12-11)又新增10.11.7(签到/补签遗漏修复过程+10个账号day2执行结果
+ *     清单，含8个"错过领取窗口"但不算失败的正常分支+1个真正异常)/10.11.8
+ *     (那个异常账号118868的时序竞态根因排查结论)，同步追加进
+ *     batchVipTransitionSimulate3006 条目的 testCaseSections。
  *     server/testcaseParser.js 的 extractRawSections() 按这里声明的标题关键词
  *     原样截取对应章节的 Markdown 原文（不强行拆成 caseId/字段，这些补测记录
  *     本来就是叙述文字+非标准表格，硬拆等于编造原文没有的格式）。
@@ -347,10 +369,10 @@ module.exports = [
         menu: ['activity', 'signin'],
         kind: 'verify',
         title: '3006批量VIP自然过渡继承模拟',
-        description: '和上面vipSegmentInheritanceVerify3006.js是独立脚本，参数完全不同(GROUP而不是SCENARIO)。验证"VIP自然增长/降低，从老类型(100027/100028，充值-自定义周期不连续)活动过渡到新类型(100029/100030，免费+充值-按自然周)活动"这条真实用户路径的签到进度继承，比单账号精确构造更贴近3006商户真实的多活动VIP分段部署情况。三组：lowVip(5个账号，随机目标VIP3或4，真实充值+打码量精确卡位不冲过头，day2在100027签到，day3待明天实测100027返回结构后补充)/highVip(5个账号，随机目标VIP11或12，真实门槛过大直接锁定，day2在100028签到，day3同样待补充)/vip5Base(4个账号，锁VIP5，不涉及老活动路径，纯粹补充100029真实数据样本，day2签到day1，day3随机50/50正常签到或故意漏签后用satisfyResignCondition满足条件再补签)。⚠️关键限制：day2/day3依赖day1打印的##ACCT##标记行被手动追加到本地文件k6/tests/api/activity/signin/freeWeeklySuite/state/batchVipTransition3006.ndjson(k6脚本内部不能直接写文件，这是项目既有惯例)——这个文件不跟随git同步(.gitignore排除)，必须是同一台执行机器上day1→day2连续操作，scriptHub平台本身没有"编辑本地文件"的能力，不能自动完成这一步，执行者需要自己在day1跑完后手工追加。lowVip/highVip的day3这次尚未实现(脚本里直接报错提示"待明天实测后补充")，STAGE选项已如实标注。12-10晚已执行3组共14个账号day1，完整账号/userId/目标VIP清单见"查看用例"10.11.6节。',
+        description: '和上面vipSegmentInheritanceVerify3006.js是独立脚本，参数完全不同(GROUP而不是SCENARIO)。验证"VIP自然增长/降低，从老类型(100027/100028，充值-自定义周期不连续)活动过渡到新类型(100029/100030，免费+充值-按自然周)活动"这条真实用户路径的签到进度继承，比单账号精确构造更贴近3006商户真实的多活动VIP分段部署情况。三组：lowVip(5个账号，随机目标VIP3或4，真实充值+打码量精确卡位不冲过头)/highVip(5个账号，随机目标VIP11或12，真实门槛过大直接锁定)/vip5Base(4个账号，锁VIP5，不涉及老活动路径，纯粹补充100029真实数据样本)。⚠️2026-12-11修复重要遗漏：三组day1此前只做了"充值升VIP/锁定VIP"，完全没调签到/补签接口；已修复为day1也会调用runTodaySignOrResign(60%正常签到/40%故意漏签后满足条件[充值300+有效投注500]再补签，比例不可配置)+maybeClaimPremium(对已达标的premium档位各自独立50%概率随机领取)。lowVip/highVip组的时序是"先完成今天的签到/补签(此时VIP还是0/1，命中100023)，再把VIP升级到目标段"，顺序不能反——VIP一旦冲到3/4/11/12，当天就没有对应的100027/100028可签了(这两个老活动要到"次日"才生效)。⚠️vip5Base组的"锁VIP次日生效"假设已被推翻：实测锁定后约30秒内就真实生效，所以vip5Base的day1现在会直接确认VIP=5后完成当天的签到/补签，不再推迟到day2。day2(lowVip/highVip)现在是真实的"充值到门槛→轮询确认可领(最多3轮×30秒)→70%概率随机领取"完整流程(不再是单纯的探测性查询)，day2(vip5Base)是"今天第二次签到+随机领premium"。day3的dayIndex取值已修复为动态读GetWeeklyCheckInData.todayIndex(此前硬编码传2是bug，dayIndex代表自然周第几天不是账号累计签到次数)。⚠️执行这个脚本要留意两个已发现的真实陷阱：①老活动的充值加赠有"领取窗口"——充值真实落库后status短暂保持可领(实测30秒内还可以)，但拖到几分钟后再查会变成2且不会变回来，这跟新类型"次日重置"的概念不同，一旦错过没有补救机会，不是脚本bug；②传门槛金额(如200)充值会被前台渠道因"金额不达标"拒绝退到后台兜底路径，而后台manualRecharge.js在响应缺msgCode/code时会无条件判定假成功——脚本已改传Math.max(门槛,1500)走前台真实路径规避，没有改这个被多处复用的公共文件，是否修复这个公共bug待用户决定。⚠️关键限制：day2/day3依赖day1打印的##ACCT##标记行被手动追加到本地文件k6/tests/api/activity/signin/freeWeeklySuite/state/batchVipTransition3006.ndjson(k6脚本内部不能直接写文件，这是项目既有惯例)——这个文件不跟随git同步(.gitignore排除)，必须是同一台执行机器上day1→day2连续操作，scriptHub平台本身没有"编辑本地文件"的能力，不能自动完成这一步，执行者需要自己在day1跑完后手工追加。lowVip/highVip的day3这次仍未实现(脚本里直接报错提示"待明天实测后补充")，STAGE选项已如实标注。12-10晚已执行3组共14个账号day1，12-11追加day2执行结果(10个账号完整清单含1个异常账号的根因排查)，见"查看用例"10.11.6/10.11.7/10.11.8节。',
         scriptPath: `${SUITE_DIR}/batchVipTransitionSimulate3006.js`,
         testCasesPath: `${SUITE_DIR}/TESTCASES.md`,
-        testCaseSections: ['10.11.6 '],
+        testCaseSections: ['10.11.6 ', '10.11.7 ', '10.11.8 '],
         params: [
             { key: 'TENANT_ID', label: '租户ID', type: 'locked', value: '3006' },
             {
@@ -364,9 +386,9 @@ module.exports = [
             {
                 key: 'STAGE', label: '阶段', type: 'select', required: true, default: 'day1',
                 options: [
-                    { value: 'day1', label: 'day1（全部组通用：批量注册+把VIP精确控制到目标段位，今天只充值/锁定不签到；执行完把打印的##ACCT##行手动追加到state/batchVipTransition3006.ndjson）' },
-                    { value: 'day2', label: 'day2（lowVip/highVip：登录对应老活动探测getActivityInformationList返回结构，不做强断言；vip5Base：VIP验证=5后正常签到day1）' },
-                    { value: 'day3', label: 'day3（⚠️仅vip5Base组已实现：随机50/50正常签到day2或故意漏签后满足补签条件再补签；lowVip/highVip选day3会直接报错"待明天实测后补充"，这两组当前版本只支持到day2）' },
+                    { value: 'day1', label: 'day1（全部组通用：先完成今天的签到或补签[随机60/40]+随机领premium，再把VIP精确控制到目标段位[vip5Base锁定后约30秒即生效，直接当天签到，不推迟到day2]；执行完把打印的##ACCT##行手动追加到state/batchVipTransition3006.ndjson）' },
+                    { value: 'day2', label: 'day2（lowVip/highVip：对应老活动真实充值到门槛[传≥1500规避前台金额不达标]→轮询确认可领→70%概率随机领取，领取有时间窗口，错过不算失败；vip5Base：今天第二次签到+随机领premium）' },
+                    { value: 'day3', label: 'day3（⚠️仅vip5Base组已实现：随机50/50正常签到今天或故意漏签后满足条件[动态取todayIndex]再补签；lowVip/highVip选day3会直接报错"待明天实测后补充"，这两组当前版本只支持到day2）' },
                 ],
             },
         ],
