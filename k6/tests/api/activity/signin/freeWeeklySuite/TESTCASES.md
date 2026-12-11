@@ -1478,3 +1478,22 @@ pinBelowLevel就报警"的检测，不会再像第一次那样悄悄放过。用
 VIP0不满足100023活动day1所需的`vipLevel≥1`门槛(10.11.5节已记录过这个坑：100023纯VIP0账号day1实际签不了)，服务端判定"今天没有任何可签到的活动"并按"一天一次类型锁定"规则锁死——之后VIP变成4也不会重新判定，`id=28`卡片因此整天消失，不是查询报错也不是接口bug。
 
 **结论**：118868今天(12-11)已无法挽回，要等明天(12-12)"今天首次交互"重新判定时VIP已经是4，才会正常路由到100027。**方法论教训**：批量脚本如果"VIP未达标需要重新升级"，必须确保升级真正生效(轮询确认，不能只sleep固定时长就继续)之后才能去调用任何签到相关查询接口，否则会撞上这条时序竞态——这跟10.10节"验证VIP达标应路由新类型，必须先把VIP真实充值到位再做任何签到查询"是同一条教训的再次印证。
+
+### 10.11.9 2026-12-11 今天的压缩版验证全部执行完成：upgrade/downgrade继承断言双双通过（修复dayIndex写死bug后）
+
+**先修复了`vipSegmentInheritanceVerify3006.js`里3处`dayIndex`写死为1的断言bug**（`runUpgradeOrDowngrade`的dayFast3、`runResign`的dayFast3、`runExisting`的dayFast3）——跟batchVipTransitionSimulate3006.js那次一样，`dayIndex`是"自然周第几天"不是"账号累计次数"，dayFast2是"昨天"签的，不能写死检查1。改成用"今天的`todayIndex`-1"动态推算dayFast2那天真实对应的dayIndex（已确认这3天窗口不跨周一，这个算术安全）。
+
+**重新验证upgrade/downgrade场景的dayFast3（结果反转，之前的"失败"确实是假阴性）**：
+- `upgrade`(118863)：`days[]已签天数=[4]`，`今天todayIndex=5，dayFast2那天对应dayIndex=4`——**核心断言通过**，记录表显示唯一一条DAILY记录仍挂在origin活动(100029)下，target活动(100030)记录0条——**继承的实现方式是"查询时聚合读取origin活动历史记录"，不是把记录迁移到target活动**。
+- `downgrade`(118864)：`days[]已签天数=[3,4]`（含4），同样**核心断言通过**，无重复计数。
+- **结论：VIP段切换(同类型)的1天签到进度继承，升级(VIP5→10)和降级(VIP10→5)两个方向都验证成功**，不是之前以为的"没有继承"。
+
+**执行premium/resign场景的dayFast2**：
+- `premium`(118865)：签到day1成功，充值300后`premiumTiers`变为`[300:status4, 600:status4, 1200:status1]`——**实际充值金额超出预期(商品档位放大)，直达最高档1200，导致300/600档被"更高档覆盖"锁定(status=4)，真正可领的是1200档**，不是设计时假设的300档。锁定VIP=10完成，等明天dayFast3验证premium继承。
+- `resign`(118866)：按设计故意不签到(留漏签)，锁定VIP=10完成，等明天dayFast3尝试补签验证继承。
+
+**执行existing场景的dayFast2，发现一个新的"dayIndex≠1"衍生问题**：VIP从0真实升级到1后(轮询等待约4分钟才生效)，尝试签到仍返回`msgCode=7122 VIP level too low`。排查发现：**今天(12-11周五)对应的`dayIndex=5`，而100023的7天门槛数组是`[1,1,2,1,2,3,3]`——索引4(第5天)对应的门槛是vipLevel=2，不是脚本原本假设的"day1门槛vipLevel=1"**。这不是bug，是`existing`场景设计时假设"随便哪天跑都算day1"，但实际执行时"今天的真实dayIndex"才决定门槛，跟upgrade等场景踩的是同一类"把执行当天等同于dayIndex=1"的认知误区。这次VIP最终目标仍是6(不受影响)，已锁定完成；核心验证目标(VIP0→1→6过渡路径下100023→100024的继承)留给明天dayFast3验证，不受这次"签到失败"影响。
+
+**执行batchVipTransitionSimulate3006.js的vip5Base组day2**：4个账号(118878~118881)全部成功——VIP仍为5，正常签到"今天"(todayIndex=5)，没有premium可领(未充值)。
+
+**今天(12-11)全部计划内任务已执行完毕**。明天(12-12)要做：premium/resign场景的dayFast3核心验证；vip5Base组day3(随机50/50正常签到或补签)；lowVip/highVip组理论上也该继续推进VIP到目标值验证跨活动继承，但day3逻辑当前版本尚未实现(见10.11.6节)。

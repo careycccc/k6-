@@ -341,9 +341,14 @@ function runUpgradeOrDowngrade(adminToken, token, cfg, originActivityId, targetA
 
             const days = data?.data?.days || [];
             const signedDays = days.filter((d) => d.status === 3).map((d) => d.dayIndex);
-            logger.info(`[${labelPrefix}DayFast3] ⭐核心观察⭐ 新活动${targetActivityId}里已签天数=${JSON.stringify(signedDays)}(继承预期应含1；不继承则为空)`);
+            // 2026-12-11修正：dayIndex是"自然周第几天"(周一=1)不是"账号累计签到次数"——dayFast2
+            // 是"昨天"签的，不能写死检查1，要用"今天的todayIndex-1"反推dayFast2那天真实的dayIndex
+            // (已验证这3天窗口不跨周一，这个算术安全)
+            const todayIndex = data?.data?.todayIndex;
+            const expectedDayIndex = todayIndex ? todayIndex - 1 : 1;
+            logger.info(`[${labelPrefix}DayFast3] ⭐核心观察⭐ 新活动${targetActivityId}里已签天数=${JSON.stringify(signedDays)}(今天todayIndex=${todayIndex}，dayFast2那天对应dayIndex=${expectedDayIndex}，继承预期应含${expectedDayIndex}；不继承则为空)`);
             check(signedDays, {
-                [`${labelPrefix}DayFast3 核心断言-若继承则day1应已标记已签(本次观察性断言，失败即代表没有继承)`]: (s) => s.includes(1)
+                [`${labelPrefix}DayFast3 核心断言-若继承则dayFast2那天(dayIndex=${expectedDayIndex})应已标记已签(本次观察性断言，失败即代表没有继承)`]: (s) => s.includes(expectedDayIndex)
             });
 
             const records = dumpRecordTable(adminToken, USER_ID, `${labelPrefix}DayFast3`);
@@ -644,16 +649,20 @@ function runResign(adminToken, token, cfg, originActivityId, targetActivityId) {
             const data = dumpWeekly(token, `${LP}DayFast3-切换后`);
             check(data, { [`${LP}DayFast3 GetData应成功`]: (d) => d.success === true });
 
-            const day1 = data?.data?.days?.find((d) => d.dayIndex === 1);
-            logger.info(`[${LP}DayFast3] ⭐核心观察⭐ 新活动${targetActivityId}里day1状态=${JSON.stringify(day1)}(继承预期仍是"未签可补"；不继承则可能是"未来天数"或其它状态)`);
+            // 2026-12-11修正：dayIndex是"自然周第几天"不是"账号累计次数"——dayFast2阶段"故意
+            // 不签到"留下的漏签，是"昨天"那个dayIndex，不是写死的1，用"今天todayIndex-1"反推
+            const todayIndex = data?.data?.todayIndex;
+            const missedDayIndex = todayIndex ? todayIndex - 1 : 1;
+            const day1 = data?.data?.days?.find((d) => d.dayIndex === missedDayIndex);
+            logger.info(`[${LP}DayFast3] ⭐核心观察⭐ 新活动${targetActivityId}里dayFast2那天(dayIndex=${missedDayIndex})状态=${JSON.stringify(day1)}(继承预期仍是"未签可补"；不继承则可能是"未来天数"或其它状态)`);
 
             // 2026-12-10用户提醒：补签不是无条件的，resign.condition=2(全部达标)要求先真实
             // 充值300+凑够有效投注500，不能直接调weeklyReSign就假设会成功
             const condMet = satisfyResignCondition(token, adminToken, USER_ID, 300, 500);
             check(condMet, { [`${LP}DayFast3 补签条件(充值300+有效投注500)应满足`]: (c) => c.success === true });
 
-            const resign = weeklyReSign(token, 1);
-            logger.info(`[${LP}DayFast3] 尝试补签day1: ${msgOf(resign)}`);
+            const resign = weeklyReSign(token, missedDayIndex);
+            logger.info(`[${LP}DayFast3] 尝试补签dayFast2那天(dayIndex=${missedDayIndex}): ${msgOf(resign)}`);
             check(resign, {
                 [`${LP}DayFast3 核心断言-若继承则day1漏签记录应能在新活动里成功补签(本次观察性断言，失败即代表没有继承)`]: (r) => r.success === true
             });
@@ -840,9 +849,12 @@ function runExisting(adminToken, token, userId) {
 
             const days = data?.data?.days || [];
             const signedDays = days.filter((d) => d.status === 3).map((d) => d.dayIndex);
-            logger.info(`[${LP}DayFast3] ⭐核心观察⭐ 新活动里已签天数=${JSON.stringify(signedDays)}(继承预期应含1；不继承则为空)`);
+            // 2026-12-11修正：同upgrade/downgrade，dayIndex是自然周第几天，用今天todayIndex-1反推
+            const todayIndex = data?.data?.todayIndex;
+            const expectedDayIndex = todayIndex ? todayIndex - 1 : 1;
+            logger.info(`[${LP}DayFast3] ⭐核心观察⭐ 新活动里已签天数=${JSON.stringify(signedDays)}(今天todayIndex=${todayIndex}，dayFast2那天对应dayIndex=${expectedDayIndex}，继承预期应含${expectedDayIndex}；不继承则为空)`);
             check(signedDays, {
-                [`${LP}DayFast3 核心断言-若继承则day1应已标记已签(本次观察性断言，失败即代表没有继承)`]: (s) => s.includes(1)
+                [`${LP}DayFast3 核心断言-若继承则dayFast2那天(dayIndex=${expectedDayIndex})应已标记已签(本次观察性断言，失败即代表没有继承)`]: (s) => s.includes(expectedDayIndex)
             });
 
             const records = dumpRecordTable(adminToken, userId, `${LP}DayFast3`);
