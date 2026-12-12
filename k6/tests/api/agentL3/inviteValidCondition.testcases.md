@@ -217,3 +217,25 @@
 1. 组 3 用"充值门槛设极大"来隔离投注条件，会不会影响别人？要不要换成别的隔离方式。
 2. 组 7 的上限类用例要不要这轮做（会改总上限/每日上限，影响面比前几组大）。
 3. 组 2 的 2-3（两个门槛都是 0）如果结果是"注册即有效邀请"，是否符合预期——这条最好先和产品对一下。
+
+---
+
+## 六、`agentL3Validation.js` 脚本自身 bug 记录（2026-12-12）
+
+`agentL3Validation.js` 是另一个独立的通用核对脚本（`runAgentL3Validation.test.js` 入口，不造数据，只查真实团队数据算期望值 vs 后台接口值对比），和本文档的 `inviteCondition/` 验证工具是同一需求背景下两个不同工具。一次实跑（3004，`TARGET_UID=171839`）发现脚本本身计算错误，和用例设计无关，记在这里留痕。
+
+### Bug 1：有效邀请判定硬编码 AND，没读 `ConditionMode`/`BetLimitGame`
+
+- **现象**：3004 当前配置 `agentL3InviteConditionMode="2"`（满足任一）+ `agentL3InviteBetLimitGame=[{"vendorCode":"ARLottery","gameCode":["WinGo_30S"]}]`。5 个受邀人充值达标但投注未达标，后台判定为有效邀请（`isOkInvite` 对应口径下应为 5 人），脚本却按硬编码 `充值≥X 且 全游戏有效投注≥Y` 判成 0 人。
+- **根因**：`getBetData` 统计全游戏投注，完全没有按配置过滤范围；判定逻辑写死 AND，没读 `ConditionMode`。这正是 `invite-valid-condition-config-feature` 记忆里早先记录的已知 TODO，这次是第一次被真实执行复现。
+- **修复**：新增 `parseInviteBetLimitGame` / `checkInviteValid` / `getBetDataByGameLimit` / `resolveInviteValidBet` 四个辅助函数；`getBetDataByGameLimit` 的查询拆解方式照搬本文档「配置读写」表里验证过的 `vendorCode`/`gameCode` 过滤能力（具体实现参考 `inviteCondition/api.js` 的 `buildBetQueries`）。`runAgentL3Validation` 和 `runAgentL3ValidationWithOriginalTeam` 两个导出函数里共 6 处判定逻辑同步改造。
+- **验证**：达标有效邀请人数 5/5、邀请成功奖金 400/400、邀请任务奖金 100/100，三项与接口完全吻合。
+- **commit**：`9289d510`
+
+### Bug 2：「总任务奖励金额」断言口径缺团队返佣
+
+- **现象**：Bug 1 修复后，`GetPageListInviteList.totalRewardAmount`（接口值 516）与脚本本地 `totalTaskReward`（计算值 500）仍差 16，恰好等于当期团队首存返佣金额。
+- **根因**：`totalRewardAmount` 字段的真实口径是「邀请成功奖金 + 邀请任务奖金 + 被邀请奖金 + 团队返佣合计（充值返佣+投注返佣+首存返佣）」，脚本原来只按「邀请相关三项」对比，漏了团队返佣。两张后台表交叉验证：`inviteRewardAmount(400) + inviteTaskRewardAmount(100) + 团队返佣totalCommission(16) = 516`，精确等于接口值。
+- **修复**：`runAgentL3ValidationWithOriginalTeam` 版本本就有 `grandTotal` 变量算出了正确口径，只是断言忘了用；`runAgentL3Validation` 版本新增同名 `grandTotal`。两处 Step7 断言都改成对比 `grandTotal`。
+- **验证**：总任务奖励金额 516.0000/516.0000 精确吻合，Step7 全部 11 项断言 100% 通过。
+- **commit**：`3b2d79ef`
