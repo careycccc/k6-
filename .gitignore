@@ -144,3 +144,12 @@ docs/serviceAccountKey.json
 # ARUPI(卖单拆单)压测用的真实账号池/金额池(含真实手机号，不提交)；
 # 提交的只有 *.sample.ndjson / *.sample.txt 占位样例
 k6/tests/api/arupi/state/
+
+# Keploy 录制产物：mocks.yaml 会原样包含后台登录密码/TOTP验证码/JWT等真实凭据明文，禁止提交
+/keploy.yml
+/keploy/
+
+# Claude Code / agent 工具自身的本地配置与运行状态(worktree副本等)——
+# 跟.omc/同类，不是项目代码，每个人电脑上的内容都不一样，不应该提交
+.claude/
+.agents/
