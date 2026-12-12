@@ -792,6 +792,10 @@ export function runAgentL3Validation(data, targetUid) {
         console.log(`${'='.repeat(70)}\n`);
     }
 
+    // 汇总"总任务奖励金额"真实口径：邀请成功奖金+邀请任务奖金+被邀请奖金+团队返佣合计
+    // (后台 GetPageListInviteList.totalRewardAmount 实测把团队返佣也并入了，不是只含邀请相关三项)
+    const grandTotal = totalTaskReward + finalRechargeRebate + finalSumBet + finalFirstRechargeRebate;
+
     // 6.1 新增：团队成员明细 (今日数据)
     console.log(`\n   ► 团队成员明细 (今日数据 - 仅统计活动):`);
     let tdSumRech = 0, tdSumBet = 0, tdSumValid = 0;
@@ -854,7 +858,7 @@ export function runAgentL3Validation(data, targetUid) {
         console.log(`\n   ► 验证 InviteList (API 返回第 1 条，UID=${inviteRes.list[0].userId}):`);
         const item = inviteRes.list[0];
         checkExact('团队匹配等级(teamLevel)', item.teamLevel, calculatedTeamLevel);
-        checkTolerance('总任务奖励金额', item.totalRewardAmount, totalTaskReward);
+        checkTolerance('总任务奖励金额', item.totalRewardAmount, grandTotal);
         checkTolerance('当月邀请成功奖金', item.inviteRewardAmount, inviteRewardYesterday + inviteRewardToday);
         checkExact('达标有效邀请人数', item.inviteRewardUserCount, validYesterdayL1Count + validTodayL1Count);
         checkTolerance('当月邀请任务奖金', item.inviteTaskRewardAmount, taskRewardYesterday + taskRewardToday);
@@ -1246,7 +1250,7 @@ export function runAgentL3ValidationWithOriginalTeam(data, targetUid, originalL1
         const item = inviteRes.list[0];
         console.log(`\n   ► 验证 InviteList (UID=${item.userId}):`);
         checkExact('团队匹配等级', item.teamLevel, calculatedTeamLevel);
-        checkTolerance('总任务奖励金额', item.totalRewardAmount, totalTaskReward);
+        checkTolerance('总任务奖励金额', item.totalRewardAmount, grandTotal);
         checkTolerance('邀请成功奖金', item.inviteRewardAmount, inviteRewardYesterday + inviteRewardToday);
         checkExact('达标有效邀请人数', item.inviteRewardUserCount, validYesterdayL1Count + validTodayL1Count);
         checkTolerance('邀请任务奖金', item.inviteTaskRewardAmount, taskRewardYesterday + taskRewardToday);
