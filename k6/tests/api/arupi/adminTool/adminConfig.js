@@ -32,8 +32,8 @@ export const MERCHANT_PROFILE_ID = __ENV.ARUPI_ADMIN_MERCHANT_PROFILE_ID || 'leg
  * 批量卖出的金额区间：对应前端 SellDialog 组件里 ge() 的生成规则——
  * [minAmount, maxAmount] 区间内按100为步长随机取值（跟前端UI默认值一致：100~5000）。
  */
-export const SELL_MIN_AMOUNT = Number(__ENV.ARUPI_ADMIN_SELL_MIN_AMOUNT || 1000);
-export const SELL_MAX_AMOUNT = Number(__ENV.ARUPI_ADMIN_SELL_MAX_AMOUNT || 2000);
+export const SELL_MIN_AMOUNT = Number(__ENV.ARUPI_ADMIN_SELL_MIN_AMOUNT || 100);
+export const SELL_MAX_AMOUNT = Number(__ENV.ARUPI_ADMIN_SELL_MAX_AMOUNT || 5000);
 
 /** 只想对某一个具体会员批量压测时指定它的 username（即会员手机号/登录名），不填则轮询整份会员列表 */
 export const TARGET_MEMBER_USERNAME = __ENV.ARUPI_ADMIN_SELL_MEMBER_USERNAME || '';

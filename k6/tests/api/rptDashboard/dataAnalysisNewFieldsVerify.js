@@ -75,8 +75,6 @@
  *   k6p -e TENANT_ID=3004 -e DATE=2026-11-12 dataAnalysisNewFieldsVerify.js
  *     指定日期（默认今天，按租户时区；建议用已结束的历史日期，见上面第6条）
  *   k6p -e TENANT_ID=3004 -e DATE=2026-11-13 -e PACKAGE_IDS=0,2,100054,100055,100058 dataAnalysisNewFieldsVerify.js
- *   uat(3101)验证
- *  k6p -e TENANT_ID=3004 -e DATE=2026-11-13 -e PACKAGE_IDS=0,2 dataAnalysisNewFieldsVerify.js
  *     手动指定只验证这几个渠道(数字从造数脚本跑完打印的"渠道→packageId映射"那行
  *     抄过来即可)——更快、更精确，适合"我只想单独核对上次那批测试账号对不对"的场景。
  */
@@ -255,7 +253,7 @@ export default function () {
     // 3) 数据分析总览
     const overview = getDataAnalysisReport(adminToken, dateStr);
     if (!overview) { console.error(`[${TAG}] GetDataAnalysis 没有返回当日数据，终止`); return; }
-    //console.log(`[${TAG}] 数据分析总览原始返回: ${JSON.stringify(overview)}`);
+    console.log(`[${TAG}] 数据分析总览原始返回: ${JSON.stringify(overview)}`);
 
     console.log(`\n${'='.repeat(70)}\n  数据分析总览 —— 新增字段验证（需求#2240）\n${'='.repeat(70)}`);
     console.log(`[${TAG}] 旧字段交叉核对(增强可信度，非本次新增)：`);
@@ -278,7 +276,7 @@ export default function () {
     if (!pkgTotal) {
         console.warn(`[${TAG}] ⚠️ GetPackageAnalysis 没有返回合计行，跳过这部分交叉验证`);
     } else {
-        //console.log(`[${TAG}] 渠道来源分析合计行原始返回: ${JSON.stringify(pkgTotal)}`);
+        console.log(`[${TAG}] 渠道来源分析合计行原始返回: ${JSON.stringify(pkgTotal)}`);
         check('[渠道合计] 多次充值人数', overview.multiRechargeMemberCount, pkgTotal.multiRechargeMemberCount, 0);
         check('[渠道合计] 多充会员充值总额', overview.multiRechargeAmount, pkgTotal.multiRechargeAmount, 0.01);
         check('[渠道合计] 多充会员充值金额占比(%)', overview.multiRechargeAmountRate, pkgTotal.multiRechargeAmountRate, 0.5);

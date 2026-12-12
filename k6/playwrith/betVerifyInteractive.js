@@ -35,7 +35,58 @@
  *   4. 输入 end 结束，生成最终报告（总览表→分局详情→全程总核对），写入
  *      游戏投注核对报告_自动化_<时间戳>.md
  *
- * 
+ * 已验证/复刻的接口与字段（来自项目现有脚本 + 2026-11-16本次实测，非凭空假设）：
+ *   - 后台登录/签名脚手架：k6/playwrith/collect-tagged-users.js:47-215
+ *   - 后台注单字段 betAmount/winAmount/validAmount/vendorCode/gameCode/gameName/
+ *     orderNo/orderState：k6/tests/api/withdraw/autoWithdrawBetRatioVerify.js、
+ *     k6/tests/api/activity/MegaJackpot/megaJackpotVerify.js、
+ *     k6/tests/api/channel/channelFunnelVerify.test.js 等多处交叉确认
+ *   - queryTimeType:'SettleTime' + orderState:1 才能拿到已结算注单：
+ *     k6/tests/api/agentL3/inviteCondition/api.js、
+ *     k6/tests/api/rptDashboard/dataAnalysisNewFieldsVerify.js 注释里记录的教训
+ *   - 余额字段：GetUserDetail 响应里是 accountFundsRsp.walletBalance(主钱包)+
+ *     accountFundsRsp.arGameAmount(游戏钱包)，2026-11-16用两个不同测试账号实测
+ *     确认资金可能全在其中一个钱包(另一个=0)，脚本统一取两者之和
+ *   - 前台会员登录 POST /api/Home/Login：k6/safetest/sqli/lib/signedLogin.js、
+ *     k6/tests/api/withdraw/concurrentBindVerify.js 等项目里本来就有的成熟写法；
+ *     userName 必须带国家区号前缀(如"914879330960")，否则报"Wrong account or
+ *     password"；⚠️ 同一账号重复调用会把其他端已登录的会话顶下线（用户实测
+ *     确认"会有异地登录强制弹下线"），本脚本全程只login一次
+ *   - 前台"Game History"页面背后接口 POST /api/User/GetUserOrderList(不是后台
+ *     用的GetBetRecordPageList，那个前台路径404)：2026-11-16用浏览器抓包+Node
+ *     复现实测确认——pageSize上限30(超过报错)；没有userId字段(token身份决定)、
+ *     没有orderState过滤参数(要客户端自己过滤)；categoryType含义:0=SLOTS、
+ *     1=CASINO、2=SPORTS(未实测,按枚举顺序推断)、3=LOTTERY、4=POKER(实测点击
+ *     浏览器四个tab分别抓到1/0/3/4)；时间字段叫startUnixTime/endUnixTime(不是
+ *     beginTimeUnix/endTimeUnix)，单位同为毫秒；响应里单条注单字段名跟后台完全
+ *     一样，可直接复用groupByGame/sumGroups
+ *   - 前台余额 POST /api/ThirdGame/RecoverSaasBalance：用户2026-11-16浏览器
+ *     抓包提供，payload只带通用字段(language/random/signature/timestamp，无
+ *     业务参数)，响应 data.balance 即前台看到的余额(跟后台walletBalance+
+ *     arGameAmount之和应相等，因为是同一账号同一份真实资金)
+ *   - 前台官方游戏报表 POST /api/User/GetUserGameReportList：用户2026-11-16
+ *     浏览器抓包提供，payload带 startDateTime/endDateTime(注意是"YYYY-MM-DD
+ *     HH:mm:ss"字符串格式，不是unix毫秒，跟本脚本其他接口的时间格式不同)，
+ *     响应 data 是数组，按 categoryType 汇总当天 betOrderCount/totalBet/
+ *     totalWin(categoryType=0对应categoryTypeCode="Electronic"，即SLOTS)；
+ *     用户确认"今天这个人在任一游戏投注都会记录在这里"——是独立于
+ *     GetUserOrderList之外的第三个官方汇总数据源，本脚本用它的"累计值之差"
+ *     得到每局的增量，再跟其余数据源交叉核对
+ *   - 前台账变流水 POST /api/User/GetUserFinancialList：用户2026-11-16浏览器
+ *     抓包提供(含完整响应示例，type有GameBet/GameTransIn/GameTransOut等，
+ *     每条记录amount单方向+backAmount操作后余额快照+remark游戏名)；本脚本
+ *     不对type字段的业务含义做任何猜测性归类，只用会计恒等式核对：本局新增
+ *     账变记录(按id去重diff)的amount之和，必须严格等于本局前台余额变化——
+ *     这是用户2026-11-16明确要求的核对逻辑，比"游戏盈亏=余额变化"更底层、
+ *     完全不依赖理解接口字段语义
+ *
+ * 安全/红线（CLAUDE.md）：本脚本只读 .env 取账号密码/Google密钥，不写不删 .env，
+ * 会员账号密码通过环境变量传入(不硬编码进文件)；只调只读查询/登录接口
+ * （GetUserDetail、GetBetRecordPageList、Home/Login、GetUserOrderList、
+ * RecoverSaasBalance、GetUserGameReportList、GetUserFinancialList），不涉及
+ * 任何转账/下注/改密码等操作；会员登录全程只做一次，避免反复顶掉用户自己的
+ * 浏览器会话。
+ *
  * 运行方式：
  *   仅后台核对：
  *     TENANT=3004 USER_ID=170913 node k6/playwrith/betVerifyInteractive.js
@@ -48,7 +99,8 @@
  *   自动轮询模式（额外提供POLL_INTERVAL_SEC=轮询间隔秒数；有真人在手机/浏览器
  *   里连续游玩，脚本不再等回车，自动识别新厂商切局，随时敲end收尾；基线和
  *   end收尾各做一次完整前后台核对，轮询期间暂停前台查询，不会顶掉你的登录）：
- *     $env:TENANT="3004"; $env:USER_ID="171806"; $env:POLL_INTERVAL_SEC="8";$env:MEMBER_ACCOUNT="8675025345"; $env:MEMBER_PASSWORD="qwer1234"; node betVerifyInteractive.js
+ *     $env:TENANT="3004"; $env:USER_ID="170975"; $env:POLL_INTERVAL_SEC="8"; \
+ *       $env:MEMBER_ACCOUNT="1426513530"; $env:MEMBER_PASSWORD="qwer1234"; node betVerifyInteractive.js
  */
 
 const crypto = require('crypto');
@@ -95,19 +147,19 @@ const TENANTS = {
   '3101': { admin: ENV_FILE['ENV_3101_BASE_ADMIN_URL'], desk: ENV_FILE['ENV_3101_BASE_DESK_URL'], user: ENV_FILE['ENV_3101_ADMIN_USERNAME'], code: ENV_FILE['ENV_3101_COUNTRY_CODE'] },
 };
 
-const TENANT = String(process.env.TENANT || process.env.TENANT_ID || '3004');
-const T = TENANTS[TENANT] || TENANTS['3004'];
-const ADMIN_URL = process.env.ADMIN_URL || T.admin;
-const DESK_URL = process.env.DESK_URL || T.desk;
+const TENANT     = String(process.env.TENANT || process.env.TENANT_ID || '3004');
+const T          = TENANTS[TENANT] || TENANTS['3004'];
+const ADMIN_URL  = process.env.ADMIN_URL || T.admin;
+const DESK_URL   = process.env.DESK_URL || T.desk;
 const ADMIN_USER = process.env.ADMIN_USER || T.user;
-const ADMIN_PWD = process.env.ADMIN_PWD || ENV_FILE[`ENV_${TENANT}_ADMIN_PASSWORD`] || '';
+const ADMIN_PWD  = process.env.ADMIN_PWD || ENV_FILE[`ENV_${TENANT}_ADMIN_PASSWORD`] || '';
 const COUNTRY_CODE = process.env.COUNTRY_CODE || T.code || '91';
-const LANG = process.env.LANG_CODE || 'zh';
-const USER_ID = process.env.USER_ID || '';
+const LANG       = process.env.LANG_CODE || 'zh';
+const USER_ID    = process.env.USER_ID || '';
 
 // 前台会员账号密码（可选）：两者都提供才开启"前后台双重核对"模式。手机号不带
 // 国家区号，脚本自动拼上 COUNTRY_CODE（跟登录表单"+91"那个分开显示的区号同理）。
-const MEMBER_ACCOUNT = process.env.MEMBER_ACCOUNT || '';
+const MEMBER_ACCOUNT  = process.env.MEMBER_ACCOUNT || '';
 const MEMBER_PASSWORD = process.env.MEMBER_PASSWORD || '';
 // WANT_DUAL_CHECK：用户是否提供了会员账号密码、真正想不想做前后台双重核对
 // (不受AUTO_POLL影响，是"意图"而不是"当前这一刻是否真的在查前台")。

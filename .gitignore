@@ -57,6 +57,10 @@ test-data/
 k6/tests/api/fbAd/state/
 k6/tests/api/activity/inviteTurntable/state/
 
+# ARUPI(卖单拆单)压测用的真实账号池/金额池(含真实手机号，不提交)；
+# 提交的只有 *.sample.ndjson / *.sample.txt 占位样例
+k6/tests/api/arupi/state/
+
 # 集团充提报表核对 / freeWeeklySuite 多商户造数的本地状态(含真实手机号/密码，不提交)
 # 2026-12-03发现groupRechargeWithdrawReport/state/下的3个ndjson文件此前漏了这条规则，
 # 已经被提交进了至少3个历史commit——这是真实账号密码泄露进git历史，补这条规则只能
@@ -140,10 +144,6 @@ k6/playwrith/游戏投注核对报告_*.md
 
 # 服务账号密钥，勿提交
 docs/serviceAccountKey.json
-
-# ARUPI(卖单拆单)压测用的真实账号池/金额池(含真实手机号，不提交)；
-# 提交的只有 *.sample.ndjson / *.sample.txt 占位样例
-k6/tests/api/arupi/state/
 
 # Keploy 录制产物：mocks.yaml 会原样包含后台登录密码/TOTP验证码/JWT等真实凭据明文，禁止提交
 /keploy.yml

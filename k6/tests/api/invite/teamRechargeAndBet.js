@@ -218,9 +218,7 @@ export function runTeamRechargeAndBet(targetUserId, adminData, options = {}) {
 
     // 步骤2: 批量查询账号（只查询被选中的用户）
     console.log(`\n📋 步骤2: 批量查询用户账号...`);
-    // 查用户账号(GetUserAccount)商户管理员账号没权限，必须走集团token
-    // （见 sixearn/multiThread/step3_action.js 同款注释）。
-    const userAccounts = batchGetUserAccounts(adminData.groupToken, selectedUserIds, delayMs, false);
+    const userAccounts = batchGetUserAccounts(adminData.token, selectedUserIds, delayMs, true);
 
     if (userAccounts.length === 0) {
         console.error(`❌ 未能获取任何用户账号`);
@@ -518,9 +516,7 @@ export function runTeamRechargeAndBetV2(targetUserId, adminData, options = {}) {
     // 步骤4: 批量查询账号（只查半活跃+活跃）
     console.log(`📋 步骤4: 批量查询用户账号...`);
     const rechargeUserIds = [...groups.rechargeOnly, ...groups.active];
-    // 查用户账号(GetUserAccount)商户管理员账号没权限，必须走集团token
-    // （见 sixearn/multiThread/step3_action.js 同款注释）。
-    const userAccounts = batchGetUserAccounts(adminData.groupToken, rechargeUserIds, delayMs, false);
+    const userAccounts = batchGetUserAccounts(adminData.token, rechargeUserIds, delayMs, true);
 
     if (userAccounts.length === 0) {
         console.error(`❌ 未能获取任何用户账号`);

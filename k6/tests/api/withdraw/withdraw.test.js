@@ -2,7 +2,7 @@
  * 提现流程逻辑 - 多租户 + 多账号多线程版本
  *
  * 单账号（原有用法）:
- *   k6p -e TENANT=3004 -e TARGET_USER=918408072291 withdraw.test.js
+ *   k6p -e TENANT=3004 -e TARGET_USER=917284065118 withdraw.test.js
  *
  * 多账号多线程（每个账号独立 VU 并发执行）:
  *   k6p -e TENANT=3004 -e TARGET_USERS=918516050194,915246024319 withdraw.test.js
@@ -22,7 +22,7 @@ import {
     withdrawApply
 } from './withdrawApi.js';
 import { runBackendWithdrawApproval } from './backendWithdrawApi.js';
-import { addAllWallets } from './addWalletApi.js';
+import { addAllWallets, addUserPix, addUserUpi } from './addWalletApi.js';
 import { tenantAdminLogin } from '../../../libs/http/tenantRequest.js';
 import { getEnvByTenantId } from '../../../config/envconfig.js';
 import { randInt as getRandomInt } from '../../../libs/common/index.js';
@@ -327,6 +327,15 @@ export function RunWithDrawCase(targetUser, tenantId, adminToken) {
     } else {
         console.log(`[${tag}][${vuLabel}] ✅ 所有钱包添加成功`);
     }
+
+    // 2.5 补充绑定PIX(手机号)/UPI两种后台方式(/api/Users/AddUserWallet)。
+    // 注意：UPI走这个后台接口是已知的"假成功"——会返回msgCode=0但不落库(见addWalletApi.js
+    // addFrontUpi函数顶部注释，2026-11-03实测确认)，真正生效要走前台接口addFrontUpi。这里仍按
+    // 用户明确要求走后台方式调用，不改用前台，调用结果仅代表"接口层面成功"，不代表真实落库。
+    console.log(`[${tag}][${vuLabel}] 正在补充绑定PIX(手机号)/UPI(后台方式)...`);
+    const pixAdded = addUserPix(adminToken, userId, true);
+    const upiAdded = addUserUpi(adminToken, userId, true);
+    console.log(`[${tag}][${vuLabel}] PIX绑定: ${pixAdded ? '✅' : '❌'}, UPI绑定: ${upiAdded ? '✅' : '❌'}(UPI走后台已知可能是假成功，不代表真实落库)`);
 
     sleep(1); // 等待钱包数据同步
 

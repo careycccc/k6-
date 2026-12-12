@@ -8,7 +8,7 @@
  *
  * 用法（管理员账密优先读 -e 参数，不传则读项目根目录 .env 的 ARUPI_ADMIN_USERNAME/
  * ARUPI_ADMIN_PASSWORD——这是真实凭据，不提交进代码库，改账密直接改 .env 即可）：
- *   k6 run adminBatchSell.test.js
+ *   k6 run k6/tests/api/arupi/adminTool/adminBatchSell.test.js
  *   k6 run -e ARUPI_ADMIN_USERNAME=xxx -e ARUPI_ADMIN_PASSWORD=xxx adminBatchSell.test.js
  *
  * 可选覆盖：

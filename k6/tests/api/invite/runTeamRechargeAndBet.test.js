@@ -1,8 +1,8 @@
 /**
- * 团队充值投注测试脚本
+ * 团队充值和投注测试脚本
  * 
  * 使用方法：
- * k6p -e TENANT_ID=3101 -e TARGET_UID=113788 runTeamRechargeAndBet.test.js
+ * k6p -e TENANT_ID=3006 -e TARGET_UID=110313 k6/tests/api/invite/runTeamRechargeAndBet.test.js
  * 
  * 环境变量：
  * - TENANT_ID: 租户ID（可选，默认3004）
@@ -11,7 +11,7 @@
  */
 
 // # 基本使用
-// k6p -e TENANT_ID=3004 -e TARGET_UID=171670 runTeamRechargeAndBet.test.js
+// k6p -e TENANT_ID=3101 -e TARGET_UID=112556 runTeamRechargeAndBet.test.js
 
 // # 自定义充值几率（70%）
 // k6p -e TENANT_ID=3004 -e TARGET_UID=139785 -e RECHARGE_CHANCE=0.9 runTeamRechargeAndBet.test.js
@@ -35,18 +35,14 @@ export function setup() {
         }
     }
 
-    const adminToken = AdminLogin(true, tenantId);
+    const adminToken = AdminLogin(true);
     if (!adminToken) {
         throw new Error('管理员登录失败');
     }
-    // 查用户账号(GetUserAccount)商户管理员账号没权限，必须走集团(见
-    // sixearn/multiThread/step3_action.js 同款注释)。未被集团覆盖的租户
-    // 会自动降级成商户token，不影响兼容性。
-    const groupToken = AdminLogin(false, tenantId);
 
     console.log('[Setup] ✅ 管理员登录成功\n');
 
-    return { token: adminToken, groupToken, tenantId: tenantId };
+    return { token: adminToken, tenantId: tenantId };
 }
 
 export const options = {

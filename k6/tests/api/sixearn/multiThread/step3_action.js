@@ -55,25 +55,20 @@ function withdrawForUser(adminToken, userId, userToken, enableApproval) {
 export function setup() {
     const tenantId = __ENV.TENANT_ID || '3006';
     const adminToken = AdminLogin(true, tenantId);
-    // 查用户账号(GetUserAccount)这类接口商户自己的管理员账号没权限(实测报
-    // No operation permission)，必须走集团——项目既定优先级，不是可选项。
-    // 该租户若未被 groupAdminConfig.js 的 COVERS_TENANT_IDS 覆盖，
-    // AdminLogin(false,...) 会自动降级成商户token，不影响兼容性。
-    const groupToken = AdminLogin(false, tenantId);
     const envConfig = getEnvByTenantId(tenantId);
 
     const rootId = parseInt(__ENV.ROOT_ID);
     console.log(`\n[Setup] 获取 ${__ENV.TEAM_NAME} 全树名单 (ROOT_ID: ${rootId}) ...`);
     const userIds = getAllRelatedUserIdsAuto(adminToken, rootId, tenantId);
     console.log(`[Setup] ${__ENV.TEAM_NAME} 共找到 ${userIds.length} 名成员`);
-
-    return { token: adminToken, groupToken, envConfig, userIds };
+    
+    return { token: adminToken, envConfig, userIds };
 }
 
 export default function (data) {
     const tenantId = __ENV.TENANT_ID || '3006';
     if (tenantId !== '3004') Object.assign(ENV_CONFIG, data.envConfig);
-    const adminData = { token: data.token, groupToken: data.groupToken, envConfig: data.envConfig };
+    const adminData = { token: data.token, envConfig: data.envConfig };
 
     const inactiveRate = parseFloat(__ENV.INACTIVE_RATE || '0');
     const rechargeOnlyRate = parseFloat(__ENV.RECHARGE_ONLY_RATE || '0');
@@ -128,7 +123,7 @@ export default function (data) {
     let wdOk = 0, wdSkip = 0, wdFail = 0; // 提现：成功 / 正常跳过(打码未清等) / 异常
     for (let j = 0; j < processIds.length; j += 50) {
         const batchIds = processIds.slice(j, j + 50);
-        const accounts = batchGetUserAccounts(adminData.groupToken, batchIds, 500, false);
+        const accounts = batchGetUserAccounts(adminData.token, batchIds, 500, true);
 
         const rechargeOnlySet = new Set(rechargeOnlyIds.map(String));
 

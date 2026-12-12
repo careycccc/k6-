@@ -27,7 +27,7 @@
  *   BD-A02/BD-B05（场景1：同设备号注册+登录，关联拉黑后同设备号应被拦）
  *
  * 运行方式：
- *   k6p -e TENANT_ID=3101 blacklistDeviceVerify.js
+ *   k6p -e TENANT_ID=3004 blacklistDeviceVerify.js
  * 整个脚本含7次≥60s的等待（接口生效延迟缓冲），预计总耗时10~15分钟，请不要中途打断。
  */
 import { sleep, check } from 'k6';

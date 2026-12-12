@@ -30,7 +30,7 @@ function unwrap(res) {
  */
 export function getCycleRewardConfig(data) {
     const api = '/api/RechargeCycleReward/GetConfig';
-    const res = sendRequest({}, api, cycleRewardTag, false, data.token);
+    const res = sendRequest({}, api, cycleRewardTag, false, data.token, !!data.forceTenant);
     const cfg = unwrap(res);
     const tiers = cfg && Array.isArray(cfg.tiers) ? cfg.tiers : null;
 
@@ -51,7 +51,7 @@ export function getCycleRewardConfig(data) {
  */
 export function getCycleRewardSettings(data) {
     const api = '/api/RechargeCycleReward/GetSettingKey';
-    const res = sendRequest({}, api, cycleRewardTag, false, data.token);
+    const res = sendRequest({}, api, cycleRewardTag, false, data.token, !!data.forceTenant);
     const d = unwrap(res);
 
     const sw = d && d.rechargeCycleRewardSwitch ? d.rechargeCycleRewardSwitch.value1 : null;
@@ -72,7 +72,7 @@ export function getCycleRewardSettings(data) {
  */
 export function getCycleRewardSwitchLog(data, settingKey) {
     const api = '/api/RechargeCycleReward/GetSwitchLog';
-    const res = sendRequest({ settingKey }, api, cycleRewardTag, false, data.token);
+    const res = sendRequest({ settingKey }, api, cycleRewardTag, false, data.token, !!data.forceTenant);
     const arr = unwrap(res);
     return Array.isArray(arr) ? arr : [];
 }
