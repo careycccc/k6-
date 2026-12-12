@@ -5,7 +5,7 @@
  * 使用方法：
  * k6p -e TENANT_ID=3004 -e TARGET_UID=165588 tests/api/agentL3/runAgentL3Validation.test.js
  
-   k6p -e TENANT_ID=3004 -e TARGET_UID=166119 runAgentL3Validation.test.js
+   k6p -e TENANT_ID=3004 -e TARGET_UID=171839 runAgentL3Validation.test.js
 
    # 更快(查询不限流可以放开):
    k6p -e TENANT_ID=3004 -e TARGET_UID=165641 -e QUERY_BATCH=50 -e QUERY_GAP=0.1 runAgentL3Validation.test.js

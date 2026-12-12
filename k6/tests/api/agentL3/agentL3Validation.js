@@ -184,6 +184,90 @@ function getBetData(data, userId, startTs, endTs) {
     return bets;
 }
 
+/**
+ * 解析 agentL3InviteBetLimitGame 配置（JSON 字符串），返回"有效邀请生效游戏"限定范围。
+ * 空值/"[]"/解析失败 均视为"全体游戏不限"，返回空数组。
+ * @returns {Array<{vendorCode: string, gameCode?: string[]}>}
+ */
+function parseInviteBetLimitGame(configData) {
+    const raw = configData && configData.agentL3InviteBetLimitGame && configData.agentL3InviteBetLimitGame.value1;
+    if (!raw) return [];
+    let arr;
+    try { arr = JSON.parse(raw); } catch (e) { return []; }
+    return Array.isArray(arr) ? arr : [];
+}
+
+/**
+ * 判定"有效邀请"是否达标，按 agentL3InviteConditionMode 动态切换：
+ * mode === '2' → 满足其一(充值 OR 投注)；否则(mode==='1'或未配置) → 同时满足(充值 AND 投注，老行为默认)。
+ */
+function checkInviteValid(recharge, betValidAmount, rechargeThreshold, betThreshold, conditionMode) {
+    if (conditionMode === '2') {
+        return (recharge >= rechargeThreshold) || (betValidAmount >= betThreshold);
+    }
+    return (recharge >= rechargeThreshold) && (betValidAmount >= betThreshold);
+}
+
+/**
+ * 按"有效邀请生效游戏"限定范围(gameLimit)查询投注有效金额汇总(只返回总额,不分类)。
+ * gameLimit 为空数组时返回 null(代表不限游戏，调用方应直接使用 getBetData 返回的全游戏 totalValidAmount)。
+ * 查询拆解方式照搬 agentL3/inviteCondition/api.js 里 buildBetQueries 已验证过的写法：
+ *   只有 vendorCode(无 gameCode)  → 查该厂商全部子游戏
+ *   vendorCode + gameCode         → 逐个子游戏查(限定具体游戏时不再按 categoryType 遍历)
+ */
+function getBetDataByGameLimit(data, userId, startTs, endTs, gameLimit) {
+    if (!gameLimit || gameLimit.length === 0) return null;
+
+    const queries = [];
+    for (const g of gameLimit) {
+        const codes = Array.isArray(g.gameCode) ? g.gameCode : [];
+        if (codes.length === 0) {
+            queries.push({ vendorCode: g.vendorCode });
+        } else {
+            codes.forEach((code) => queries.push({ vendorCode: g.vendorCode, gameCode: code }));
+        }
+    }
+
+    const api = '/api/ThirdGame/GetBetRecordPageList';
+    let totalBetAmount = 0;
+    let totalValidAmount = 0;
+
+    queries.forEach((q) => {
+        const payload = Object.assign({
+            queryTimeType: 'BetTime',
+            userId: userId,
+            beginTimeUnix: startTs,
+            endTimeUnix: endTs,
+            pageSize: 500,
+            sortField: 'BetTime'
+        }, q);
+        let result = sendQueryRequest(payload, api, agentL3Tag, false, data.token, true);
+        if (typeof result !== 'object') {
+            try { result = JSON.parse(result); } catch (e) { return; }
+        }
+
+        if (result && result.sum) {
+            totalBetAmount += parseFloat(result.sum.betAmountSum) || 0;
+            totalValidAmount += parseFloat(result.sum.validAmountSum) || 0;
+        } else if (result && result.list && result.list.length > 0) {
+            result.list.forEach((item) => {
+                totalValidAmount += (parseFloat(item.validAmount) || 0);
+                totalBetAmount += (parseFloat(item.betAmount) || 0);
+            });
+        }
+    });
+
+    return { totalBetAmount, totalValidAmount };
+}
+
+/**
+ * 综合 getBetData(全游戏) 与 getBetDataByGameLimit(限定游戏) 两次查询，
+ * 返回"有效邀请"判定真正应使用的有效投注金额：配置了限定游戏范围时用限定口径，否则用全游戏口径。
+ */
+function resolveInviteValidBet(fullBetData, limitedBetData) {
+    return limitedBetData ? limitedBetData.totalValidAmount : fullBetData.totalValidAmount;
+}
+
 // ============================================================
 // ============ API: 获取被邀请列表（支持翻页）================
 // ============================================================
@@ -324,8 +408,13 @@ export function runAgentL3Validation(data, targetUid) {
     const inviterReward = Number(configData.agentL3InviteRewardAmount.value1) || 0;
     const invitedReward = Number(configData.agentL3InvitedRewardAmount.value1) || 0;
     const inviteDayLimitCount = configData.agentL3InviteDayLimitCount ? (Number(configData.agentL3InviteDayLimitCount.value1) || 999999) : 999999;
+    // 有效邀请达标条件：mode 2=满足其一(OR)，否则(1/未配置)=同时满足(AND，老行为默认)
+    const inviteConditionMode = configData.agentL3InviteConditionMode ? String(configData.agentL3InviteConditionMode.value1) : '1';
+    // 有效邀请生效游戏范围：空数组=不限(全游戏)
+    const inviteBetLimitGame = parseInviteBetLimitGame(configData);
 
     console.log(`   ► 有效邀请门槛: 充值 >= ${validInviteRecharge}, 投注 >= ${validInviteBet}`);
+    console.log(`   ► 有效邀请达标条件: ${inviteConditionMode === '2' ? '满足其一(OR)' : '同时满足(AND)'}${inviteBetLimitGame.length ? ` | 生效游戏范围: ${JSON.stringify(inviteBetLimitGame)}` : ' | 不限游戏范围'}`);
     console.log(`   ► 每日有效邀请上限: ${inviteDayLimitCount === 999999 ? '无上限' : inviteDayLimitCount} 人`);
     console.log(`   ► 单人邀请奖金: 邀请人=${inviterReward}, 被邀请人=${invitedReward}`);
     console.log(`   ► 团队等级门槛共 ${rebateLevelRates.length} 档 | 任务奖励共 ${taskConfig.length} 档\n`);
@@ -365,9 +454,11 @@ export function runAgentL3Validation(data, targetUid) {
             // 是昨日注册的，检查是否达标有效邀请条件
             const selfYdRecharge = getRechargeAmount(data, rootId, timeRange.yesterday.startTs, timeRange.yesterday.endTs);
             const selfYdBet = getBetData(data, rootId, timeRange.yesterday.startTs, timeRange.yesterday.endTs);
-            let selfIsValidYd = (selfYdRecharge >= validInviteRecharge) && (selfYdBet.totalValidAmount >= validInviteBet);
+            const selfYdLimitedBet = getBetDataByGameLimit(data, rootId, timeRange.yesterday.startTs, timeRange.yesterday.endTs, inviteBetLimitGame);
+            const selfYdValidBet = resolveInviteValidBet(selfYdBet, selfYdLimitedBet);
+            let selfIsValidYd = checkInviteValid(selfYdRecharge, selfYdValidBet, validInviteRecharge, validInviteBet, inviteConditionMode);
             // 增加僵尸用户过滤
-            if (selfYdRecharge === 0 && selfYdBet.totalValidAmount === 0) {
+            if (selfYdRecharge === 0 && selfYdValidBet === 0) {
                 selfIsValidYd = false;
             }
             
@@ -382,12 +473,12 @@ export function runAgentL3Validation(data, targetUid) {
 
                 if (parentOkCount <= inviteTotalLimit) {
                     myInvitedReward = invitedReward;
-                    console.log(`   ✅ 满足被邀请条件 (昨日充值: ${selfYdRecharge}, 有效投注: ${selfYdBet.totalValidAmount.toFixed(2)}; 上级未超总上限)，被邀请奖金: ${myInvitedReward}`);
+                    console.log(`   ✅ 满足被邀请条件 (昨日充值: ${selfYdRecharge}, 有效投注: ${selfYdValidBet.toFixed(2)}; 上级未超总上限)，被邀请奖金: ${myInvitedReward}`);
                 } else {
                     console.log(`   ❌ 直属上级邀请成功奖励已达总上限 (${parentOkCount} > ${inviteTotalLimit})，无被邀请奖金`);
                 }
             } else {
-                console.log(`   ❌ 未满足被邀请的达标条件 (昨日充值: ${selfYdRecharge}, 有效投注: ${selfYdBet.totalValidAmount.toFixed(2)})，无被邀请奖金`);
+                console.log(`   ❌ 未满足被邀请的达标条件 (昨日充值: ${selfYdRecharge}, 有效投注: ${selfYdValidBet.toFixed(2)})，无被邀请奖金`);
             }
         }
     }
@@ -429,20 +520,26 @@ export function runAgentL3Validation(data, targetUid) {
         // 昨日
         const ydRecharge = getRechargeAmount(data, m.userId, timeRange.yesterday.startTs, timeRange.yesterday.endTs);
         const ydBet = getBetData(data, m.userId, timeRange.yesterday.startTs, timeRange.yesterday.endTs);
+        const ydLimitedBet = getBetDataByGameLimit(data, m.userId, timeRange.yesterday.startTs, timeRange.yesterday.endTs, inviteBetLimitGame);
+        const ydValidBet = resolveInviteValidBet(ydBet, ydLimitedBet);
         m.yesterday.recharge = ydRecharge;
         m.yesterday.bet = ydBet;
-        m.isValidYesterday = isRegYesterday && (ydRecharge >= validInviteRecharge) && (ydBet.totalValidAmount >= validInviteBet);
-        if (ydRecharge === 0 && ydBet.totalValidAmount === 0) {
+        m.yesterday.validBet = ydValidBet;
+        m.isValidYesterday = isRegYesterday && checkInviteValid(ydRecharge, ydValidBet, validInviteRecharge, validInviteBet, inviteConditionMode);
+        if (ydRecharge === 0 && ydValidBet === 0) {
             m.isValidYesterday = false;
         }
 
         // 今日
         const tdRecharge = getRechargeAmount(data, m.userId, timeRange.today.startTs, timeRange.today.endTs);
         const tdBet = getBetData(data, m.userId, timeRange.today.startTs, timeRange.today.endTs);
+        const tdLimitedBet = getBetDataByGameLimit(data, m.userId, timeRange.today.startTs, timeRange.today.endTs, inviteBetLimitGame);
+        const tdValidBet = resolveInviteValidBet(tdBet, tdLimitedBet);
         m.today.recharge = tdRecharge;
         m.today.bet = tdBet;
-        m.isValidToday = isRegToday && (tdRecharge >= validInviteRecharge) && (tdBet.totalValidAmount >= validInviteBet);
-        if (tdRecharge === 0 && tdBet.totalValidAmount === 0) {
+        m.today.validBet = tdValidBet;
+        m.isValidToday = isRegToday && checkInviteValid(tdRecharge, tdValidBet, validInviteRecharge, validInviteBet, inviteConditionMode);
+        if (tdRecharge === 0 && tdValidBet === 0) {
             m.isValidToday = false;
         }
     });
@@ -888,8 +985,13 @@ export function runAgentL3ValidationWithOriginalTeam(data, targetUid, originalL1
     const inviteDayLimitCount  = configData.agentL3InviteDayLimitCount
         ? (Number(configData.agentL3InviteDayLimitCount.value1) || 999999)
         : 999999;
+    // 有效邀请达标条件：mode 2=满足其一(OR)，否则(1/未配置)=同时满足(AND，老行为默认)
+    const inviteConditionMode  = configData.agentL3InviteConditionMode ? String(configData.agentL3InviteConditionMode.value1) : '1';
+    // 有效邀请生效游戏范围：空数组=不限(全游戏)
+    const inviteBetLimitGame   = parseInviteBetLimitGame(configData);
 
     console.log(`   ► 有效邀请门槛: 充值 >= ${validInviteRecharge}, 投注 >= ${validInviteBet}`);
+    console.log(`   ► 有效邀请达标条件: ${inviteConditionMode === '2' ? '满足其一(OR)' : '同时满足(AND)'}${inviteBetLimitGame.length ? ` | 生效游戏范围: ${JSON.stringify(inviteBetLimitGame)}` : ' | 不限游戏范围'}`);
     console.log(`   ► 每日有效邀请上限: ${inviteDayLimitCount === 999999 ? '无上限' : inviteDayLimitCount} 人`);
     console.log(`   ► 单人邀请奖金: 邀请人=${inviterReward}, 被邀请人=${invitedReward}\n`);
 
@@ -930,7 +1032,9 @@ export function runAgentL3ValidationWithOriginalTeam(data, targetUid, originalL1
         } else {
             const selfYdRecharge = getRechargeAmount(data, rootId, timeRange.yesterday.startTs, timeRange.yesterday.endTs);
             const selfYdBet = getBetData(data, rootId, timeRange.yesterday.startTs, timeRange.yesterday.endTs);
-            const selfIsValid = selfYdRecharge > 0 && selfYdRecharge >= validInviteRecharge && selfYdBet.totalValidAmount >= validInviteBet;
+            const selfYdLimitedBet = getBetDataByGameLimit(data, rootId, timeRange.yesterday.startTs, timeRange.yesterday.endTs, inviteBetLimitGame);
+            const selfYdValidBet = resolveInviteValidBet(selfYdBet, selfYdLimitedBet);
+            const selfIsValid = selfYdRecharge > 0 && checkInviteValid(selfYdRecharge, selfYdValidBet, validInviteRecharge, validInviteBet, inviteConditionMode);
             if (selfIsValid) {
                 myInvitedReward = invitedReward;
                 console.log(`   ✅ 满足被邀请条件，奖金: ${myInvitedReward}`);
@@ -965,15 +1069,21 @@ export function runAgentL3ValidationWithOriginalTeam(data, targetUid, originalL1
 
         const ydRecharge = getRechargeAmount(data, m.userId, timeRange.yesterday.startTs, timeRange.yesterday.endTs);
         const ydBet      = getBetData(data, m.userId, timeRange.yesterday.startTs, timeRange.yesterday.endTs);
+        const ydLimitedBet = getBetDataByGameLimit(data, m.userId, timeRange.yesterday.startTs, timeRange.yesterday.endTs, inviteBetLimitGame);
+        const ydValidBet = resolveInviteValidBet(ydBet, ydLimitedBet);
         m.yesterday.recharge = ydRecharge;
         m.yesterday.bet      = ydBet;
-        m.isValidYesterday   = isRegYesterday && ydRecharge > 0 && ydRecharge >= validInviteRecharge && ydBet.totalValidAmount >= validInviteBet;
+        m.yesterday.validBet = ydValidBet;
+        m.isValidYesterday   = isRegYesterday && ydRecharge > 0 && checkInviteValid(ydRecharge, ydValidBet, validInviteRecharge, validInviteBet, inviteConditionMode);
 
         const tdRecharge = getRechargeAmount(data, m.userId, timeRange.today.startTs, timeRange.today.endTs);
         const tdBet      = getBetData(data, m.userId, timeRange.today.startTs, timeRange.today.endTs);
+        const tdLimitedBet = getBetDataByGameLimit(data, m.userId, timeRange.today.startTs, timeRange.today.endTs, inviteBetLimitGame);
+        const tdValidBet = resolveInviteValidBet(tdBet, tdLimitedBet);
         m.today.recharge = tdRecharge;
         m.today.bet      = tdBet;
-        m.isValidToday   = isRegToday && tdRecharge > 0 && tdRecharge >= validInviteRecharge && tdBet.totalValidAmount >= validInviteBet;
+        m.today.validBet = tdValidBet;
+        m.isValidToday   = isRegToday && tdRecharge > 0 && checkInviteValid(tdRecharge, tdValidBet, validInviteRecharge, validInviteBet, inviteConditionMode);
     });
     console.log(`   ✅ 数据查询完毕\n`);
 
