@@ -1369,9 +1369,11 @@ function buildReportMarkdown(rounds, baseline, finalSnapshot, allAbnormalOrderDe
       // 前台。这种情况下直接拿baseline/finalSnapshot的feFinancial原始
       // 列表做一次"从头到尾"的整体diff，等价于把整个session当一个大局
       // 核对，口径跟①①逐局diff完全一致，只是不经过round累加这一步。
-      // 2026-11-24改用时间戳代替id差集，理由同逐局diff处的finNewRecords。
-      const baselineFeBalanceQueriedAt = baseline.feBalanceQueriedAt || 0;
-      const directFinNewRecords = finalSnapshot.feFinancial.filter((f) => Number(f.createTime || 0) > baselineFeBalanceQueriedAt);
+      // 2026-12-12改回id去重(取代2026-11-24一度改用的时间戳阈值方案)，理由
+      // 同逐局diff处的finNewRecords——见processOneRound里
+      // allSeenFeFinancialIds声明处的详细注释(171836账号实测确认的bug)。
+      const baselineFeFinancialIds = new Set((baseline.feFinancial || []).map((f) => f.id).filter(Boolean));
+      const directFinNewRecords = finalSnapshot.feFinancial.filter((f) => f.id && !baselineFeFinancialIds.has(f.id));
       totalFinNet = round2(directFinNewRecords.reduce((s, f) => s + parseFloat(f.amount || 0), 0));
       feActualDelta = round2(finalSnapshot.feBalance - baseline.feBalance);
       totalFinByType = {};
@@ -1632,6 +1634,21 @@ async function main() {
     (baseline.abnormalOrders || []).map((o) => [o.orderNo, { ...o, firstSeenRound: 0 }])
   );
 
+  // 2026-12-12新增(171836账号实测确认的bug修复)：全程(跨越所有局)累积的"曾经
+  // 被归入过某一局"的后台/前台账变流水记录id——取代原先按createTime阈值
+  // (> prevBalanceQueriedAt/prevFeBalanceQueriedAt)判断"本局新增"的方式。
+  // 时间戳阈值方案的问题：Financial/GetPageList这类账变流水接口存在写入/
+  // 索引延迟，如果某条记录在它真实产生的那一局查询时还没能被查到，下一局
+  // 再查到它时，由于它的createTime已经早于这一局开始时的"上一次查询时刻"
+  // 阈值，会被误判成"旧记录"而永久漏算——这正是2026-12-12发现的报告bug：
+  // 大量局显示"已记录0笔新增账变"，但那几局明明有真实投注，后台账变流水
+  // 口径因此比真实数据少了一大半（34条真实记录只统计到8条）。改用id去重后，
+  // 不管记录延迟几局才被查到，只要最终查到了、且id没在这个全局集合里出现
+  // 过，就会被正确计入"发现它的那一局"（不会丢，顶多归属局稍微滞后），
+  // 同时也不会重复计入（因为一旦id被归集，之后任何一局都不会把它当新增）。
+  const allSeenBackendFinancialIds = new Set((baseline.backendFinancial || []).map((f) => f.id).filter(Boolean));
+  const allSeenFeFinancialIds = new Set((baseline.feFinancial || []).map((f) => f.id).filter(Boolean));
+
   if (!BACKEND_AVAILABLE) {
     // 2026-11-26新增(用户明确要求)：仅前台核对模式下，前台是唯一数据源，
     // 中间任何一次查询都有顶号风险(查一次前台接口就可能触发token失效判断
@@ -1710,6 +1727,29 @@ async function main() {
       feTokenState.refreshed = false;
     }
 
+    // 2026-12-12新增(171836账号实测确认的真bug)：检测本次后台注单查询是否
+    // "退化"——GetBetRecordPageList偶发瞬时失败/网络抖动时，fetchTodayOrders
+    // 内部查询失败会直接break、返回不完整(甚至空)的订单列表，而不是抛异常
+    // 让这一局报错。如果这次刚好触发下面quiet的提前返回，会把这个退化的cur
+    // 整个赋给prevSnapshot，导致之前已经正确识别过的订单号在prevSnapshot里
+    // "被遗忘"——下一次查询恢复正常、重新查到这些订单时，由于它们不在
+    // (已经被污染的)prevOrderNos里，会被误判成"新增"，造成同一批订单被
+    // 重复计入投注/派奖合计。实测确认：29局报告里"投注合计/派奖合计"恰好
+    // 是真实账变流水口径的整整2倍，根因就是这个(局3~28各自正确diff出1笔，
+    // 中途某次quiet空转时查询退化污染了prevSnapshot，导致敲end收尾那一局
+    // 把这14笔订单全部重新diff了一遍)。检测方式：只要prevSnapshot.orders
+    // 里任何一个订单号这次查不到了，就认定本次查询不可信，把cur.orders强制
+    // 回退成prevSnapshot.orders(连带summary一起重算)，相当于"当这次查询
+    // 没发生过"，不会污染后续diff，也不会误报本局盈亏。
+    const curOrderNos = new Set(cur.orders.map((o) => o.orderNo));
+    const ordersRegressed = prevSnapshot.orders.some((o) => !curOrderNos.has(o.orderNo));
+    if (ordersRegressed) {
+      const missingCount = prevSnapshot.orders.filter((o) => !curOrderNos.has(o.orderNo)).length;
+      console.log(`[投注核对] ⚠️ 本次后台注单查询疑似不完整(上一次已确认的${prevSnapshot.orders.length}笔订单里，这次有${missingCount}笔查不到了，疑似GetBetRecordPageList瞬时失败/网络抖动)，保留上一次的订单基线不更新，避免下次把它们误判成新增重复计入`);
+      cur.orders = prevSnapshot.orders;
+      cur.summary = sumGroups(groupByGame(cur.orders));
+    }
+
     const prevOrderNos = new Set(prevSnapshot.orders.map((o) => o.orderNo));
     const newOrders = cur.orders.filter((o) => !prevOrderNos.has(o.orderNo));
     const balanceBefore = prevSnapshot.balance;
@@ -1742,14 +1782,21 @@ async function main() {
     // 后面的那一局把真实发生的充值误判成"差额"。账变流水(Financial/
     // GetPageList)是逐笔插入即查的明细表，没有这个延迟问题，比聚合字段更
     // 可信——跟下面"后台账变流水核对"复用同一份计算结果，不重复查询/重复算。
-    // 2026-11-24改用时间戳代替id差集：见snapshot()里balanceQueriedAt字段的
-    // 注释——用"createTime是否晚于上一次余额查询完成的那一刻"来判断"新增"，
-    // 不受baseline/上一局账变流水查询时序竞态("顺序await导致账变流水查询
-    // 比余额查询慢几秒，期间发生的真实资金变动被提前查到、却按id被误判成
-    // 非新增")的影响。兜底：老快照(若有)没有这个字段时退化成0，相当于把
-    // 全部记录都当成新增，比漏判更安全。
-    const prevBalanceQueriedAt = prevSnapshot.balanceQueriedAt || 0;
-    const backendFinNewRecords = (cur.backendFinancial || []).filter((f) => Number(f.createTime || 0) > prevBalanceQueriedAt);
+    // 2026-12-12改回id去重(用allSeenBackendFinancialIds，不是旧的prevSnapshot
+    // 快照差集，而是main()里声明的全程持久Set)，取代2026-11-24一度改用的
+    // "createTime是否晚于上一次余额查询完成的那一刻"方案。那次改造本身是为了
+    // 解决"顺序await导致账变流水查询比余额查询慢几秒，期间发生的真实资金变动
+    // 被提前查到、却按id被误判成非新增"——但它引入了一个更严重的反向bug：
+    // Financial/GetPageList存在写入/索引延迟，如果某条记录真实产生的那一局
+    // 查询时还没能被查到，下一局再查到它时，它的createTime已经早于那一局的
+    // prevBalanceQueriedAt阈值，会被永久性误判成"旧记录"而漏算，不会被任何
+    // 后续局重新捞回。2026-12-12(171836账号)实测确认：34条真实账变记录，
+    // 报告只统计到8条，GameTransIn/GameTransOut整整10条全部漏记——根因正是
+    // 这个。改用"全程持久id集合"后两个问题都不存在：记录延迟几局才被查到也
+    // 不会丢(只是归属局稍微滞后，好于永久漏记)，baseline已经见过的id会在
+    // main()初始化时预先塞进集合，也不会被误判成"新增"。
+    const backendFinNewRecords = (cur.backendFinancial || []).filter((f) => f.id && !allSeenBackendFinancialIds.has(f.id));
+    backendFinNewRecords.forEach((f) => allSeenBackendFinancialIds.add(f.id));
     const backendFinNetAmount = round2(backendFinNewRecords.reduce((s, f) => s + parseFloat(f.amount || 0), 0));
     const backendFinByType = {};
     for (const f of backendFinNewRecords) {
@@ -1965,9 +2012,12 @@ async function main() {
       // 判断——原始记录(finNewRecords/finNetAmount/finByType)仍然保留，
       // "资金流水口径"全程汇总要用
       if (prevSnapshot.feFinancial && cur.feFinancial) {
-        // 2026-11-24改用时间戳代替id差集，理由同后台backendFinNewRecords。
-        const prevFeBalanceQueriedAt = prevSnapshot.feBalanceQueriedAt || 0;
-        finNewRecords = cur.feFinancial.filter((f) => Number(f.createTime || 0) > prevFeBalanceQueriedAt);
+        // 2026-12-12改回id去重(用allSeenFeFinancialIds全程持久集合)，取代
+        // 2026-11-24一度改用的时间戳阈值方案，理由同后台backendFinNewRecords
+        // (见main()里allSeenBackendFinancialIds声明处的详细注释，171836账号
+        // 实测确认的bug)。
+        finNewRecords = cur.feFinancial.filter((f) => f.id && !allSeenFeFinancialIds.has(f.id));
+        finNewRecords.forEach((f) => allSeenFeFinancialIds.add(f.id));
         finNetAmount = round2(finNewRecords.reduce((s, f) => s + parseFloat(f.amount || 0), 0));
         for (const f of finNewRecords) {
           const t = f.type || '未知';

@@ -103,6 +103,36 @@ module.exports = [
             { key: 'WITHDRAW_AMOUNT', label: '提现金额(需与已有待审核订单金额匹配)', type: 'text', default: '500' },
         ],
     },
+    {
+        id: 'finance.withdrawSingleOrMulti',
+        menu: ['finance', 'withdrawSecurity'],
+        kind: 'seed',
+        title: '指定账号提现(单账号/多账号并发)',
+        description: '对指定账号(或留空随机生成新账号)走完整提现链路：注册/复用→绑定全部钱包类型(银行卡/USDT/电子钱包/PIX/UPI)→设提现密码→发起提现。填TARGET_USERS(逗号分隔)时每个账号独立VU并发执行，优先级高于TARGET_USER。',
+        scriptPath: `${WITHDRAW_DIR}/withdraw.test.js`,
+        params: [
+            { key: 'TENANT', label: '租户ID', type: 'select', required: true, default: '3004', options: TENANT_OPTS },
+            { key: 'TARGET_USER', label: '单账号(可选，留空且TARGET_USERS也留空则随机生成新账号)', type: 'text' },
+            { key: 'TARGET_USERS', label: '多账号批量(逗号分隔，每个账号独立VU并发，优先级高于TARGET_USER)', type: 'text' },
+            { key: 'IS_REGISTER', label: '是否注册新账号', type: 'select', default: 'false', options: ['false', 'true'] },
+            { key: 'ENABLE_BACKEND_APPROVAL', label: '是否自动后台审核', type: 'select', default: 'false', options: ['false', 'true'] },
+        ],
+    },
+    {
+        id: 'finance.batchWithdrawAuto',
+        menu: ['finance', 'withdrawSecurity'],
+        kind: 'seed',
+        title: '批量提现(自动扫描达标账号)',
+        description: '不需要预先知道账号——自动从后台分页扫描余额达标(>MIN_BALANCE)的用户凑够FETCH_COUNT个，对每个账号执行登录→(可选)充值top-up→绑卡→设密码→按WITHDRAW_COUNT_DIST概率分布的次数发起提现。',
+        scriptPath: `${WITHDRAW_DIR}/batchWithdraw.test.js`,
+        params: [
+            { key: 'TENANT_ID', label: '租户ID', type: 'select', required: true, default: '3004', options: TENANT_OPTS },
+            { key: 'FETCH_COUNT', label: '要凑够的达标账号数', type: 'text', default: '10' },
+            { key: 'MIN_BALANCE', label: '余额下限(大于此值才参与)', type: 'text', default: '2000' },
+            { key: 'SKIP_RECHARGE', label: '跳过充值(true=直接用已有余额提现)', type: 'select', default: 'false', options: ['false', 'true'] },
+            { key: 'WITHDRAW_COUNT_DIST', label: '提现次数分布(格式"次数:权重,..."，默认1次50%/2次17%/3次33%)', type: 'text', default: '1:50,2:17,3:33' },
+        ],
+    },
     // ------------------------- IFSC银行自动校验 ifsc -------------------------
     {
         id: 'finance.ifscAutoMatch',
