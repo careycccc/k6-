@@ -393,7 +393,10 @@ function runTransitionDay2(expectedActivityId, label) {
             logger.info(`${tag} 本次随机决定不领取(模拟真实用户达标也不点领取)`);
             continue;
         }
-        const receiveResult = receiveDailyCheckInReward(token, detail.activityId, detail.rewardDetail.rewardType);
+        // 2026-12-11教训：detail.rewardDetail.rewardType是活动配置的"奖励展示形态"
+        // 标记(0=现金/1=商品)，不是接口参数——接口固定传0才能成功，见
+        // legacyAndBasicFlowVerify3006.js同一天的修复记录(TESTCASES.md 10.11.13节)。
+        const receiveResult = receiveDailyCheckInReward(token, detail.activityId, 0);
         logger.info(`${tag} 领取结果: ${JSON.stringify(receiveResult)}`);
         check(receiveResult, { [`${tag} 领取应成功`]: (r) => r?.success === true || r?.msgCode === 0 });
 
