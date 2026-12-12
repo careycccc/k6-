@@ -99,8 +99,7 @@
  *   自动轮询模式（额外提供POLL_INTERVAL_SEC=轮询间隔秒数；有真人在手机/浏览器
  *   里连续游玩，脚本不再等回车，自动识别新厂商切局，随时敲end收尾；基线和
  *   end收尾各做一次完整前后台核对，轮询期间暂停前台查询，不会顶掉你的登录）：
- *     $env:TENANT="3004"; $env:USER_ID="170975"; $env:POLL_INTERVAL_SEC="8"; \
- *       $env:MEMBER_ACCOUNT="1426513530"; $env:MEMBER_PASSWORD="qwer1234"; node betVerifyInteractive.js
+ *     $env:TENANT="3004"; $env:USER_ID="171836"; $env:POLL_INTERVAL_SEC="8"; $env:MEMBER_ACCOUNT="7284065118"; $env:MEMBER_PASSWORD="qwer1234"; node betVerifyInteractive.js
  */
 
 const crypto = require('crypto');
@@ -147,19 +146,19 @@ const TENANTS = {
   '3101': { admin: ENV_FILE['ENV_3101_BASE_ADMIN_URL'], desk: ENV_FILE['ENV_3101_BASE_DESK_URL'], user: ENV_FILE['ENV_3101_ADMIN_USERNAME'], code: ENV_FILE['ENV_3101_COUNTRY_CODE'] },
 };
 
-const TENANT     = String(process.env.TENANT || process.env.TENANT_ID || '3004');
-const T          = TENANTS[TENANT] || TENANTS['3004'];
-const ADMIN_URL  = process.env.ADMIN_URL || T.admin;
-const DESK_URL   = process.env.DESK_URL || T.desk;
+const TENANT = String(process.env.TENANT || process.env.TENANT_ID || '3004');
+const T = TENANTS[TENANT] || TENANTS['3004'];
+const ADMIN_URL = process.env.ADMIN_URL || T.admin;
+const DESK_URL = process.env.DESK_URL || T.desk;
 const ADMIN_USER = process.env.ADMIN_USER || T.user;
-const ADMIN_PWD  = process.env.ADMIN_PWD || ENV_FILE[`ENV_${TENANT}_ADMIN_PASSWORD`] || '';
+const ADMIN_PWD = process.env.ADMIN_PWD || ENV_FILE[`ENV_${TENANT}_ADMIN_PASSWORD`] || '';
 const COUNTRY_CODE = process.env.COUNTRY_CODE || T.code || '91';
-const LANG       = process.env.LANG_CODE || 'zh';
-const USER_ID    = process.env.USER_ID || '';
+const LANG = process.env.LANG_CODE || 'zh';
+const USER_ID = process.env.USER_ID || '';
 
 // 前台会员账号密码（可选）：两者都提供才开启"前后台双重核对"模式。手机号不带
 // 国家区号，脚本自动拼上 COUNTRY_CODE（跟登录表单"+91"那个分开显示的区号同理）。
-const MEMBER_ACCOUNT  = process.env.MEMBER_ACCOUNT || '';
+const MEMBER_ACCOUNT = process.env.MEMBER_ACCOUNT || '';
 const MEMBER_PASSWORD = process.env.MEMBER_PASSWORD || '';
 // WANT_DUAL_CHECK：用户是否提供了会员账号密码、真正想不想做前后台双重核对
 // (不受AUTO_POLL影响，是"意图"而不是"当前这一刻是否真的在查前台")。
