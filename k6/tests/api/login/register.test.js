@@ -150,6 +150,99 @@ export function phoneRegisterByInvite(userName, inviteCode, data, password = 'qw
 }
 
 /**
+ * 手机号注册 - 前台总代注册方式，强制空 browserId（无验证码）
+ *
+ * 和 phoneRegister 的唯一区别：browserId 固定传空字符串 ''，不会像
+ * `browserOverride || generateCryptoRandomString(32)` 那样在收到空值时
+ * 自动 fallback 成随机值——这正是本函数存在的唯一原因：现有 phoneRegister/
+ * phoneRegisterByInvite 的 browserOverride 参数没有办法表达"真正的空指纹"，
+ * 传 '' 等价于不传。仅供"邀请转盘出款自动审核·浏览器指纹拒绝规则"(需求2142)
+ * 验证脚本使用，验证后端"指纹为空值时不计入同指纹关联判断"这条豁免规则，
+ * 不建议用于其它场景。deviceId 仍正常随机生成，不受影响。
+ * @param {string} userName - 手机号
+ * @param {object} data - setup 返回的数据对象（兼容保留，不再用 token）
+ * @param {string} password - 密码，默认为 'qwer1234'
+ * @param {string} inviteCode - 邀请码，默认为空字符串（前台总代注册时为空）
+ * @param {string} captchaId - 验证码ID，默认为 null
+ * @param {string} deviceOverride - 强制指定 deviceId（可选，不传则为空字符串）
+ * @returns {object} 返回包含 headers 和 data 的响应对象
+ */
+export function phoneRegisterEmptyFingerprint(userName, data, password = 'qwer1234', inviteCode = '', captchaId = null, deviceOverride = '') {
+    console.log(`[PhoneRegisterEmptyFP] ========== 开始手机号注册流程（强制空browserId）==========`);
+
+    const api = "/api/Home/Register";
+    const deviceId = deviceOverride || '';
+    const browserId = ''; // 强制空值，不走随机 fallback
+    const timeData = getTimeRandom();
+
+    const payload = {
+        loginType: "Mobile",
+        userName: userName,
+        password: password,
+        inviteCode: inviteCode,
+        code: "",
+        captchaId: captchaId,
+        deviceId: deviceId,
+        browserId: browserId,
+        packageName: "",
+        language: timeData.language,
+        random: timeData.random,
+        signature: "",
+        timestamp: timeData.timestamp
+    };
+
+    const httpResponse = httpClient.post(api, payload, {}, true);
+    return handleRegisterResponse(httpResponse, userName);
+}
+
+/**
+ * 手机号注册 - 邀请注册方式，强制空 browserId（无验证码）
+ * 和 phoneRegisterByInvite 的唯一区别同 phoneRegisterEmptyFingerprint，见其注释。
+ * @param {string} userName - 手机号
+ * @param {string} inviteCode - 邀请码（邀请注册必须提供）
+ * @param {object} data - setup 返回的数据对象（兼容保留，不再用 token）
+ * @param {string} password - 密码，默认为 'qwer1234'
+ * @param {string} turnstileToken - Turnstile 验证令牌，默认为空字符串
+ * @param {object} customUrls - 自定义URL配置（可选，用于多租户）
+ * @param {string} deviceOverride - 强制指定 deviceId（可选，不传则每次随机生成）
+ * @returns {object} 返回包含 headers 和 data 的响应对象
+ */
+export function phoneRegisterByInviteEmptyFingerprint(userName, inviteCode, data, password = 'qwer1234', turnstileToken = '', customUrls = null, deviceOverride = '') {
+    console.log(`[PhoneRegisterByInviteEmptyFP] ========== 开始手机号邀请注册流程（强制空browserId）==========`);
+
+    const customRegisterUrl = customUrls && customUrls.registerUrl ? customUrls.registerUrl : null;
+    const api = "/api/Home/Register";
+    const timeData = getTimeRandom();
+    const deviceId = deviceOverride || generateCryptoRandomString(16);
+    const browserId = ''; // 强制空值，不走随机 fallback
+
+    const payload = {
+        userName: userName,
+        inviteCode: inviteCode,
+        loginType: "Mobile",
+        turnstileToken: turnstileToken,
+        password: password,
+        code: "",
+        deviceId: deviceId,
+        browserId: browserId,
+        language: timeData.language,
+        random: timeData.random,
+        signature: '',
+        timestamp: timeData.timestamp
+    };
+
+    let httpResponse;
+    if (customRegisterUrl) {
+        const fullUrl = customRegisterUrl + api;
+        httpResponse = httpClient.post(api, payload, { fullUrl: fullUrl }, true);
+    } else {
+        httpResponse = httpClient.post(api, payload, {}, true);
+    }
+
+    return handleRegisterResponseWithToken(httpResponse, userName);
+}
+
+/**
  * 邮箱注册 - 前台总代注册方式（无验证码）
  * 对应 Golang 的 EmailRegisterApi
  * @param {string} email - 邮箱地址

@@ -54,7 +54,10 @@ export function setup() {
     }
 
     logger.info(`[AgentL3Test] ========== Setup 完成 ==========`);
-    return { token: adminToken, tenantId, targetUid };
+    // forceTenant:true 必须和上面 AdminLogin(true) 拿到的"商户自己登录"token类型保持
+    // 一致，否则 agentL3Api.js 里的查询函数会按默认路由又触发一次集团登录，商户token
+    // 打到集团域名，报 "Account type does not match the admin site"（2026-12-09 实测踩坑）。
+    return { token: adminToken, tenantId, targetUid, forceTenant: true };
 }
 
 export default function (data) {

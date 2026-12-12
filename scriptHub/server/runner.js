@@ -1,0 +1,338 @@
+/**
+ * k6 脚本执行引擎 —— spawn k6 子进程，解析输出，产出结构化结果。
+ *
+ * 设计依据（见设计方案 plan，已实测验证，不是猜的）：
+ *   - 不管加不加 --quiet，脚本里 console.log/logger.* 全部走 stderr（k6 自身用
+ *     logrus 固定写 stderr）；stdout 只有 banner/进度条/checks树/汇总表，
+ *     这里用 -q 直接抑制掉，反正用户不需要看过程。
+ *   - --summary-export=<file>.json 总是能拿到结构化 checks 树 + 全部内置指标
+ *     （含 avg/min/max/percentiles），不依赖脚本自己实现 handleSummary。
+ *   - logger.error() 产生的行里含 "[ERROR]" 字样，用正则识别。
+ *   - 项目里已有的 XxxRunner.js（如 retentionVerifyRunner.js）用
+ *     "##TAG## <base64json>" 标记行往外传业务结论，这里沿用同一套扫描逻辑，
+ *     但不要求脚本必须实现它——没有标记就退化成"stderr 最后几行"当兜底结论。
+ */
+
+const { spawn } = require('child_process');
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const crypto = require('crypto');
+const metrics = require('./metrics');
+
+const REPO_ROOT = path.resolve(__dirname, '..', '..');
+const RUNS_DIR = path.join(__dirname, '..', 'runs');
+const K6_BIN = process.env.K6_BIN || 'k6';
+
+const MARKER_RE = /##([A-Z0-9_]+)##\s+([A-Za-z0-9+/=]+)/;
+const ERROR_RE = /\[ERROR\]/;
+const TAIL_KEEP = 40;
+
+/**
+ * 把表单填写的参数值，转成子进程的命令行参数列表 + 额外环境变量。
+ * locked 类型的参数固定用注册表里的 value，不接受表单覆盖。
+ *
+ * 三种风格（由 scriptEntry.argStyle 决定，默认 'k6-env'）：
+ *   - 'k6-env'：k6 脚本自己用 `__ENV.XXX` 读参数，对应 `-e KEY=VAL`。
+ *   - 'node-flag'：项目里既有的 Node Runner 包装器（如 retentionVerifyRunner.js）
+ *     用 `k6/libs/node/args.js` 的 `parseArgs(process.argv)` 读参数，对应
+ *     `--key value`（没有 `-e` 前缀，key 也不是大写 ENV 名而是 param.key 原样）。
+ *   - 'node-env'：像 sixearn/multiThread/runner.js 这类纯 Node 调度器，顶层直接
+ *     读 `process.env.XXX`（README 里用 `$env:KEY=VAL; node runner.js` 这种写法），
+ *     不接受任何命令行参数——这里返回空 args + 一份 env 覆盖表，调用方 spawn 时
+ *     合并进子进程的 env。
+ *
+ * 返回 { args, env }：args 给命令行用，env 是要合并进子进程 process.env 的键值对
+ * （只有 'node-env' 风格会有内容，其余两种风格 env 始终是 {}）。
+ */
+function buildEnvArgs(scriptEntry, formValues) {
+    const argStyle = scriptEntry.argStyle || 'k6-env';
+    const args = [];
+    const env = {};
+    for (const p of scriptEntry.params) {
+        let val;
+        if (p.type === 'locked') {
+            val = p.value;
+        } else {
+            val = formValues && formValues[p.key] !== undefined && formValues[p.key] !== ''
+                ? formValues[p.key]
+                : p.default;
+        }
+        if (val === undefined || val === null || val === '') {
+            if (p.required) {
+                throw new Error(`参数 ${p.label || p.key}(${p.key}) 是必填项`);
+            }
+            continue;
+        }
+        if (argStyle === 'node-flag') {
+            args.push(`--${p.key}`, `${val}`);
+        } else if (argStyle === 'node-env') {
+            env[p.key] = `${val}`;
+        } else {
+            args.push('-e', `${p.key}=${val}`);
+        }
+    }
+    return { args, env };
+}
+
+/**
+ * 递归展开 k6 summary-export JSON 里的 group 树，拍平成 checks 列表。
+ */
+function flattenChecks(group, acc) {
+    if (!group) return acc;
+    if (group.checks) {
+        for (const name of Object.keys(group.checks)) {
+            const c = group.checks[name];
+            acc.push({
+                name: c.name || name,
+                path: c.path || name,
+                passes: c.passes || 0,
+                fails: c.fails || 0,
+            });
+        }
+    }
+    if (group.groups) {
+        for (const childName of Object.keys(group.groups)) {
+            flattenChecks(group.groups[childName], acc);
+        }
+    }
+    return acc;
+}
+
+function round(n, digits = 2) {
+    if (typeof n !== 'number' || Number.isNaN(n)) return n;
+    const f = Math.pow(10, digits);
+    return Math.round(n * f) / f;
+}
+
+/**
+ * 从 summary JSON 里挑几个关键内置指标，整理成好读的"k6汇总"。
+ */
+function extractK6Summary(summaryJson) {
+    const m = summaryJson.metrics || {};
+    const out = {};
+
+    // 只有真的发生过至少一次 check() 调用(passes+fails>0)才展示通过率——k6 的 checks
+    // 是内置 Rate 指标，脚本哪怕一次 check() 都没调用过，metrics.checks 这个对象依然
+    // 存在(passes:0 fails:0 value:0)，不加这个判断会把"没写断言"误显示成"0%全部失败"。
+    if (m.checks && ((m.checks.passes || 0) + (m.checks.fails || 0)) > 0) {
+        out.checksRate = round((m.checks.value || 0) * 100, 1);
+        out.checksPasses = m.checks.passes || 0;
+        out.checksFails = m.checks.fails || 0;
+    }
+    if (m.iterations) {
+        out.iterations = m.iterations.count;
+    }
+    if (m.iteration_duration) {
+        out.iterationDurationMs = round(m.iteration_duration.avg);
+    }
+    if (m.http_reqs) {
+        out.httpReqs = m.http_reqs.count;
+    }
+    if (m.http_req_failed) {
+        out.httpReqFailedRate = round((m.http_req_failed.value || 0) * 100, 2);
+    }
+    if (m.http_req_duration) {
+        const d = m.http_req_duration;
+        out.httpReqDuration = {
+            avg: round(d.avg), min: round(d.min), max: round(d.max),
+            p50: round(d.med), p90: round(d['p(90)']), p95: round(d['p(95)']), p99: round(d['p(99)']),
+        };
+    }
+    return out;
+}
+
+/**
+ * 读 k6 `--out json` 产出的 ndjson 文件（脚本已跑完，一次性读完整个文件即可，
+ * 不需要像 liveRunner.js 那样分窗口 tick），按接口(tags.name)聚合成"总请求数/
+ * Avg/P90/P95/P99/错误率"表格——和二期压测报告页用的是同一套 metrics.js 纯函数，
+ * 字段完全一致，前端可以直接复用 reportShared.js 的 renderAggregateTable 渲染。
+ * 文件不存在/为空/解析失败时返回空数组，不抛错（不能因为这张表生成失败就让整个
+ * 执行结果报错）。
+ */
+function buildApiTable(ndjsonFile, durationMs) {
+    let text;
+    try {
+        text = fs.readFileSync(ndjsonFile, 'utf-8');
+    } catch (e) {
+        return [];
+    }
+    const points = [];
+    for (const line of text.split('\n')) {
+        if (!line) continue;
+        let obj;
+        try {
+            obj = JSON.parse(line);
+        } catch (e) {
+            continue;
+        }
+        if (obj.type === 'Point' && obj.metric === 'http_req_duration') points.push(obj);
+    }
+    if (points.length === 0) return [];
+
+    const byApi = metrics.groupPointsByApi(points);
+    const totals = metrics.mergeRunningTotals({}, byApi);
+    const elapsedSeconds = Math.max(durationMs / 1000, 0.001);
+    return metrics.formatTotalsTable(totals, elapsedSeconds);
+}
+
+/**
+ * 执行一个注册表脚本条目。返回 Promise，resolve 时带完整结构化结果
+ * （不含任何过程日志行，只有结论性内容）。
+ */
+function runScript(scriptEntry, formValues) {
+    return new Promise((resolve, reject) => {
+        let envArgs, extraEnv;
+        try {
+            ({ args: envArgs, env: extraEnv } = buildEnvArgs(scriptEntry, formValues));
+        } catch (e) {
+            reject(e);
+            return;
+        }
+
+        const scriptAbsPath = path.join(REPO_ROOT, scriptEntry.scriptPath);
+        if (!fs.existsSync(scriptAbsPath)) {
+            reject(new Error(`脚本文件不存在: ${scriptEntry.scriptPath}`));
+            return;
+        }
+
+        const runId = crypto.randomUUID();
+        const execMode = scriptEntry.execMode || 'k6'; // 'k6' | 'node'
+        const isNodeRunner = execMode === 'node';
+
+        const summaryFile = path.join(os.tmpdir(), `scripthub-summary-${runId}.json`);
+        // 和二期 liveRunner.js 同款做法：加 --out json 拿到按请求的明细(含 tags.name)，
+        // 跑完一次性读完算"按接口聚合"表(不需要像 liveRunner 那样分窗口 tick，
+        // 脚本已经跑完了，没有"实时"的必要)。只有真走 k6 CLI 的脚本才有这份数据——
+        // Node Runner 包装器没有 k6 --out 这个概念，这类脚本不产出这张表，如实反映。
+        const ndjsonFile = path.join(os.tmpdir(), `scripthub-points-${runId}.ndjson`);
+        let bin, spawnArgs;
+        if (isNodeRunner) {
+            // Node Runner 包装器：自己 spawn k6、自己解析输出，这里只负责
+            // 把它当成一个普通 Node 子进程启动，不传 --summary-export(k6
+            // 才有这个 CLI 参数)，结论完全依赖它自己往 stdout/stderr 打的
+            // ##TAG## 标记行 + [ERROR] 行。
+            bin = process.execPath; // 当前 node 可执行文件路径
+            spawnArgs = [scriptAbsPath, ...envArgs];
+        } else {
+            bin = K6_BIN;
+            spawnArgs = [
+                'run', '-q',
+                '--out', `json=${ndjsonFile}`,
+                '--summary-export', summaryFile,
+                '--summary-trend-stats', 'avg,min,max,med,p(90),p(95),p(99)',
+                ...envArgs,
+                scriptAbsPath,
+            ];
+        }
+
+        const startedAt = Date.now();
+        const child = spawn(bin, spawnArgs, {
+            cwd: path.dirname(scriptAbsPath),
+            windowsHide: true,
+            env: { ...process.env, ...extraEnv },
+        });
+
+        const markers = [];
+        const errors = [];
+        const tail = [];
+
+        function handleLine(line) {
+            if (!line) return;
+            const markerMatch = line.match(MARKER_RE);
+            if (markerMatch) {
+                try {
+                    const decoded = JSON.parse(Buffer.from(markerMatch[2], 'base64').toString('utf-8'));
+                    markers.push({ tag: markerMatch[1], data: decoded });
+                } catch (e) {
+                    markers.push({ tag: markerMatch[1], raw: markerMatch[2], decodeError: e.message });
+                }
+            }
+            if (ERROR_RE.test(line)) {
+                errors.push(line);
+            }
+            tail.push(line);
+            if (tail.length > TAIL_KEEP) tail.shift();
+        }
+
+        function scanStream(stream) {
+            let buf = '';
+            stream.on('data', (chunk) => {
+                buf += chunk.toString();
+                let idx;
+                while ((idx = buf.indexOf('\n')) >= 0) {
+                    handleLine(buf.slice(0, idx).replace(/\r$/, ''));
+                    buf = buf.slice(idx + 1);
+                }
+            });
+            return () => buf; // 取当前残留的不完整尾行，收尾时再 flush 一次
+        }
+
+        const getStderrLeftover = scanStream(child.stderr);
+        // k6 脚本的 stdout 只有进度条/汇总表，不展示；Node Runner 的 stdout 是它
+        // 自己打印的业务内容(包括可能的 ##TAG## 标记行)，两种 execMode 都要扫。
+        const getStdoutLeftover = isNodeRunner ? scanStream(child.stdout) : (child.stdout.on('data', () => {}), () => '');
+
+        child.on('error', (err) => {
+            reject(new Error(`无法启动${isNodeRunner ? ' node' : ' k6'}（请确认已安装并在 PATH 中）: ${err.message}`));
+        });
+
+        child.on('close', (exitCode) => {
+            const leftoverErr = getStderrLeftover();
+            const leftoverOut = getStdoutLeftover();
+            if (leftoverErr) handleLine(leftoverErr);
+            if (leftoverOut) handleLine(leftoverOut);
+            const durationMs = Date.now() - startedAt;
+
+            let checks = [];
+            let k6Summary = {};
+            let apiTable = [];
+            let summaryReadError = null;
+            if (isNodeRunner) {
+                summaryReadError = 'Node Runner 包装器不产生 k6 --summary-export 文件，结论只来自上面的业务标记/错误行。';
+            } else {
+                try {
+                    const raw = fs.readFileSync(summaryFile, 'utf-8');
+                    const summaryJson = JSON.parse(raw);
+                    checks = flattenChecks(summaryJson.root_group, []);
+                    k6Summary = extractK6Summary(summaryJson);
+                } catch (e) {
+                    summaryReadError = e.message;
+                } finally {
+                    fs.unlink(summaryFile, () => {});
+                }
+
+                apiTable = buildApiTable(ndjsonFile, durationMs);
+                fs.unlink(ndjsonFile, () => {});
+            }
+
+            const result = {
+                runId,
+                scriptId: scriptEntry.id,
+                title: scriptEntry.title,
+                kind: scriptEntry.kind,
+                startedAt: new Date(startedAt).toISOString(),
+                durationMs,
+                exitCode,
+                checks,
+                k6Summary,
+                apiTable,
+                markers,
+                tailLines: tail,
+                errors,
+                summaryReadError,
+            };
+
+            try {
+                fs.mkdirSync(RUNS_DIR, { recursive: true });
+                fs.writeFileSync(path.join(RUNS_DIR, `${runId}.json`), JSON.stringify(result, null, 2));
+            } catch (e) {
+                // 落盘失败不影响本次返回结果，只是二期报告列表会少一条。
+            }
+
+            resolve(result);
+        });
+    });
+}
+
+module.exports = { runScript, buildEnvArgs, flattenChecks, extractK6Summary };

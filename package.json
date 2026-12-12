@@ -28,6 +28,7 @@
         "viz:open": "open http://localhost:3000",
         "viz:setup": "npm run viz:install && npm run viz:start",
         "viz:check-port": "lsof -ti:3000 || echo 'Port 3000 is available'",
+        "hub": "node scriptHub/server/index.js",
         "docker:up": "docker-compose up -d",
         "docker:down": "docker-compose down",
         "docker:logs": "docker-compose logs -f",

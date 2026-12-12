@@ -12,7 +12,10 @@ export const agentL3Tag = 'agentL3Api';
 export function GetConfig(data) {
     const api = '/api/AgentL3/GetConfig';
     const payload = {};
-    const res = sendRequest(payload, api, agentL3Tag, false, data.token);
+    // forceTenant 必须透传(跟 getInvitedListAllPages 保持一致)：上游用 AdminLogin(true)
+    // 拿到的是商户自己登录token，不传 forceTenant 会被默认路由又触发一次集团登录，
+    // 商户token打到集团域名报错（2026-12-09 实测踩坑，见 runAgentL3Validation.test.js）。
+    const res = sendRequest(payload, api, agentL3Tag, false, data.token, data.forceTenant === true);
     
     // sendRequest 返回的已经是解析后的 Object（即 response.json()）
     if (res) {
@@ -34,7 +37,10 @@ export function GetConfig(data) {
 export function GetListInviteTaskConfig(data) {
     const api = '/api/AgentL3/GetListInviteTaskConfig';
     const payload = {};
-    const res = sendRequest(payload, api, agentL3Tag, false, data.token);
+    // forceTenant 必须透传(跟 getInvitedListAllPages 保持一致)：上游用 AdminLogin(true)
+    // 拿到的是商户自己登录token，不传 forceTenant 会被默认路由又触发一次集团登录，
+    // 商户token打到集团域名报错（2026-12-09 实测踩坑，见 runAgentL3Validation.test.js）。
+    const res = sendRequest(payload, api, agentL3Tag, false, data.token, data.forceTenant === true);
     
     if (res) {
         if (res.msgCode !== undefined) {
@@ -55,7 +61,10 @@ export function GetListInviteTaskConfig(data) {
 export function GetListRebateLevelRate(data) {
     const api = '/api/AgentL3/GetListRebateLevelRate';
     const payload = {};
-    const res = sendRequest(payload, api, agentL3Tag, false, data.token);
+    // forceTenant 必须透传(跟 getInvitedListAllPages 保持一致)：上游用 AdminLogin(true)
+    // 拿到的是商户自己登录token，不传 forceTenant 会被默认路由又触发一次集团登录，
+    // 商户token打到集团域名报错（2026-12-09 实测踩坑，见 runAgentL3Validation.test.js）。
+    const res = sendRequest(payload, api, agentL3Tag, false, data.token, data.forceTenant === true);
     
     if (res) {
         if (res.msgCode !== undefined) {
