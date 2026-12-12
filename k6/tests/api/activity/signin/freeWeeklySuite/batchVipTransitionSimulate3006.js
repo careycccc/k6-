@@ -78,6 +78,8 @@ const PASSWORD = 'qwer1234';
 
 const ACTIVITY_100027 = 100027;
 const ACTIVITY_100028 = 100028;
+const ACTIVITY_100029 = 100029;
+const ACTIVITY_100030 = 100030;
 
 let savedAccounts = [];
 if (STAGE !== 'day1') {
@@ -405,6 +407,94 @@ function runTransitionDay2(expectedActivityId, label) {
     }
 }
 
+/**
+ * lowVip/highVip组day3：VIP继续变化(lowVip升到5/highVip降到10)，核对是否路由切换到
+ * 100029/100030。
+ *
+ * 2026-12-12重要澄清(TESTCASES.md 10.11.1节既有规则)：100027/100028是`activityType=2`
+ * (充值-自定义周期不连续)，100029/100030是`activityType=3`(免费+充值-按自然周)——这是
+ * **跨activityType**的切换，不是`vipSegmentInheritanceVerify3006.js`验证的"同类型内仅
+ * VIP段不同"那种场景。按10.10节已确认的既有规则"跨类型(新类型↔老类型)切换丢失进度不用
+ * 管"，**这条路径本来就不应该期望"继承"**——核心验证目标是"路由是否正确切换"+"确认新
+ * 活动是干净开始(不会错误带入老活动的进度)"，不是"是否继承"。脚本名字/注释历史上一度
+ * 把这条路径也描述成"验证继承"，是对需求理解的过度延伸，这里纠正为正确的断言方向。
+ */
+function runLowHighVipDay3(targetVip, targetActivityId, oldActivityId, label) {
+    const adminToken = groupAdminLogin(GROUP_ADMIN_TEST_WITHDRAW_SUPERVISOR);
+    if (!adminToken) return;
+    if (savedAccounts.length === 0) {
+        logger.error(`[${label}Day3] state/batchVipTransition3006.ndjson里没有找到group=${GROUP}的账号`);
+        return;
+    }
+
+    // 阶段1：批量发起VIP变更(lowVip走真实充值升级/highVip走锁定降级)，不在这里逐个等待
+    const tokens = {};
+    for (const acc of savedAccounts) {
+        const tag = `[${label}-${acc.userId}]`;
+        const token = loginByPasswordRetry(acc.account, acc.password);
+        if (!token) { logger.error(`${tag} 登录失败`); continue; }
+        tokens[acc.userId] = token;
+
+        const vip = getUserVipInfo(token);
+        logger.info(`${tag} 当前VIP=${vip?.level}(目标${targetVip})`);
+        if (vip?.level === targetVip) { logger.info(`${tag} VIP已经是${targetVip}，跳过变更`); continue; }
+
+        if (targetVip > (vip?.level || 0)) {
+            // lowVip：升级，走真实充值+打码量(ensureVipLevel会查真实配置)。2026-12-03既有
+            // 经验："VIP升级大约要等5分钟系统才会处理"——这里只发起，不在循环内等待。
+            // 2026-12-12教训(这次实跑真实踩坑)：漏传pinBelowLevel，导致4个账号充值/打码量
+            // 冲过头直接到VIP6(不是目标5)，这正是脚本文件头部注释反复强调的"必须精确把控
+            // VIP不能冲过头"那个坑——day1/day2调用ensureVipLevel时都有传pinBelowLevel，这里
+            // 漏了。必须传pinBelowLevel:targetVip+1，把充值/打码量卡在刚好够targetVip、但
+            // 不到下一级门槛的安全区间内。
+            const result = ensureVipLevel({
+                userToken: token, adminToken, userId: acc.userId, tenantId: TENANT_ID,
+                targetVipLevel: targetVip, pinBelowLevel: targetVip + 1, forceTenant: false
+            });
+            logger.info(`${tag} 已发起升级到VIP${targetVip}: success=${result?.success}`);
+        } else {
+            // highVip：降级，门槛过大，走锁定(2026-12-11确认"VIP锁定几乎立即生效"，不用等次日)。
+            // 已处于锁定状态(day1锁的11/12)不能直接再锁一次，必须先解锁再重锁，用lockVipSafely封装。
+            const ok = lockVipSafely(adminToken, acc.userId, targetVip);
+            logger.info(`${tag} 已发起锁定到VIP${targetVip}: ${ok}`);
+        }
+    }
+
+    // 阶段2：统一等待——lowVip真实升级用户之前经验要等5-10分钟，highVip锁定本身几乎立即生效，
+    // 但为了跟lowVip统一批次处理，一起等够，不按组拆分(避免"每个账号各自等"拖垮总耗时)。
+    logger.info(`[${label}Day3] 统一等待300秒，让VIP变更生效(lowVip真实升级需要时间，highVip锁定应该已经生效)`);
+    sleep(300);
+
+    // 阶段3：批量确认+核对
+    for (const acc of savedAccounts) {
+        const tag = `[${label}-${acc.userId}]`;
+        const token = tokens[acc.userId];
+        if (!token) continue;
+
+        let vip = getUserVipInfo(token);
+        if (vip?.level !== targetVip) {
+            logger.warn(`${tag} 等待300秒后VIP仍未变为${targetVip}(当前${vip?.level})，再等300秒重试一次`);
+            sleep(300);
+            vip = getUserVipInfo(token);
+        }
+        logger.info(`${tag} 最终VIP=${vip?.level}(目标${targetVip})`);
+        check(vip, { [`${tag} VIP应变为${targetVip}`]: (v) => v?.level === targetVip });
+        if (vip?.level !== targetVip) { logger.error(`${tag} VIP未能变化，跳过后续路由验证`); continue; }
+
+        const data = getWeeklyCheckInData(token);
+        logger.info(`${tag} GetWeeklyCheckInData: ${msgOf(data)}, activityId=${data?.data?.activityId}(预期${targetActivityId})`);
+        check(data, { [`${tag} 应路由到新活动${targetActivityId}`]: (d) => d.success === true && d?.data?.activityId === targetActivityId });
+
+        const signedDays = (data?.data?.days || []).filter((d) => d.isOnTimeSign === true || d.status === 2 || d.status === 3);
+        logger.info(`${tag} ⭐核心观察⭐ 新活动${targetActivityId}里已签天数=${JSON.stringify(signedDays.map((d) => d.dayIndex))}(预期应为空——跨activityType切换不继承，这是正确行为不是bug)`);
+        check(signedDays, { [`${tag} 跨类型切换后新活动应是干净开始(不继承老活动${oldActivityId}的签到进度，符合10.10节既有规则)`]: (d) => d.length === 0 });
+
+        const oldRecords = getDailyCheckInUserList(adminToken, acc.userId);
+        const oldActivityRecords = (oldRecords?.list || []).filter((r) => r.activityId === oldActivityId);
+        logger.info(`${tag} 老活动${oldActivityId}历史记录共${oldActivityRecords.length}条(确认历史记录本身没有丢失，只是没被带到新活动)`);
+    }
+}
+
 /** vip5Base组day2：VIP应仍是5，正常签到"今天"(day1已经签过那一天了，这是第二次) */
 function runVip5BaseDay2() {
     const adminToken = groupAdminLogin(GROUP_ADMIN_TEST_WITHDRAW_SUPERVISOR);
@@ -502,7 +592,9 @@ export default function () {
 
     if (STAGE === 'day3') {
         if (GROUP === 'vip5Base') runVip5BaseDay3();
-        else logger.error(`[BatchVipTransition] GROUP=${GROUP}的day3待明天实测100027/100028的getActivityInformationList返回结构后补充(老类型没有独立签到按钮，流程比新类型复杂，不能提前假设)`);
+        else if (GROUP === 'lowVip') runLowHighVipDay3(5, ACTIVITY_100029, ACTIVITY_100027, 'LowVip');
+        else if (GROUP === 'highVip') runLowHighVipDay3(10, ACTIVITY_100030, ACTIVITY_100028, 'HighVip');
+        else logger.error(`[BatchVipTransition] 未知GROUP=${GROUP}`);
         return;
     }
 
