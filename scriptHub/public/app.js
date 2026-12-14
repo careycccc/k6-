@@ -16,6 +16,15 @@ const testcaseDrawerEl = document.getElementById('testcaseDrawer');
 const testcaseDrawerTitleEl = document.getElementById('testcaseDrawerTitle');
 const testcaseDrawerBodyEl = document.getElementById('testcaseDrawerBody');
 const testcaseDrawerCloseEl = document.getElementById('testcaseDrawerClose');
+const logMaskEl = document.getElementById('logMask');
+const logDrawerEl = document.getElementById('logDrawer');
+const logDrawerTitleEl = document.getElementById('logDrawerTitle');
+const logDrawerBodyEl = document.getElementById('logDrawerBody');
+const logDrawerCloseEl = document.getElementById('logDrawerClose');
+
+// scriptId -> 最近一次执行结果，供"查看日志"抽屉按需取用(result-panel 每次
+// 执行都会被整个重绘，按钮点击时已经拿不到当时渲染用的闭包变量，所以单独存一份)。
+const lastResults = new Map();
 
 async function fetchJson(url, options) {
     const res = await fetch(url, options);
@@ -240,7 +249,10 @@ async function runScript(s) {
         }
         statusEl.textContent = `完成，耗时 ${(result.durationMs / 1000).toFixed(1)}s（退出码 ${result.exitCode}）`;
         resultEl.style.display = 'block';
+        lastResults.set(s.id, result);
         resultEl.innerHTML = renderResult(result);
+        const logBtn = resultEl.querySelector('[data-log-for]');
+        if (logBtn) logBtn.addEventListener('click', () => openLogDrawer(s.id, s.title));
     } catch (e) {
         statusEl.textContent = `执行失败：${e.message}`;
         resultEl.style.display = 'block';
@@ -315,18 +327,20 @@ function renderErrors(errors) {
 }
 
 function renderFallback(result) {
-    // 没有 markers、没有 checks 时的兜底：展示 stderr 最后几行，避免页面完全空白。
+    // 没有 markers、没有 checks 时的提示：原始日志不在这里直接展开了，改成点击
+    // "查看日志"按钮去抽屉里看，这里只留一句提示避免页面看起来空白。
     if ((result.checks && result.checks.length > 0) || (result.markers && result.markers.length > 0)) return '';
     if (!result.tailLines || result.tailLines.length === 0) return '';
-    return `
-    <div class="result-section">
-        <div class="fallback-note">该脚本没有产出结构化的 checks/业务标记，以下是日志最后几行兜底展示：</div>
-        <div class="marker-block">${result.tailLines.map(escapeHtml).join('\n')}</div>
-    </div>`;
+    return `<div class="fallback-note">该脚本没有产出结构化的 checks/业务标记，点击右上角"查看日志"看最后几行原始输出</div>`;
+}
+
+function renderLogButton(result) {
+    if (!result.tailLines || result.tailLines.length === 0) return '';
+    return `<button class="btn-view-log" data-log-for="${escapeHtml(result.scriptId)}">查看日志</button>`;
 }
 
 function renderResult(result) {
-    let html = `<div class="result-meta">运行ID ${escapeHtml(result.runId)} · 开始于 ${escapeHtml(result.startedAt)}</div>`;
+    let html = `<div class="result-meta">运行ID ${escapeHtml(result.runId)} · 开始于 ${escapeHtml(result.startedAt)}${renderLogButton(result)}</div>`;
     if (result.summaryReadError) {
         html += `<div class="fallback-note">未能读取 k6 汇总文件：${escapeHtml(result.summaryReadError)}</div>`;
     }
@@ -350,7 +364,33 @@ testcaseMaskEl.addEventListener('click', closeTestCasesDrawer);
 testcaseDrawerCloseEl.addEventListener('click', closeTestCasesDrawer);
 document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && testcaseDrawerEl.classList.contains('open')) closeTestCasesDrawer();
+    if (e.key === 'Escape' && logDrawerEl.classList.contains('open')) closeLogDrawer();
 });
+
+// ------------------------- 查看日志：右侧抽屉 -------------------------
+
+function closeLogDrawer() {
+    logMaskEl.classList.remove('open');
+    logDrawerEl.classList.remove('open');
+}
+
+function openLogDrawer(scriptId, scriptTitle) {
+    const result = lastResults.get(scriptId);
+    logDrawerTitleEl.textContent = `执行日志 · ${scriptTitle}`;
+    if (!result || !result.tailLines || result.tailLines.length === 0) {
+        logDrawerBodyEl.innerHTML = `<div class="tc-empty">没有日志输出</div>`;
+    } else {
+        logDrawerBodyEl.innerHTML = `
+            <div class="tc-source-path">运行ID ${escapeHtml(result.runId)} · 耗时 ${(result.durationMs / 1000).toFixed(1)}s · 退出码 ${result.exitCode} · 最后 ${result.tailLines.length} 行</div>
+            <div class="marker-block">${result.tailLines.map(escapeHtml).join('\n')}</div>
+        `;
+    }
+    logMaskEl.classList.add('open');
+    logDrawerEl.classList.add('open');
+}
+
+logMaskEl.addEventListener('click', closeLogDrawer);
+logDrawerCloseEl.addEventListener('click', closeLogDrawer);
 
 function renderTestCaseField(f) {
     return `
