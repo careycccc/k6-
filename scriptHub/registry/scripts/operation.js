@@ -170,6 +170,19 @@ module.exports = [
         ],
     },
     {
+        id: 'operation.firebaseSingleUserPush',
+        menu: ['operation', 'firebasePush'],
+        kind: 'seed',
+        title: 'Firebase指定会员推送',
+        description: '直接给一个会员userId(不用像"Firebase批量导入消息推送"那样先跑采集名单脚本生成1.txt)，按targetType=6(指定会员)后台发一条推送给这一个会员。',
+        scriptPath: `${FIREBASE_DIR}/firebaseSingleUserPush.test.js`,
+        params: [
+            { key: 'TENANT', label: '租户ID', type: 'select', required: true, default: '3004', options: TENANT_OPTS },
+            { key: 'USER_ID', label: '目标会员userId', type: 'text', required: true },
+            { key: 'REMARK', label: '后台备注(可选，不传自动生成)', type: 'text' },
+        ],
+    },
+    {
         id: 'operation.firebaseCollectTaggedUsers',
         menu: ['operation', 'firebasePush'],
         kind: 'seed',
