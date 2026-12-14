@@ -59,7 +59,10 @@ function renderLiveSkeleton(scriptId) {
     return `
     <div class="live-panel-head">
         <span class="live-status-line" data-live-status-for="${scriptId}">运行中…</span>
-        <button class="btn-stop-run" data-live-stop-for="${scriptId}">停止运行</button>
+        <span>
+            <button class="btn-view-log" data-log-for="${scriptId}">查看日志</button>
+            <button class="btn-stop-run" data-live-stop-for="${scriptId}">停止运行</button>
+        </span>
     </div>
     <div class="live-summary-strip" data-live-summary-for="${scriptId}"></div>
     <div class="live-api-card-grid" data-live-cards-for="${scriptId}"></div>
@@ -198,6 +201,8 @@ function liveStatusLabel(status) {
 function pollInlineRun(s, runId, resultEl, statusEl) {
     resultEl.style.display = 'block';
     resultEl.innerHTML = renderLiveSkeleton(s.id);
+    const liveLogBtn = resultEl.querySelector(`[data-log-for="${s.id}"]`);
+    if (liveLogBtn) liveLogBtn.addEventListener('click', () => openLogDrawer(s.id, s.title));
     const stopBtn = resultEl.querySelector(`[data-live-stop-for="${s.id}"]`);
     if (stopBtn) {
         stopBtn.addEventListener('click', async () => {
@@ -225,6 +230,9 @@ function pollInlineRun(s, runId, resultEl, statusEl) {
                 return;
             }
 
+            // 轮询到的每一轮都存一份，这样运行中点"查看日志"也能看到截至目前的内容，
+            // 不用非等脚本跑完不可——lastResults 本来就是给抽屉按需取用的那份缓存。
+            lastResults.set(s.id, run);
             statusEl.textContent = `${liveStatusLabel(run.status)}…（已运行 ${(run.elapsedMs / 1000).toFixed(1)}s）`;
             const liveStatusEl = resultEl.querySelector(`[data-live-status-for="${s.id}"]`);
             if (liveStatusEl) liveStatusEl.textContent = liveStatusLabel(run.status);
@@ -233,6 +241,10 @@ function pollInlineRun(s, runId, resultEl, statusEl) {
             updateLiveApiCards(s.id, run);
             const tableEl = resultEl.querySelector(`[data-live-table-for="${s.id}"]`);
             if (tableEl) tableEl.innerHTML = renderAggregateTable(run.apiTable);
+            // 抽屉这时候正开着、看的又是这个脚本的日志：跟着刷新，不用用户自己关了重开。
+            if (logDrawerEl.classList.contains('open') && logDrawerEl.dataset.openForScriptId === s.id) {
+                openLogDrawer(s.id, s.title);
+            }
 
             if (run.status === 'running' || run.status === 'stopping') {
                 setTimeout(tick, 3000);
@@ -583,7 +595,9 @@ function renderFallback(result) {
 }
 
 function renderLogButton(result) {
-    if (!result.tailLines || result.tailLines.length === 0) return '';
+    // 不再按"有没有日志行"决定要不要露出这个按钮——跑完的脚本理应随时能点，
+    // 哪怕这次真的一行 stderr 都没有，抽屉里也能看到"没有日志输出"这句话，
+    // 总比按钮时有时无让人以为是漏做了要好。
     return `<button class="btn-view-log" data-log-for="${escapeHtml(result.scriptId)}">查看日志</button>`;
 }
 
@@ -623,13 +637,18 @@ function closeLogDrawer() {
 }
 
 function openLogDrawer(scriptId, scriptTitle) {
+    logDrawerEl.dataset.openForScriptId = scriptId; // 供轮询中的脚本判断"抽屉现在开着，要不要跟着刷新"
     const result = lastResults.get(scriptId);
     logDrawerTitleEl.textContent = `执行日志 · ${scriptTitle}`;
-    if (!result || !result.tailLines || result.tailLines.length === 0) {
-        logDrawerBodyEl.innerHTML = `<div class="tc-empty">没有日志输出</div>`;
+    if (!result) {
+        logDrawerBodyEl.innerHTML = `<div class="tc-empty">还没有可看的日志</div>`;
+    } else if (!result.tailLines || result.tailLines.length === 0) {
+        logDrawerBodyEl.innerHTML = `<div class="tc-empty">目前没有日志输出${result.exitCode === null ? '(脚本还在跑，之后可能会有)' : ''}</div>`;
     } else {
+        // 跑完之前 exitCode 还是 null，这时候显示"运行中"而不是字面的"退出码 null"。
+        const exitLabel = result.exitCode === null ? '运行中' : `退出码 ${result.exitCode}`;
         logDrawerBodyEl.innerHTML = `
-            <div class="tc-source-path">运行ID ${escapeHtml(result.runId)} · 耗时 ${(result.durationMs / 1000).toFixed(1)}s · 退出码 ${result.exitCode} · 最后 ${result.tailLines.length} 行</div>
+            <div class="tc-source-path">运行ID ${escapeHtml(result.runId)} · 耗时 ${(result.durationMs / 1000).toFixed(1)}s · ${exitLabel} · 最后 ${result.tailLines.length} 行</div>
             <div class="marker-block">${result.tailLines.map(escapeHtml).join('\n')}</div>
         `;
     }
