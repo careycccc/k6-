@@ -265,9 +265,22 @@ body {
    比 report.html 那个全页图表网格矮小紧凑，配合卡片本身的尺寸) ---- */
 .live-panel-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
 .live-status-line { font-size: 13px; color: var(--text-2); }
-.live-chart-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 12px; }
-.live-chart-box { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 6px; }
-.live-chart { width: 100%; height: 160px; }
+
+/* ---- 接口卡片墙(small multiples)：代替"一张大图堆几十条线"，每个接口一张
+   小卡片(数值+迷你趋势线)，按业务流程里第一次出现的顺序排列 ---- */
+.live-summary-strip { display: flex; flex-wrap: wrap; gap: 18px; margin-bottom: 12px; padding: 10px 14px; background: var(--panel); border: 1px solid var(--border); border-radius: 6px; }
+.live-summary-item { min-width: 90px; }
+.live-summary-label { font-size: 11px; color: var(--text-2); }
+.live-summary-value { font-size: 16px; font-weight: 600; color: var(--text-1); margin-top: 2px; }
+
+.live-api-card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; margin-bottom: 14px; }
+.live-api-card { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; }
+.live-api-card-name { font-size: 12px; font-weight: 600; color: var(--text-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 4px; }
+.live-api-card-chart { width: 100%; height: 48px; }
+.live-api-card-stats { display: flex; justify-content: space-between; font-size: 11px; color: var(--text-2); margin-top: 4px; }
+.live-api-card-stats b { color: var(--text-1); font-weight: 600; }
+.live-api-card-stats [data-f="errBadge"].bad { color: var(--danger); }
+.live-api-card-stats [data-f="errBadge"].bad b { color: var(--danger); }
 
 /* ---- 查看用例：右侧抽屉(从右往左滑入，关闭时滑回右侧) ---- */
 .btn-view-testcases {

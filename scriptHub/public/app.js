@@ -26,27 +26,33 @@ const logDrawerCloseEl = document.getElementById('logDrawerClose');
 // 执行都会被整个重绘，按钮点击时已经拿不到当时渲染用的闭包变量，所以单独存一份)。
 const lastResults = new Map();
 
-// ------------------------- liveMetrics 脚本：内联实时曲线 -------------------------
-// 开了 liveMetrics 开关的脚本(目前只有 ARUPI 后台批量造卖单)跑的时候不等
-// 整个脚本跑完，而是每 3 秒轮询一次 /api/runs/:id/live，在原卡片内联展示
-// 一组精简版曲线(只挑 QPS + 平均响应时间两张，不是 report.html 那种 8 张全量
-// 网格——卡片空间有限，且这类脚本请求量通常不大，8 张近乎重复的百分位曲线
-// 挤在小卡片里意义不大)，跑完后切回和同步执行完全一样的结构化结果渲染。
-const LIVE_CHART_SPECS = [
-    { key: 'rps', title: 'QPS(每秒请求数)', unit: '次/s' },
-    { key: 'avg', title: '平均响应时间', unit: 'ms' },
-];
-// scriptId -> {rps: echartsInstance, avg: echartsInstance}，跑完/下一次跑之前要 dispose 掉，
-// 不然同一个卡片反复执行会在同一块 DOM 上堆出一堆不会自动回收的 echarts 实例。
-const liveChartInstances = new Map();
+// ------------------------- liveMetrics 脚本：内联实时性能面板 -------------------------
+// 开了 liveMetrics 开关的脚本(目前只有 ARUPI 后台批量造卖单)跑的时候不等整个
+// 脚本跑完，而是每 3 秒轮询一次 /api/runs/:id/live，在原卡片内联展示实时性能，
+// 跑完后切回和同步执行完全一样的结构化结果渲染。
+//
+// ⭐这类"业务性"脚本和 report.html 服务的经典单接口压测不一样——一次业务流程
+// 往往串联几十个不同接口(登录/注册/充值/下注/提现……)。如果照搬 report.html
+// 那种"一张大图、每个接口一条线"的画法，几十条线叠一起会变成认不出谁是谁的
+// 乱麻(2026-12-14 用户看完"多团队全随机返佣"25个接口的汇总表后提出的具体
+// 疑虑)。改用"每个接口一张小卡片"(数值 + 迷你趋势线 sparkline)的小倍数
+// (small multiples)布局：卡片按接口在这次业务流程里**第一次出现的先后顺序**
+// 从左到右/从上到下排开，不强行按请求量/错误率重新排序——这样卡片墙天然对应
+// 业务流程本身推进的顺序，边看边像是在看这个流程实际走到哪一步，比强行排序
+// 更贴合"业务性"这个特点。顶部再加一条总览数字条(总接口数/总请求数/总QPS/
+// 总错误率/已运行时长)，满足"先看全局，再看单个接口"的习惯。
+const liveApiCardOrder = new Map(); // scriptId -> Map(apiName -> 该接口第一次出现时分到的稳定卡片序号)
+const liveChartInstances = new Map(); // scriptId -> Map(apiName -> echarts实例)
 
 function disposeLiveCharts(scriptId) {
     const insts = liveChartInstances.get(scriptId);
-    if (!insts) return;
-    for (const key of Object.keys(insts)) {
-        try { insts[key].dispose(); } catch (e) { /* 已经被卸载就忽略 */ }
+    if (insts) {
+        for (const inst of insts.values()) {
+            try { inst.dispose(); } catch (e) { /* 已经被卸载就忽略 */ }
+        }
     }
     liveChartInstances.delete(scriptId);
+    liveApiCardOrder.delete(scriptId);
 }
 
 function renderLiveSkeleton(scriptId) {
@@ -55,24 +61,109 @@ function renderLiveSkeleton(scriptId) {
         <span class="live-status-line" data-live-status-for="${scriptId}">运行中…</span>
         <button class="btn-stop-run" data-live-stop-for="${scriptId}">停止运行</button>
     </div>
-    <div class="live-chart-grid">
-        ${LIVE_CHART_SPECS.map((c) => `<div class="live-chart-box"><div class="live-chart" id="live-chart-${c.key}-${scriptId}"></div></div>`).join('')}
-    </div>
-    <div class="result-section"><h4>按接口汇总(实时累计)</h4><div data-live-table-for="${scriptId}"></div></div>`;
+    <div class="live-summary-strip" data-live-summary-for="${scriptId}"></div>
+    <div class="live-api-card-grid" data-live-cards-for="${scriptId}"></div>
+    <div class="result-section"><h4>按接口汇总(实时累计，精确数值)</h4><div data-live-table-for="${scriptId}"></div></div>`;
 }
 
-function updateLiveCharts(scriptId, run) {
-    let insts = liveChartInstances.get(scriptId);
-    if (!insts) {
-        insts = {};
-        liveChartInstances.set(scriptId, insts);
+/** 迷你趋势线用的极简 echarts 配置——不要坐标轴/图例/提示框，只留一条平滑面积线，
+ * 卡片够小的时候任何多余的图表元素都是噪音，只留"形状"本身就够传达趋势。 */
+function buildSparklineOption(points) {
+    return {
+        grid: { left: 2, right: 2, top: 4, bottom: 2 },
+        xAxis: { type: 'category', show: false, data: points.map((_, i) => i) },
+        yAxis: { type: 'value', show: false },
+        tooltip: { show: false },
+        series: [{
+            type: 'line',
+            data: points.map((p) => p.v),
+            showSymbol: false,
+            smooth: true,
+            lineStyle: { width: 2, color: '#2f7bdb' },
+            areaStyle: { color: '#2f7bdb', opacity: 0.12 },
+        }],
+    };
+}
+
+function renderLiveSummary(run) {
+    const rows = run.apiTable || [];
+    const totalReq = rows.reduce((n, r) => n + r.totalRequestNum, 0);
+    const totalErr = rows.reduce((n, r) => n + Math.round((r.totalRequestNum * r.errorRate) / 100), 0);
+    const totalRps = rows.reduce((n, r) => n + r.rps, 0);
+    const errorRate = totalReq > 0 ? Math.round((totalErr / totalReq) * 10000) / 100 : 0;
+    const items = [
+        ['已覆盖接口数', rows.length],
+        ['总请求数', totalReq],
+        ['当前总QPS', totalRps.toFixed(2)],
+        ['总错误率', `${errorRate}%`],
+        ['已运行', `${(run.elapsedMs / 1000).toFixed(1)}s`],
+    ];
+    return items.map(([label, value]) => `
+        <div class="live-summary-item"><div class="live-summary-label">${escapeHtml(label)}</div><div class="live-summary-value">${escapeHtml(value)}</div></div>`).join('');
+}
+
+/**
+ * 增量更新"接口卡片墙"：新出现的接口追加一张新卡片(不重排已有卡片，见上面
+ * 大段注释)，已有的接口只更新数字和迷你趋势线，不整体重绘——不然每 3 秒都要
+ * 重新 init 所有 echarts 实例，又费性能又会让已经在看的卡片白屏闪一下。
+ */
+/**
+ * 卡片上只留路径/接口名，不展示域名——一堆卡片里每张都重复一遍域名纯属噪音，
+ * 域名/查询串这些精确信息还在卡片的 title 属性(悬浮可看)和下面的汇总表里，
+ * 没有丢失，只是卡片这个"扫一眼"的展示层级不需要它。非 URL 形式的名字
+ * (如 GetFrontUserInfo_request 这种内部标记名)本来就没有域名，原样返回。
+ */
+function shortApiName(apiName) {
+    if (!/^https?:\/\//i.test(apiName)) return apiName;
+    try {
+        const u = new URL(apiName);
+        return u.pathname + u.search;
+    } catch (e) {
+        return apiName;
     }
-    for (const spec of LIVE_CHART_SPECS) {
-        const el = document.getElementById(`live-chart-${spec.key}-${scriptId}`);
-        if (!el) continue; // 面板已经被切换成最终结果，DOM 不在了，跳过这一轮
-        if (!insts[spec.key]) insts[spec.key] = echarts.init(el);
-        const seriesList = toSeriesList((run.charts && run.charts[spec.key]) || {});
-        insts[spec.key].setOption(buildChartOption(spec.title, seriesList, spec.unit));
+}
+
+function updateLiveApiCards(scriptId, run) {
+    const gridEl = document.querySelector(`[data-live-cards-for="${scriptId}"]`);
+    if (!gridEl) return; // 面板已经切成最终结果，DOM 不在了，跳过这一轮
+
+    let order = liveApiCardOrder.get(scriptId);
+    if (!order) { order = new Map(); liveApiCardOrder.set(scriptId, order); }
+    let insts = liveChartInstances.get(scriptId);
+    if (!insts) { insts = new Map(); liveChartInstances.set(scriptId, insts); }
+
+    for (const row of run.apiTable || []) {
+        const apiName = row.apiName;
+        if (!order.has(apiName)) {
+            const cardId = order.size;
+            order.set(apiName, cardId);
+            const card = document.createElement('div');
+            card.className = 'live-api-card';
+            card.dataset.apiCardId = String(cardId);
+            card.innerHTML = `
+                <div class="live-api-card-name" title="${escapeHtml(apiName)}">${escapeHtml(shortApiName(apiName))}</div>
+                <div class="live-api-card-chart" id="live-api-chart-${escapeHtml(scriptId)}-${cardId}"></div>
+                <div class="live-api-card-stats">
+                    <span>QPS <b data-f="rps"></b></span>
+                    <span>Avg <b data-f="avg"></b>ms</span>
+                    <span data-f="errBadge">错误率 <b data-f="err"></b>%</span>
+                </div>`;
+            gridEl.appendChild(card);
+        }
+        const cardId = order.get(apiName);
+        const card = gridEl.querySelector(`[data-api-card-id="${cardId}"]`);
+        if (!card) continue;
+        card.querySelector('[data-f="rps"]').textContent = row.rps;
+        card.querySelector('[data-f="avg"]').textContent = row.avgRequestTime;
+        card.querySelector('[data-f="err"]').textContent = row.errorRate;
+        card.querySelector('[data-f="errBadge"]').classList.toggle('bad', row.errorRate > 0);
+
+        const chartEl = document.getElementById(`live-api-chart-${scriptId}-${cardId}`);
+        if (chartEl) {
+            if (!insts.has(apiName)) insts.set(apiName, echarts.init(chartEl));
+            const points = (run.charts && run.charts.avg && run.charts.avg[apiName]) || [];
+            insts.get(apiName).setOption(buildSparklineOption(points));
+        }
     }
 }
 
@@ -119,7 +210,9 @@ function pollInlineRun(s, runId, resultEl, statusEl) {
             statusEl.textContent = `${liveStatusLabel(run.status)}…（已运行 ${(run.elapsedMs / 1000).toFixed(1)}s）`;
             const liveStatusEl = resultEl.querySelector(`[data-live-status-for="${s.id}"]`);
             if (liveStatusEl) liveStatusEl.textContent = liveStatusLabel(run.status);
-            updateLiveCharts(s.id, run);
+            const summaryEl = resultEl.querySelector(`[data-live-summary-for="${s.id}"]`);
+            if (summaryEl) summaryEl.innerHTML = renderLiveSummary(run);
+            updateLiveApiCards(s.id, run);
             const tableEl = resultEl.querySelector(`[data-live-table-for="${s.id}"]`);
             if (tableEl) tableEl.innerHTML = renderAggregateTable(run.apiTable);
 
