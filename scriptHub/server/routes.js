@@ -190,11 +190,13 @@ async function handleRequest(req, res) {
                 return;
             }
             try {
-                if (entry.kind === 'load' || entry.liveMetrics === true) {
+                if (liveRunner.usesLiveEngine(entry)) {
                     // 压测类(kind==='load')：不等待完成，立刻返回 runId，前端跳到 report.html 轮询。
-                    // liveMetrics===true 的其它 kind：同样不等待完成，但前端不跳页，留在原卡片
-                    // 内联轮询展示(见 app.js 的 pollInlineRun)——kind 如实带真实值，只多一个
-                    // async:true 告诉前端"这是异步启动响应，不是最终结果"，不要按 kind 分支。
+                    // 其它走这条引擎的 kind(默认覆盖 create/seed 这两类业务接口脚本，判定逻辑
+                    // 统一收在 liveRunner.usesLiveEngine 里，不在每个脚本条目上手动登记)：
+                    // 同样不等待完成，但前端不跳页，留在原卡片内联轮询展示(见 app.js 的
+                    // pollInlineRun)——kind 如实带真实值，只多一个 async:true 告诉前端"这是
+                    // 异步启动响应，不是最终结果"，不要按 kind 分支。
                     const started = liveRunner.startLoadRun(entry, body.params || {});
                     sendJson(res, 200, { result: { kind: entry.kind, async: true, ...started } });
                 } else {

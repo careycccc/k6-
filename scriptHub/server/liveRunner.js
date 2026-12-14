@@ -14,13 +14,17 @@
  *     raw-k6-output.ndjson  k6 --out json 的原始流式输出(留底，供以后重新计算用)
  *     summary.json          k6 --summary-export 的原始内容
  *
- * ⭐2026-12-14 扩展：不再只服务 kind==='load'。注册表条目只要显式声明
- * `liveMetrics: true`(目前只给 arupi.adminBatchSell 开了这个开关，不是默认
- * 全量打开——大多数 create/seed/verify 脚本跑得很快或请求量很小，强行接这套
- * "边跑边看曲线"的机制没有实际意义)，/run 就会走这条异步路径而不是 runner.js
- * 的同步执行。kind 现在如实存 scriptEntry.kind(不再硬编码 'load')，
- * report.html/runs.html 原有"只有 kind==='load' 才能看报告/勾选对比"的判断
- * 不用动——它们本来就是按 kind 分支，不是按"是不是走的这条引擎"分支。
+ * ⭐2026-12-14 扩展：不再只服务 kind==='load'。判定逻辑统一收在下面
+ * usesLiveEngine()这一个函数里，不是在每个脚本条目上手动加开关——用户原话
+ * "所有的业务接口都需要，这个应该可以提取到一个公共的功能"：create/seed
+ * 这两类本质都是"真实调业务接口"的脚本(和 verify 类"只读查询"、kind==='load'
+ * 单独已有整页报告不一样)，只要不是 Node Runner 包装器(没有 k6 --out 这份
+ * HTTP 明细数据可画)，默认全部走这条异步路径，不需要逐个脚本登记。真遇到
+ * 某个脚本不适合(比如完全不发真实 HTTP 请求)，在它的注册表条目上加
+ * `liveMetrics: false` 单独关掉即可，不需要反向维护一份"开启名单"。
+ * kind 如实存 scriptEntry.kind(不再硬编码 'load')，report.html/runs.html
+ * 原有"只有 kind==='load' 才能看报告/勾选对比"的判断不用动——它们本来就是
+ * 按 kind 分支，不是按"是不是走的这条引擎"分支。
  * 同时补齐了 runner.js 同步路径已有、但这里之前没有的两样东西：
  *   1. buildEnvArgs 改成直接复用 runner.js 的实现(含 node-flag/node-env 两种
  *      风格)——之前这里自己写的简化版只认 k6-env 一种风格，真遇到用 node-env
@@ -47,6 +51,26 @@ const TAIL_KEEP = 60;
 
 // runId -> 运行中/已完成的状态对象（进程退出后也留在内存里，直到服务重启）
 const STATES = new Map();
+
+/**
+ * 统一判定一个脚本条目该不该走这条异步引擎(供 routes.js 的 /run 分流用)，
+ * 不是在每个脚本条目上手动加 liveMetrics:true 这种正向开关清单。
+ *   - kind==='load'：一直都是(压测类，整页 report.html)。
+ *   - kind==='create'/'seed' 且不是 Node Runner：默认打开——这两类都是真实
+ *     调业务接口的脚本，Node Runner 没有 k6 --out 这份 HTTP 明细数据可画，
+ *     开了也是空图表，所以排除。
+ *   - kind==='verify'：默认不开——这类是"只读查询/核对"脚本，跟"边跑边看
+ *     业务接口性能"这个场景不是一回事。
+ *   - 任何 kind 显式声明 liveMetrics:false，都能把上面两条默认规则压下去；
+ *     显式声明 liveMetrics:true 则能让默认不开的 kind(比如 verify)也走这条路。
+ */
+function usesLiveEngine(entry) {
+    if (entry.liveMetrics === false) return false;
+    if (entry.liveMetrics === true) return true;
+    if (entry.kind === 'load') return true;
+    if ((entry.kind === 'create' || entry.kind === 'seed') && entry.execMode !== 'node') return true;
+    return false;
+}
 
 function writeMeta(runId) {
     const st = STATES.get(runId);
@@ -446,4 +470,4 @@ function loadMetaFromDisk(runId) {
     }
 }
 
-module.exports = { startLoadRun, stopRun, getLiveSnapshot, listInMemoryRuns, loadMetaFromDisk, RUNS_DIR };
+module.exports = { startLoadRun, stopRun, getLiveSnapshot, listInMemoryRuns, loadMetaFromDisk, usesLiveEngine, RUNS_DIR };

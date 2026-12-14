@@ -43,10 +43,9 @@ module.exports = [
         id: 'arupi.adminBatchSell',
         menu: ['finance', 'arupi'],
         kind: 'seed',
-        // 开了实时曲线(liveMetrics)：这个脚本会真实发起一批 HTTP 请求(卖单创建)，
-        // 边跑边看QPS/响应时间有实际意义；多数 seed/verify 脚本要么很快跑完、
-        // 要么请求量太小，没必要都开，所以这里是按脚本显式开关，不是按 kind 统一打开。
-        liveMetrics: true,
+        // 实时曲线(卡片墙)现在是 create/seed 这两类k6脚本的默认行为(判定逻辑见
+        // liveRunner.usesLiveEngine)，这里不用再手动开——这个脚本是最早验证这套
+        // 机制的试点，保留在这里只是留个痕迹，不是说明"需要单独开关"。
         title: 'ARUPI后台批量造卖单',
         description: '管理员登录ARUPI后台运维工具(ar-wallet-test.arbpay.xin)，代会员批量创建卖出订单(后台已按KYC链接状态/余额过滤必然失败的会员)。真实写操作，会真实创建卖出订单数据。',
         scriptPath: `${DIR}/adminTool/adminBatchSell.test.js`,
