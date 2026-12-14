@@ -26,6 +26,137 @@ const logDrawerCloseEl = document.getElementById('logDrawerClose');
 // 执行都会被整个重绘，按钮点击时已经拿不到当时渲染用的闭包变量，所以单独存一份)。
 const lastResults = new Map();
 
+// ------------------------- liveMetrics 脚本：内联实时曲线 -------------------------
+// 开了 liveMetrics 开关的脚本(目前只有 ARUPI 后台批量造卖单)跑的时候不等
+// 整个脚本跑完，而是每 3 秒轮询一次 /api/runs/:id/live，在原卡片内联展示
+// 一组精简版曲线(只挑 QPS + 平均响应时间两张，不是 report.html 那种 8 张全量
+// 网格——卡片空间有限，且这类脚本请求量通常不大，8 张近乎重复的百分位曲线
+// 挤在小卡片里意义不大)，跑完后切回和同步执行完全一样的结构化结果渲染。
+const LIVE_CHART_SPECS = [
+    { key: 'rps', title: 'QPS(每秒请求数)', unit: '次/s' },
+    { key: 'avg', title: '平均响应时间', unit: 'ms' },
+];
+// scriptId -> {rps: echartsInstance, avg: echartsInstance}，跑完/下一次跑之前要 dispose 掉，
+// 不然同一个卡片反复执行会在同一块 DOM 上堆出一堆不会自动回收的 echarts 实例。
+const liveChartInstances = new Map();
+
+function disposeLiveCharts(scriptId) {
+    const insts = liveChartInstances.get(scriptId);
+    if (!insts) return;
+    for (const key of Object.keys(insts)) {
+        try { insts[key].dispose(); } catch (e) { /* 已经被卸载就忽略 */ }
+    }
+    liveChartInstances.delete(scriptId);
+}
+
+function renderLiveSkeleton(scriptId) {
+    return `
+    <div class="live-panel-head">
+        <span class="live-status-line" data-live-status-for="${scriptId}">运行中…</span>
+        <button class="btn-stop-run" data-live-stop-for="${scriptId}">停止运行</button>
+    </div>
+    <div class="live-chart-grid">
+        ${LIVE_CHART_SPECS.map((c) => `<div class="live-chart-box"><div class="live-chart" id="live-chart-${c.key}-${scriptId}"></div></div>`).join('')}
+    </div>
+    <div class="result-section"><h4>按接口汇总(实时累计)</h4><div data-live-table-for="${scriptId}"></div></div>`;
+}
+
+function updateLiveCharts(scriptId, run) {
+    let insts = liveChartInstances.get(scriptId);
+    if (!insts) {
+        insts = {};
+        liveChartInstances.set(scriptId, insts);
+    }
+    for (const spec of LIVE_CHART_SPECS) {
+        const el = document.getElementById(`live-chart-${spec.key}-${scriptId}`);
+        if (!el) continue; // 面板已经被切换成最终结果，DOM 不在了，跳过这一轮
+        if (!insts[spec.key]) insts[spec.key] = echarts.init(el);
+        const seriesList = toSeriesList((run.charts && run.charts[spec.key]) || {});
+        insts[spec.key].setOption(buildChartOption(spec.title, seriesList, spec.unit));
+    }
+}
+
+function liveStatusLabel(status) {
+    return { running: '运行中…', stopping: '正在停止…', completed: '已完成', failed: '失败' }[status] || status;
+}
+
+/**
+ * 轮询一个 liveMetrics 异步 run 直到跑完，期间把实时曲线+累计表内联画在
+ * resultEl 里；跑完后拼出一份和 runner.js 同步执行返回值同样字段的 result
+ * 对象，调用现成的 renderResult() 切回去——两条路径跑完之后看到的结构化
+ * 结果(checks/markers/apiTable/查看日志按钮)完全一致，用户感知不到差异。
+ */
+function pollInlineRun(s, runId, resultEl, statusEl) {
+    resultEl.style.display = 'block';
+    resultEl.innerHTML = renderLiveSkeleton(s.id);
+    const stopBtn = resultEl.querySelector(`[data-live-stop-for="${s.id}"]`);
+    if (stopBtn) {
+        stopBtn.addEventListener('click', async () => {
+            stopBtn.disabled = true;
+            stopBtn.textContent = '正在停止…';
+            try {
+                await fetchJson(`/api/runs/${encodeURIComponent(runId)}/stop`, { method: 'POST' });
+            } catch (e) {
+                stopBtn.disabled = false;
+                stopBtn.textContent = '停止运行';
+                alert(`停止失败：${e.message}`);
+            }
+        });
+    }
+
+    return new Promise((resolve) => {
+        async function tick() {
+            let run;
+            try {
+                const data = await fetchJson(`/api/runs/${encodeURIComponent(runId)}/live`);
+                run = data.run;
+            } catch (e) {
+                statusEl.textContent = `轮询失败：${e.message}`;
+                resolve();
+                return;
+            }
+
+            statusEl.textContent = `${liveStatusLabel(run.status)}…（已运行 ${(run.elapsedMs / 1000).toFixed(1)}s）`;
+            const liveStatusEl = resultEl.querySelector(`[data-live-status-for="${s.id}"]`);
+            if (liveStatusEl) liveStatusEl.textContent = liveStatusLabel(run.status);
+            updateLiveCharts(s.id, run);
+            const tableEl = resultEl.querySelector(`[data-live-table-for="${s.id}"]`);
+            if (tableEl) tableEl.innerHTML = renderAggregateTable(run.apiTable);
+
+            if (run.status === 'running' || run.status === 'stopping') {
+                setTimeout(tick, 3000);
+                return;
+            }
+
+            // 跑完/失败：丢掉实时图表实例，切回和 runner.js 同步路径一样的结构化结果。
+            disposeLiveCharts(s.id);
+            const finalResult = {
+                runId: run.runId,
+                scriptId: run.scriptId,
+                title: run.title,
+                kind: run.kind,
+                startedAt: run.startedAt,
+                durationMs: run.elapsedMs,
+                exitCode: run.exitCode,
+                checks: run.checks || [],
+                k6Summary: run.k6Summary || {},
+                apiTable: run.apiTable || [],
+                markers: run.markers || [],
+                tailLines: run.tailLines || [],
+                errors: run.errors || [],
+                summaryReadError: null,
+            };
+            statusEl.textContent = `完成，耗时 ${(finalResult.durationMs / 1000).toFixed(1)}s（退出码 ${finalResult.exitCode}）`;
+            lastResults.set(s.id, finalResult);
+            resultEl.innerHTML = renderResult(finalResult);
+            const logBtn = resultEl.querySelector('[data-log-for]');
+            if (logBtn) logBtn.addEventListener('click', () => openLogDrawer(s.id, s.title));
+            resolve();
+        }
+        tick();
+    });
+}
+
 async function fetchJson(url, options) {
     const res = await fetch(url, options);
     const body = await res.json().catch(() => ({}));
@@ -245,6 +376,12 @@ async function runScript(s) {
             // 压测类：不等待完成，跳到报告详情页自己轮询
             statusEl.textContent = '已启动，正在跳转到报告页…';
             location.href = `/report.html?id=${encodeURIComponent(result.runId)}`;
+            return;
+        }
+        if (result.async === true) {
+            // liveMetrics 开关开着的脚本：不跳页，留在原卡片内联轮询展示实时曲线，
+            // 跑完后 pollInlineRun 内部会自己切回和同步路径一样的结构化结果渲染。
+            await pollInlineRun(s, result.runId, resultEl, statusEl);
             return;
         }
         statusEl.textContent = `完成，耗时 ${(result.durationMs / 1000).toFixed(1)}s（退出码 ${result.exitCode}）`;

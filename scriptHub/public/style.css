@@ -261,6 +261,14 @@ body {
 .chart { width: 100%; height: 260px; }
 .unavailable-note { font-size: 12px; color: var(--danger); margin-bottom: 8px; background: #fff2f0; border: 1px solid #ffccc7; border-radius: 6px; padding: 6px 10px; }
 
+/* ---- 脚本卡片内联"实时曲线"面板(liveMetrics 开关开着的脚本跑的时候展示，
+   比 report.html 那个全页图表网格矮小紧凑，配合卡片本身的尺寸) ---- */
+.live-panel-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.live-status-line { font-size: 13px; color: var(--text-2); }
+.live-chart-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 12px; }
+.live-chart-box { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 6px; }
+.live-chart { width: 100%; height: 160px; }
+
 /* ---- 查看用例：右侧抽屉(从右往左滑入，关闭时滑回右侧) ---- */
 .btn-view-testcases {
     background: #fff;

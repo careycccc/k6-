@@ -106,7 +106,7 @@ function listUnifiedRuns() {
                     runId: live.runId,
                     scriptId: live.scriptId,
                     title: live.title,
-                    kind: 'load',
+                    kind: live.kind,
                     status: live.status,
                     startedAt: live.startedAt,
                     durationMs: live.elapsedMs,
@@ -190,10 +190,13 @@ async function handleRequest(req, res) {
                 return;
             }
             try {
-                if (entry.kind === 'load') {
-                    // 压测类：不等待完成，立刻返回 runId，前端据此跳到 report.html 轮询。
+                if (entry.kind === 'load' || entry.liveMetrics === true) {
+                    // 压测类(kind==='load')：不等待完成，立刻返回 runId，前端跳到 report.html 轮询。
+                    // liveMetrics===true 的其它 kind：同样不等待完成，但前端不跳页，留在原卡片
+                    // 内联轮询展示(见 app.js 的 pollInlineRun)——kind 如实带真实值，只多一个
+                    // async:true 告诉前端"这是异步启动响应，不是最终结果"，不要按 kind 分支。
                     const started = liveRunner.startLoadRun(entry, body.params || {});
-                    sendJson(res, 200, { result: { kind: 'load', ...started } });
+                    sendJson(res, 200, { result: { kind: entry.kind, async: true, ...started } });
                 } else {
                     const result = await runScript(entry, body.params || {});
                     sendJson(res, 200, { result });

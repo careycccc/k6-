@@ -13,36 +13,40 @@
  *     points.ndjson        每 2 秒一行的聚合桶(前端轮询实际读的就是这些桶的累计)
  *     raw-k6-output.ndjson  k6 --out json 的原始流式输出(留底，供以后重新计算用)
  *     summary.json          k6 --summary-export 的原始内容
+ *
+ * ⭐2026-12-14 扩展：不再只服务 kind==='load'。注册表条目只要显式声明
+ * `liveMetrics: true`(目前只给 arupi.adminBatchSell 开了这个开关，不是默认
+ * 全量打开——大多数 create/seed/verify 脚本跑得很快或请求量很小，强行接这套
+ * "边跑边看曲线"的机制没有实际意义)，/run 就会走这条异步路径而不是 runner.js
+ * 的同步执行。kind 现在如实存 scriptEntry.kind(不再硬编码 'load')，
+ * report.html/runs.html 原有"只有 kind==='load' 才能看报告/勾选对比"的判断
+ * 不用动——它们本来就是按 kind 分支，不是按"是不是走的这条引擎"分支。
+ * 同时补齐了 runner.js 同步路径已有、但这里之前没有的两样东西：
+ *   1. buildEnvArgs 改成直接复用 runner.js 的实现(含 node-flag/node-env 两种
+ *      风格)——之前这里自己写的简化版只认 k6-env 一种风格，真遇到用 node-env
+ *      风格传密码类参数的脚本，会错误地把它们当成 -e CLI 参数，反而把敏感值
+ *      暴露到进程列表里，比直接复用更不安全。
+ *   2. 扫描 stdout 取 ##TAG## 业务标记(Node Runner 脚本的结论载体)——原来
+ *      只扫 stderr，是因为 load 类压测脚本从不产出这类标记，没必要。
  */
 
 const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { flattenChecks, extractK6Summary } = require('./runner');
+const { flattenChecks, extractK6Summary, buildEnvArgs } = require('./runner');
 const metrics = require('./metrics');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const RUNS_DIR = path.join(__dirname, '..', 'runs');
 const K6_BIN = process.env.K6_BIN || 'k6';
 const WINDOW_MS = 2000; // 聚合窗口：对齐 RunnerGo collector 的 2 秒 ticker
+const MARKER_RE = /##([A-Z0-9_]+)##\s+([A-Za-z0-9+/=]+)/;
 const ERROR_RE = /\[ERROR\]/;
 const TAIL_KEEP = 60;
 
 // runId -> 运行中/已完成的状态对象（进程退出后也留在内存里，直到服务重启）
 const STATES = new Map();
-
-function buildEnvArgs(scriptEntry, formValues) {
-    const args = [];
-    for (const p of scriptEntry.params) {
-        const val = formValues && formValues[p.key] !== undefined && formValues[p.key] !== ''
-            ? formValues[p.key]
-            : p.default;
-        if (val === undefined || val === null || val === '') continue;
-        args.push('-e', `${p.key}=${val}`);
-    }
-    return args;
-}
 
 function writeMeta(runId) {
     const st = STATES.get(runId);
@@ -53,12 +57,14 @@ function writeMeta(runId) {
         scriptId: st.scriptId,
         title: st.title,
         generatedFrom: st.generatedFrom,
-        kind: 'load',
+        kind: st.kind,
         status: st.status,
         startedAt: st.startedAtIso,
         finishedAt: st.finishedAtIso || null,
         exitCode: st.exitCode,
         errors: st.errors,
+        markers: st.markers,
+        tailLines: st.tailLines,
         k6Summary: st.k6Summary || null,
     };
     // 跑完/失败后把完整快照也落进 meta.json：服务重启后没有内存状态时，
@@ -173,11 +179,39 @@ function round2(n) {
     return Math.round(n * 100) / 100;
 }
 
-function handleStderrLine(st, line) {
+function handleLine(st, line) {
     if (!line) return;
+    const markerMatch = line.match(MARKER_RE);
+    if (markerMatch) {
+        try {
+            const decoded = JSON.parse(Buffer.from(markerMatch[2], 'base64').toString('utf-8'));
+            st.markers.push({ tag: markerMatch[1], data: decoded });
+        } catch (e) {
+            st.markers.push({ tag: markerMatch[1], raw: markerMatch[2], decodeError: e.message });
+        }
+    }
     if (ERROR_RE.test(line)) st.errors.push(line);
     st.tailLines.push(line);
     if (st.tailLines.length > TAIL_KEEP) st.tailLines.shift();
+}
+
+/**
+ * 按行缓冲一个流(stderr/stdout)，每收满一行就调 handleLine。和 runner.js 的
+ * scanStream 是同一套逻辑(这里独立一份，不跨文件共享，原因同 ERROR_RE/TAIL_KEEP
+ * 已有的重复——两边各自独立可读，不为了"不重复"引入跨文件耦合)。
+ * @returns {() => string} 取当前残留的不完整尾行，收尾时再 flush 一次
+ */
+function scanStream(st, stream) {
+    let buf = '';
+    stream.on('data', (chunk) => {
+        buf += chunk.toString();
+        let idx;
+        while ((idx = buf.indexOf('\n')) >= 0) {
+            handleLine(st, buf.slice(0, idx).replace(/\r$/, ''));
+            buf = buf.slice(idx + 1);
+        }
+    });
+    return () => buf;
 }
 
 /**
@@ -204,23 +238,42 @@ function startLoadRun(scriptEntry, formValues, extra) {
     const pointsFile = path.join(runDir, 'points.ndjson');
     const summaryFile = path.join(runDir, 'summary.json');
 
-    const envArgs = buildEnvArgs(scriptEntry, formValues);
-    const k6Args = [
-        'run', '-q',
-        '--out', `json=${ndjsonFile}`,
-        '--summary-export', summaryFile,
-        '--summary-trend-stats', 'avg,min,max,med,p(90),p(95),p(99)',
-        ...envArgs,
-        scriptAbsPath,
-    ];
+    let envArgs, extraEnv;
+    ({ args: envArgs, env: extraEnv } = buildEnvArgs(scriptEntry, formValues));
+
+    const execMode = scriptEntry.execMode || 'k6'; // 'k6' | 'node'
+    const isNodeRunner = execMode === 'node';
+    let bin, spawnArgs;
+    if (isNodeRunner) {
+        // Node Runner 包装器：没有 k6 --out/--summary-export 这类 CLI 参数，
+        // ndjsonFile/summaryFile 这两个文件永远不会被写入——points/apiTable/
+        // checks/k6Summary 如实保持空，结论完全靠它自己打的 ##TAG##/[ERROR] 行。
+        bin = process.execPath;
+        spawnArgs = [scriptAbsPath, ...envArgs];
+    } else {
+        bin = K6_BIN;
+        spawnArgs = [
+            'run', '-q',
+            '--out', `json=${ndjsonFile}`,
+            '--summary-export', summaryFile,
+            '--summary-trend-stats', 'avg,min,max,med,p(90),p(95),p(99)',
+            ...envArgs,
+            scriptAbsPath,
+        ];
+    }
 
     const startedAtMs = Date.now();
-    const child = spawn(K6_BIN, k6Args, { cwd: path.dirname(scriptAbsPath), windowsHide: true });
+    const child = spawn(bin, spawnArgs, {
+        cwd: path.dirname(scriptAbsPath),
+        windowsHide: true,
+        env: { ...process.env, ...extraEnv },
+    });
 
     const st = {
         runId,
         scriptId: scriptEntry.id,
         title: scriptEntry.title,
+        kind: scriptEntry.kind,
         generatedFrom: (extra && extra.generatedFrom) || null,
         status: 'running',
         startedAtMs,
@@ -239,6 +292,7 @@ function startLoadRun(scriptEntry, formValues, extra) {
         chartSeries: { avg: {}, rps: {}, tps: {}, p50: {}, p90: {}, p95: {}, p99: {} },
         concurrencySeries: [],
         errors: [],
+        markers: [],
         tailLines: [],
         checks: [],
         k6Summary: null,
@@ -247,22 +301,17 @@ function startLoadRun(scriptEntry, formValues, extra) {
     STATES.set(runId, st);
     writeMeta(runId);
 
-    let stderrBuf = '';
-    child.stderr.on('data', (chunk) => {
-        stderrBuf += chunk.toString();
-        let idx;
-        while ((idx = stderrBuf.indexOf('\n')) >= 0) {
-            handleStderrLine(st, stderrBuf.slice(0, idx).replace(/\r$/, ''));
-            stderrBuf = stderrBuf.slice(idx + 1);
-        }
-    });
-    child.stdout.on('data', () => {});
+    const getStderrLeftover = scanStream(st, child.stderr);
+    // k6 脚本的 stdout 只有进度条/汇总表，不展示；Node Runner 的 stdout 是它
+    // 自己打印的业务内容(包括可能的 ##TAG## 标记行)，两种 execMode 都要扫——
+    // 和 runner.js 同步路径完全一致的非对称处理。
+    const getStdoutLeftover = isNodeRunner ? scanStream(st, child.stdout) : (child.stdout.on('data', () => {}), () => '');
 
     st.ticker = setInterval(() => tick(runId, false), WINDOW_MS);
 
     child.on('error', (err) => {
         st.status = 'failed';
-        st.errors.push(`无法启动 k6: ${err.message}`);
+        st.errors.push(`无法启动${isNodeRunner ? ' node' : ' k6'}（请确认已安装并在 PATH 中）: ${err.message}`);
         clearInterval(st.ticker);
         st.finishedAtIso = new Date().toISOString();
         writeMeta(runId);
@@ -270,20 +319,25 @@ function startLoadRun(scriptEntry, formValues, extra) {
 
     child.on('close', (exitCode) => {
         clearInterval(st.ticker);
-        if (stderrBuf) handleStderrLine(st, stderrBuf);
+        const leftoverErr = getStderrLeftover();
+        const leftoverOut = getStdoutLeftover();
+        if (leftoverErr) handleLine(st, leftoverErr);
+        if (leftoverOut) handleLine(st, leftoverOut);
         tick(runId, true); // 补一次，flush 不满 2 秒的尾段
 
         st.exitCode = exitCode;
         st.status = exitCode === 0 ? 'completed' : 'failed';
         st.finishedAtIso = new Date().toISOString();
 
-        try {
-            const raw = fs.readFileSync(summaryFile, 'utf-8');
-            const summaryJson = JSON.parse(raw);
-            st.checks = flattenChecks(summaryJson.root_group, []);
-            st.k6Summary = extractK6Summary(summaryJson);
-        } catch (e) {
-            st.summaryReadError = e.message;
+        if (!isNodeRunner) {
+            try {
+                const raw = fs.readFileSync(summaryFile, 'utf-8');
+                const summaryJson = JSON.parse(raw);
+                st.checks = flattenChecks(summaryJson.root_group, []);
+                st.k6Summary = extractK6Summary(summaryJson);
+            } catch (e) {
+                st.summaryReadError = e.message;
+            }
         }
 
         writeMeta(runId);
@@ -320,22 +374,30 @@ function stopRun(runId) {
 function getLiveSnapshot(runId) {
     const st = STATES.get(runId);
     if (!st) return null;
-    const elapsedSeconds = round2(((st.finishedAtIso ? Date.parse(st.finishedAtIso) : Date.now()) - st.startedAtMs) / 1000);
+    // 跑完之后(st.finishedAtIso 已写)必须用"结束时刻 - 开始时刻"，不能用 Date.now()——
+    // 否则这个 run 跑完几分钟/几小时后再查(比如运行记录列表)，耗时会一直跟着挂钟时间
+    // 涨，是个明确的 bug，不是"实时"该有的样子(实时指的是运行中才该一直变)。
+    const nowOrFinished = st.finishedAtIso ? Date.parse(st.finishedAtIso) : Date.now();
+    const elapsedSeconds = round2((nowOrFinished - st.startedAtMs) / 1000);
+    const totalsTable = metrics.formatTotalsTable(st.runningTotals, elapsedSeconds || 1);
     return {
         runId,
         scriptId: st.scriptId,
         title: st.title,
         generatedFrom: st.generatedFrom,
-        kind: 'load',
+        kind: st.kind,
         status: st.status,
         startedAt: st.startedAtIso,
         finishedAt: st.finishedAtIso,
-        elapsedMs: Date.now() - st.startedAtMs,
-        totalsTable: metrics.formatTotalsTable(st.runningTotals, elapsedSeconds || 1),
+        elapsedMs: nowOrFinished - st.startedAtMs,
+        durationMs: nowOrFinished - st.startedAtMs,
+        totalsTable,
+        apiTable: totalsTable, // 字段同一份内容，给 app.js 现成的 renderApiTable(result.apiTable) 直接复用
         charts: st.chartSeries,
         concurrencySeries: st.concurrencySeries,
         checks: st.checks,
         k6Summary: st.k6Summary,
+        markers: st.markers,
         errors: st.errors,
         tailLines: st.tailLines,
         exitCode: st.exitCode,
@@ -362,18 +424,21 @@ function loadMetaFromDisk(runId) {
             scriptId: meta.scriptId,
             title: meta.title,
             generatedFrom: meta.generatedFrom || null,
-            kind: 'load',
+            kind: meta.kind || 'load', // 旧 meta.json(改造前写的)一律是 load，兜底值不影响它们
             status: meta.status,
             startedAt: meta.startedAt,
             finishedAt: meta.finishedAt,
             elapsedMs: meta.finishedAt ? Date.parse(meta.finishedAt) - Date.parse(meta.startedAt) : null,
+            durationMs: meta.finishedAt ? Date.parse(meta.finishedAt) - Date.parse(meta.startedAt) : null,
             totalsTable: meta.totalsTable || [],
+            apiTable: meta.totalsTable || [],
             charts: meta.charts || { avg: {}, rps: {}, tps: {}, p50: {}, p90: {}, p95: {}, p99: {} },
             concurrencySeries: meta.concurrencySeries || [],
             checks: meta.checks || [],
             k6Summary: meta.k6Summary,
+            markers: meta.markers || [],
             errors: meta.errors || [],
-            tailLines: [],
+            tailLines: meta.tailLines || [],
             exitCode: meta.exitCode,
         };
     } catch (e) {
