@@ -273,12 +273,16 @@ body {
 .live-summary-label { font-size: 11px; color: var(--text-2); }
 .live-summary-value { font-size: 16px; font-weight: 600; color: var(--text-1); margin-top: 2px; }
 
-.live-api-card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; margin-bottom: 14px; }
-.live-api-card { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; }
+.live-api-card-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; margin-bottom: 14px; }
+.live-api-card { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; min-width: 0; }
 .live-api-card-name { font-size: 12px; font-weight: 600; color: var(--text-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 4px; }
 .live-api-card-chart { width: 100%; height: 48px; }
-.live-api-card-stats { display: flex; justify-content: space-between; font-size: 11px; color: var(--text-2); margin-top: 4px; }
+.live-api-card-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; font-size: 11px; color: var(--text-2); margin-top: 6px; }
+.live-api-stat { display: flex; justify-content: space-between; gap: 4px; white-space: nowrap; }
+.live-api-stat-label { flex: 0 0 auto; }
 .live-api-card-stats b { color: var(--text-1); font-weight: 600; }
+/* ms超过阈值(500ms)标红——提醒接口变慢，和下面的错误率徽标是两件独立的事 */
+.live-api-card-stats b.ms-high { color: var(--danger); }
 .live-api-card-stats [data-f="errBadge"].bad { color: var(--danger); }
 .live-api-card-stats [data-f="errBadge"].bad b { color: var(--danger); }
 

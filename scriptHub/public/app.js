@@ -123,6 +123,16 @@ function shortApiName(apiName) {
     }
 }
 
+const MS_WARN_THRESHOLD = 500; // 超过这个值的响应时间(Max/Min/Avg/95%)标红，用户定的阈值
+
+/** 写一个响应时间类数值到卡片里，顺带按阈值切换标红样式。 */
+function setMsStat(card, field, value) {
+    const el = card.querySelector(`[data-f="${field}"]`);
+    if (!el) return;
+    el.textContent = `${value}ms`;
+    el.classList.toggle('ms-high', value > MS_WARN_THRESHOLD);
+}
+
 function updateLiveApiCards(scriptId, run) {
     const gridEl = document.querySelector(`[data-live-cards-for="${scriptId}"]`);
     if (!gridEl) return; // 面板已经切成最终结果，DOM 不在了，跳过这一轮
@@ -144,17 +154,25 @@ function updateLiveApiCards(scriptId, run) {
                 <div class="live-api-card-name" title="${escapeHtml(apiName)}">${escapeHtml(shortApiName(apiName))}</div>
                 <div class="live-api-card-chart" id="live-api-chart-${escapeHtml(scriptId)}-${cardId}"></div>
                 <div class="live-api-card-stats">
-                    <span>QPS <b data-f="rps"></b></span>
-                    <span>Avg <b data-f="avg"></b>ms</span>
-                    <span data-f="errBadge">错误率 <b data-f="err"></b>%</span>
+                    <div class="live-api-stat"><span class="live-api-stat-label">Max</span><b data-f="max"></b></div>
+                    <div class="live-api-stat"><span class="live-api-stat-label">Min</span><b data-f="min"></b></div>
+                    <div class="live-api-stat"><span class="live-api-stat-label">Avg</span><b data-f="avg"></b></div>
+                    <div class="live-api-stat"><span class="live-api-stat-label">95%</span><b data-f="p95"></b></div>
+                    <div class="live-api-stat"><span class="live-api-stat-label">QPS</span><b data-f="rps"></b></div>
+                    <div class="live-api-stat" data-f="errBadge"><span class="live-api-stat-label">错误率</span><b data-f="err"></b>%</div>
                 </div>`;
             gridEl.appendChild(card);
         }
         const cardId = order.get(apiName);
         const card = gridEl.querySelector(`[data-api-card-id="${cardId}"]`);
         if (!card) continue;
+        // 响应时间类数值(Max/Min/Avg/95%)超过 500ms 标红——用户要求的性能阈值，
+        // 不是"错误"，是提醒"这个接口变慢了"，和错误率徽标是两件独立的事。
+        setMsStat(card, 'max', row.maxRequestTime);
+        setMsStat(card, 'min', row.minRequestTime);
+        setMsStat(card, 'avg', row.avgRequestTime);
+        setMsStat(card, 'p95', row.p95);
         card.querySelector('[data-f="rps"]').textContent = row.rps;
-        card.querySelector('[data-f="avg"]').textContent = row.avgRequestTime;
         card.querySelector('[data-f="err"]').textContent = row.errorRate;
         card.querySelector('[data-f="errBadge"]').classList.toggle('bad', row.errorRate > 0);
 
