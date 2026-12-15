@@ -1,0 +1,6 @@
+# 本地真实数据库连接信息，不进 git
+config.local.conf
+
+# 测试报告/原始日志输出，不进 git
+reports/*
+!reports/.gitkeep
