@@ -1,0 +1,5 @@
+# Shell 脚本在任何平台 checkout 都必须保持 LF 换行。
+# 不加这条，Windows 上 core.autocrlf=true 会在 checkout/pull 时把 .sh
+# 转成 CRLF，shebang 行变成 "#!/usr/bin/env bash\r"，脚本直接跑不起来
+# （本地加密码、本地跑PowerShell里 ./dbbench.sh 一声不吭直接退出就是这个坑）。
+*.sh text eol=lf
