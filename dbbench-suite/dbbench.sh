@@ -148,7 +148,7 @@ do_run() {
             # 用 wait+退出码 代替直接 if sysbench ...，效果等价，只是多了后台+等待
             # shellcheck disable=SC2086
             sysbench "${sb_script}" $conn_args --tables="${TABLES}" --table-size="${TABLE_SIZE}" \
-                --threads="${t}" --time="${TEST_TIME}" --report-interval=10 ${SYSBENCH_EXTRA_ARGS:-} \
+                --threads="${t}" --time="${TEST_TIME}" --report-interval="${DASHBOARD_SAMPLE_INTERVAL:-3}" ${SYSBENCH_EXTRA_ARGS:-} \
                 run > "$raw_log" 2>&1 &
             local sb_pid=$!
             dashboard_job_start "$TEST_LABEL" "$scene_name" "$t" "$total_runs" "$total_jobs" "$((ok_runs + fail_runs))" "$raw_log"

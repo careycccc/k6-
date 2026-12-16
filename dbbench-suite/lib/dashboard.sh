@@ -85,14 +85,15 @@ dashboard_job_start() {
     _MONITOR_PID=$!
 }
 
-# 内部: 每 2 秒从 sysbench 的原始输出里抓一次最新的周期性进度行
+# 内部: 以不到 sysbench --report-interval 一半的频率从原始输出里抓最新的周期性进度行
 #   [ 10s ] thds: 32 tps: 286.46 qps: 5769.27 (r/w/o: ...) lat (ms,95%): 207.82 ...
+# 固定 1 秒轮询，保证不管 DASHBOARD_SAMPLE_INTERVAL 配多小都能及时捞到新样本；
 # 解析失败(格式不符预期)时安静跳过，绝不让这个协程把主流程带挂
 _dashboard_monitor_loop() {
     local raw_log="$1" points_file="$2"
     local last_line=""
     while true; do
-        sleep 2
+        sleep 1
         local line=""
         line="$(grep -E '^\[ *[0-9]+s' "$raw_log" 2>/dev/null | tail -1)" || true
         if [[ -n "$line" && "$line" != "$last_line" ]]; then

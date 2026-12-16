@@ -26,7 +26,10 @@ DBBench Suite：标准化脚本 + 自动出报告 + 一键对比。
   不会假设两份 CSV 行数/顺序一致
 - **压测过程中的本地网页仪表盘**：效果类似 [locust](https://locust.io/)，浏览器打开
   `http://127.0.0.1:8089` 能看实时 TPS/QPS 曲线、当前场景/并发、已完成用例列表；
-  纯 python3 标准库实现，不用额外 `pip install`，没装 python3 也不影响压测本身
+  后端是 python3 标准库实现，不用额外 `pip install`，没装 python3 也不影响压测本身；
+  前端图表用 [Chart.js](https://www.chartjs.org/)(MIT 协议)，已离线打包进
+  `dashboard/vendor/`，不依赖外部 CDN，支持真正的坐标轴刻度、网格线和鼠标悬停
+  tooltip(而不是自己拿 canvas 手画的简陋版)
 - **跑完自动出一份带性能建议的 Markdown 报告**：每个场景的最佳并发、拐点识别、
   规则化的瓶颈分析(写路径瓶颈/索引维护开销/低并发即见顶等)，不只是一份 CSV 原始数据
 
@@ -166,6 +169,7 @@ vim config.local.conf   # TEST_LABEL="after"
 | `SYSBENCH_EXTRA_ARGS` | 空 | 额外透传给 sysbench 的参数，比如 `--mysql-ssl=on` |
 | `ENABLE_DASHBOARD` | `true` | 是否启动实时仪表盘；没装 python3 或设为 `false` 都只是跳过仪表盘，不影响压测本身 |
 | `DASHBOARD_PORT` | 8089 | 仪表盘监听端口，只绑定 `127.0.0.1`，不对外网暴露 |
+| `DASHBOARD_SAMPLE_INTERVAL` | 3 | sysbench 周期性打印进度(即仪表盘采样)的间隔(秒)；调小曲线更平滑，对压测结果本身开销可忽略 |
 
 ## 测试场景说明
 
@@ -219,7 +223,8 @@ dbbench-suite/
 │   └── report.sh         # 根据 CSV 生成 Markdown 性能报告
 ├── dashboard/
 │   ├── server.py         # 仪表盘后端(python3 标准库 http.server，无第三方依赖)
-│   └── index.html        # 仪表盘前端(纯 HTML/CSS/JS，不依赖外部 CDN)
+│   ├── index.html        # 仪表盘前端(HTML/CSS/JS + Chart.js，不依赖外部 CDN)
+│   └── vendor/           # 离线打包的 Chart.js(MIT 协议，含 LICENSE)
 ├── reports/              # 测试报告输出目录（内容不进 git）
 │   └── .live/            # 仪表盘运行期间的实时数据(meta/history/points)，不进 git
 ├── LICENSE
