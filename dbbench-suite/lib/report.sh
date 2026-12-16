@@ -13,37 +13,42 @@ _report_parse_name() {
 }
 
 # 每个场景一行(按场景在 CSV 里首次出现的顺序):
-#   scene|peak_th|peak_tps|count|last_th|last_tps|last_p95|peak_p95
+#   scene|peak_th|peak_tps|count|last_th|last_tps|last_p95|peak_p95|max_err|max_reconn
+# max_err/max_reconn 是该场景所有并发档里"错误/秒"、"重连/秒"的最大值(没有就是0)，
+# 兼容旧版只有6列的CSV(没有错误/重连列时 $7/$8 读出来是空串，当0处理)。
 _report_scene_summary() {
     local csv_file="$1"
     awk -F, '
         NR==1 { next }
         {
-            scene=$1; th=$2+0; tps=$3+0; p95=$6+0
+            scene=$1; th=$2+0; tps=$3+0; p95=$6+0; err=$7+0; reconn=$8+0
             if (!(scene in seen)) { seen[scene]=1; order[++n]=scene }
             idx = count[scene]++
             th_a[scene,idx]=th; tps_a[scene,idx]=tps; p95_a[scene,idx]=p95
             if (idx==0 || tps > peak_tps[scene]) { peak_tps[scene]=tps; peak_th[scene]=th; peak_idx[scene]=idx }
+            if (err > max_err[scene]) max_err[scene] = err
+            if (reconn > max_reconn[scene]) max_reconn[scene] = reconn
         }
         END {
             for (i=1;i<=n;i++) {
                 scene=order[i]; c=count[scene]; last=c-1
-                printf "%s|%d|%.2f|%d|%d|%.2f|%.2f|%.2f\n", \
+                printf "%s|%d|%.2f|%d|%d|%.2f|%.2f|%.2f|%.2f|%.2f\n", \
                     scene, peak_th[scene], peak_tps[scene], c, \
-                    th_a[scene,last], tps_a[scene,last], p95_a[scene,last], p95_a[scene,peak_idx[scene]]
+                    th_a[scene,last], tps_a[scene,last], p95_a[scene,last], p95_a[scene,peak_idx[scene]], \
+                    max_err[scene]+0, max_reconn[scene]+0
             }
         }
     ' "$csv_file"
 }
 
-# 某个场景的详情表格行(含 TPS 条形图，按该场景自己的最大 TPS 等比例缩放到 30 格)
+# 某个场景的详情表格行(含错误/重连两列 + TPS 条形图，按该场景自己的最大 TPS 等比例缩放到 30 格)
 _report_scene_table() {
     local csv_file="$1" scene="$2"
     awk -F, -v want="$scene" '
         BEGIN { maxtps=0 }
         NR==1 { next }
         $1==want {
-            n++; th[n]=$2; tps[n]=$3; qps[n]=$4; avg[n]=$5; p95[n]=$6
+            n++; th[n]=$2; tps[n]=$3; qps[n]=$4; avg[n]=$5; p95[n]=$6; err[n]=($7==""?"0.00":$7); reconn[n]=($8==""?"0.00":$8)
             if ($3+0 > maxtps) maxtps = $3+0
         }
         END {
@@ -51,10 +56,16 @@ _report_scene_table() {
                 barlen = (maxtps>0) ? int(tps[i]/maxtps*30+0.5) : 0
                 bar=""
                 for (j=0;j<barlen;j++) bar = bar "\xe2\x96\x88"
-                printf "| %s | %s | %s | %s | %s | %s |\n", th[i], tps[i], qps[i], avg[i], p95[i], bar
+                printf "| %s | %s | %s | %s | %s | %s | %s | %s |\n", th[i], tps[i], qps[i], avg[i], p95[i], err[i], reconn[i], bar
             }
         }
     ' "$csv_file"
+}
+
+# 判断一个(可能是小数的)字符串是不是大于0；bash 的 -gt/-lt 只认整数，错误率/重连率
+# 这种"每秒X次"的值经常是小数，所以单独写个 awk 判断
+_is_positive() {
+    awk -v v="$1" 'BEGIN { exit !(v + 0 > 0) }'
 }
 
 # 百分比变化，awk 实现(不依赖 bc)；base 为 0 时返回 0，避免除零
@@ -111,9 +122,57 @@ _report_recommendations() {
         fi
     done
 
+    # 规则4: 出现过错误/重连 —— TPS数字背后可能掩盖了失败请求，这档的吞吐不代表真实承受能力
+    for sc in "$@"; do
+        local max_err="${MAX_ERR[$sc]:-0}" max_reconn="${MAX_RECONN[$sc]:-0}"
+        if _is_positive "$max_err" || _is_positive "$max_reconn"; then
+            echo "- **出现过失败请求**：${sc} 场景里至少有一档并发出现过错误(最高 ${max_err}/秒)或重连(最高 ${max_reconn}/秒)。说明那一档并发下已经有请求失败/断线重连，对应的 TPS 数字是「失败了一部分之后还能跑出来的吞吐」，并不代表真实能稳定承受的请求量，不建议直接拿那一档当"峰值"看待。建议先去 \`raw_*/${sc}_t*.log\` 原始日志确认具体是哪一档，再排查 \`max_connections\` 是否比测试并发还小、以及网络连接是否稳定。"
+            found_any=true
+        fi
+    done
+
     if [[ "$found_any" != "true" ]]; then
         echo "- 本次各场景的吞吐/延迟曲线整体比较平滑，没有触发内置的异常规则，说明在测试的并发范围内暂未看到明显瓶颈信号；如果想继续摸高，可以把 \`THREADS_GRADIENT\` 往上扩展再跑一轮。"
     fi
+}
+
+# 通用排查方向清单：固定内容，不依赖本次数据触发，告诉用户"怀疑是哪类问题时该看什么"。
+# 报告本身只能告诉你"哪里数字不对劲"，具体原因还是要结合服务器自身的监控指标确认。
+_report_troubleshooting_guide() {
+    cat <<'EOF'
+压测报告本身只能告诉你"哪里数字不对劲"，具体原因还是要结合服务器自身的监控
+指标进一步确认。以下是几个常见症状对应的排查方向：
+
+**怀疑是 CPU 瓶颈**（表现：TPS 到某个并发就不再上涨，服务器 CPU 使用率已经接近 100%）
+- 压测期间用 `top`/`htop`(Linux)或资源监视器(Windows)看 `mysqld` 进程的 CPU 占用
+- 看是不是某几个核心打满而其他核心空闲，这通常说明是单线程热点(比如某个全局锁)
+
+**怀疑是磁盘 IO 瓶颈**（表现：写类场景（纯写/纯插入/纯删除）明显比只读场景慢很多，且延迟方差大）
+- `iostat -x 1`(Linux)或资源监视器看磁盘 `%util`/队列深度
+- 确认数据目录是不是在机械硬盘上，是否和其他高 IO 进程共享同一块盘
+- 看 `innodb_flush_log_at_trx_commit`、`sync_binlog` 是不是开着严格刷盘(都等于1最安全也最慢)
+
+**怀疑是锁竞争**（表现：低并发就见顶，继续加并发 TPS 反而下降，P95 延迟陡增）
+- `SHOW ENGINE INNODB STATUS\G` 看 `LATEST DETECTED DEADLOCK` 和锁等待队列
+- `SHOW PROCESSLIST` 或 `performance_schema` 看是否有大量线程卡在 `Waiting for lock`
+
+**怀疑是连接数/网络问题**（表现：本报告"错误/秒"或"重连/秒"列不为 0）
+- 检查 `max_connections` 是不是比测试的最高并发还小
+- 检查压测客户端和数据库之间的网络是否稳定(丢包/延迟抖动)
+
+**怀疑是内存/缓冲池不够**（表现：数据量越大越慢，同一档位多次重复跑数字也不稳定）
+- 对比 `innodb_buffer_pool_size` 和实际数据总量(大致是 `TABLES × TABLE_SIZE` 行对应的字节数)
+- 如果 buffer pool 明显小于数据总量，大量请求会穿透缓存直接打磁盘
+
+**通用建议**
+- 怀疑任何一个点，最好是"改一个参数/环境 → 只重跑受影响的那几个场景 → 用
+  `./dbbench.sh compare` 对比前后"，而不是凭感觉猜测，这样才能确认改动是不是真的有效
+- 如果条件允许，把压测客户端和数据库分别放在两台独立机器上，排除"自己和自己抢
+  CPU/磁盘/内存资源"这个最大的干扰项——同一台机器上跑出来的数字，更适合用来做
+  "同一环境下、改参数前后"的相对对比，不适合直接当作这台硬件的绝对性能上限
+- 本报告的延迟只统计了 P95，没有 P99；如果业务对尾延迟更敏感(比如支付类场景)，
+  可以在 `SYSBENCH_EXTRA_ARGS` 里加 `--percentile=99` 单独针对关心的场景重跑
+EOF
 }
 
 # 根据 CSV 结果文件生成 Markdown 性能报告
@@ -147,13 +206,14 @@ generate_report() {
         return 1
     fi
 
-    local -A PEAK_TH=() PEAK_TPS=() LAST_TH=() LAST_TPS=() LAST_P95=() PEAK_P95=() CNT=()
-    local scene peak_th peak_tps cnt last_th last_tps last_p95 peak_p95
-    while IFS='|' read -r scene peak_th peak_tps cnt last_th last_tps last_p95 peak_p95; do
+    local -A PEAK_TH=() PEAK_TPS=() LAST_TH=() LAST_TPS=() LAST_P95=() PEAK_P95=() CNT=() MAX_ERR=() MAX_RECONN=()
+    local scene peak_th peak_tps cnt last_th last_tps last_p95 peak_p95 max_err max_reconn
+    while IFS='|' read -r scene peak_th peak_tps cnt last_th last_tps last_p95 peak_p95 max_err max_reconn; do
         [[ -z "$scene" ]] && continue
         PEAK_TH[$scene]="$peak_th"; PEAK_TPS[$scene]="$peak_tps"; CNT[$scene]="$cnt"
         LAST_TH[$scene]="$last_th"; LAST_TPS[$scene]="$last_tps"
         LAST_P95[$scene]="$last_p95"; PEAK_P95[$scene]="$peak_p95"
+        MAX_ERR[$scene]="${max_err:-0}"; MAX_RECONN[$scene]="${max_reconn:-0}"
     done < <(_report_scene_summary "$csv_file")
 
     {
@@ -164,11 +224,14 @@ generate_report() {
         echo "- 数据库: ${DB_TYPE:-未知} @ ${DB_HOST:-?}:${DB_PORT:-?}/${DB_NAME:-?}"
         echo "- 表规模: ${TABLES:-?} 张表 × 每表 ${TABLE_SIZE:-?} 行"
         echo "- 单档时长: ${TEST_TIME:-?}s，并发梯度: ${THREADS_GRADIENT:-?}"
+        echo "- 重复次数: ${REPEAT_COUNT:-1}(取中位数)，预热: ${WARMUP_TIME:-0}s，随机分布: ${RAND_TYPE:-uniform}"
         echo "- 原始 CSV: \`$(basename "$csv_file")\`"
         [[ -n "$raw_dir" ]] && echo "- 原始日志目录: \`$(basename "$raw_dir")\`"
         echo
         echo "> 以下「拐点识别」与「性能建议」是基于本次压测数据的规则化启发式分析，用来帮你快速定位可能的瓶颈方向，"
-        echo "> 不等于确诊结论，具体原因建议结合服务器 CPU/IO/锁等待等监控指标进一步核实。"
+        echo "> 不等于确诊结论，具体原因建议结合服务器 CPU/IO/锁等待等监控指标进一步核实。本报告的所有数字来自"
+        echo "> 压测客户端和数据库同机运行的环境，更适合做「同一环境下、改动前后」的相对对比，不是这台硬件的"
+        echo "> 绝对性能上限。"
         echo
         echo "## 一、各场景详细结果"
         echo
@@ -176,9 +239,13 @@ generate_report() {
             echo "### ${scene}"
             echo
             echo "最佳并发: **${PEAK_TH[$scene]:-?}**（TPS=${PEAK_TPS[$scene]:-?}）"
+            if _is_positive "${MAX_ERR[$scene]:-0}" || _is_positive "${MAX_RECONN[$scene]:-0}"; then
+                echo
+                echo "> ⚠ 该场景至少有一档并发出现过错误/重连，详见下表「错误/秒」「重连/秒」两列，以及第三节的具体建议。"
+            fi
             echo
-            echo "| 并发数 | TPS | QPS | 平均延迟(ms) | P95延迟(ms) | TPS 相对趋势 |"
-            echo "|---|---|---|---|---|---|"
+            echo "| 并发数 | TPS | QPS | 平均延迟(ms) | P95延迟(ms) | 错误/秒 | 重连/秒 | TPS 相对趋势 |"
+            echo "|---|---|---|---|---|---|---|---|"
             _report_scene_table "$csv_file" "$scene"
             echo
         done
@@ -207,7 +274,11 @@ generate_report() {
         echo "## 三、性能建议"
         echo
         _report_recommendations "${scenes[@]}"
+        echo
 
+        echo "## 四、通用排查方向"
+        echo
+        _report_troubleshooting_guide
         echo
         echo "---"
         echo "_本报告由 dbbench-suite 基于本轮测试结果自动生成(awk/bash 规则化分析)，仅供参考，不替代专业性能调优诊断。_"

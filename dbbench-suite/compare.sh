@@ -12,7 +12,8 @@ usage() {
 用法: ./compare.sh <报告A.csv> <报告B.csv> [对比标题]
 
 两份 CSV 都必须是 dbbench.sh run/all 生成的报告格式:
-  测试场景,并发数,TPS,QPS,平均延迟(ms),P95延迟(ms)
+  测试场景,并发数,TPS,QPS,平均延迟(ms),P95延迟(ms)[,错误/秒,重连/秒]
+(末两列是新版才有，旧版6列的CSV也兼容)
 
 对比按"测试场景+并发数"关联，两边都不要求行数/顺序一致，
 对不上的行会跳过并在终端提示，不会让脚本整个失败。
@@ -86,7 +87,9 @@ emit "| 测试场景 | 并发 | A-TPS | B-TPS | TPS变化 | A-P95延迟 | B-P95�
 emit "|---|---|---|---|---|---|---|---|"
 
 declare -A b_tps b_p95
-while IFS=',' read -r scene threads tps qps avg p95; do
+# 多读 errors/reconnects 两个字段只是为了不让它们被 read 并进 p95(新版CSV多了这两列)，
+# compare.sh 本身目前不用这两个值；对着旧版6列的CSV也兼容，缺的字段 read 会留空。
+while IFS=',' read -r scene threads tps qps avg p95 errors reconnects; do
     [[ "$scene" == "测试场景" ]] && continue
     key="${scene}|${threads}"
     b_tps["$key"]="$tps"
@@ -94,7 +97,7 @@ while IFS=',' read -r scene threads tps qps avg p95; do
 done < "$file_b"
 
 matched=0
-while IFS=',' read -r scene threads a_tps a_qps a_avg a_p95; do
+while IFS=',' read -r scene threads a_tps a_qps a_avg a_p95 a_errors a_reconnects; do
     [[ "$scene" == "测试场景" ]] && continue
     key="${scene}|${threads}"
     if [[ -z "${b_tps[$key]+x}" ]]; then

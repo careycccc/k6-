@@ -110,16 +110,48 @@ sysbench_conn_args() {
     esac
 }
 
-# 从 sysbench run 的原始输出里解析出 TPS/QPS/平均延迟/P95延迟
+# 从 sysbench run 的原始输出里解析出 TPS/QPS/平均延迟/P95延迟/错误率/重连率
 # 用法: parse_sysbench_output <raw_log_file>
-# 输出: 以 | 分隔的 "TPS|QPS|AVG_LATENCY_MS|P95_LATENCY_MS"
+# 输出: 以 | 分隔的 "TPS|QPS|AVG_LATENCY_MS|P95_LATENCY_MS|ERRORS_PER_SEC|RECONNECTS_PER_SEC"
 # 任何一项解析不到就是空字符串（不是0，避免和真实的0混淆）
+#
+# 错误率/重连率这两项很关键：如果某一档并发下 TPS 数字看起来"正常"，但其实背后
+# 有一部分请求因为连不上(比如 max_connections 不够)而失败/重连，这个 TPS 其实是
+# "失败了一部分之后还能跑出来的吞吐"，不代表真实能承受的请求量——不采集这两项的话，
+# 这种情况是不可见的。
 parse_sysbench_output() {
     local log_file="$1"
-    local tps qps avg p95
+    local tps qps avg p95 errors reconnects
     tps="$(grep 'transactions:' "$log_file" 2>/dev/null | head -1 | sed -E 's/.*\(([0-9.]+) per sec\.\).*/\1/')" || true
     qps="$(grep -E 'queries:[[:space:]]+[0-9]' "$log_file" 2>/dev/null | head -1 | sed -E 's/.*\(([0-9.]+) per sec\.\).*/\1/')" || true
     avg="$(grep -iE '^[[:space:]]*avg:' "$log_file" 2>/dev/null | head -1 | awk '{print $NF}')" || true
     p95="$(grep -i 'percentile' "$log_file" 2>/dev/null | head -1 | awk '{print $NF}')" || true
-    echo "${tps:-}|${qps:-}|${avg:-}|${p95:-}"
+    errors="$(grep -E 'ignored errors:' "$log_file" 2>/dev/null | head -1 | sed -E 's/.*\(([0-9.]+) per sec\.\).*/\1/')" || true
+    reconnects="$(grep -E 'reconnects:' "$log_file" 2>/dev/null | head -1 | sed -E 's/.*\(([0-9.]+) per sec\.\).*/\1/')" || true
+    echo "${tps:-}|${qps:-}|${avg:-}|${p95:-}|${errors:-}|${reconnects:-}"
+}
+
+# 对一组数字取中位数；只有一个数就原样返回。用于 REPEAT_COUNT>1 时
+# 把多次重复测量聚合成一个更抗噪声的结果，而不是只信一次测量。
+# 用法: _median <数字1> <数字2> ...
+_median() {
+    local n=$#
+    if [[ "$n" -eq 0 ]]; then
+        echo ""
+        return
+    fi
+    if [[ "$n" -eq 1 ]]; then
+        echo "$1"
+        return
+    fi
+    printf '%s\n' "$@" | sort -n | awk -v n="$n" '
+        { a[NR] = $1 }
+        END {
+            if (n % 2 == 1) {
+                printf "%.2f", a[(n + 1) / 2]
+            } else {
+                printf "%.2f", (a[n / 2] + a[n / 2 + 1]) / 2
+            }
+        }
+    '
 }

@@ -111,11 +111,14 @@ do_run() {
     csv_file="${report_dir}/benchmark_${TEST_LABEL}_${ts}.csv"
     mkdir -p "$raw_dir"
 
-    echo "测试场景,并发数,TPS,QPS,平均延迟(ms),P95延迟(ms)" > "$csv_file"
+    echo "测试场景,并发数,TPS,QPS,平均延迟(ms),P95延迟(ms),错误/秒,重连/秒" > "$csv_file"
 
     IFS=',' read -r -a threads_arr <<< "${THREADS_GRADIENT}"
     local conn_args
     conn_args="$(sysbench_conn_args)"
+    local repeat_count="${REPEAT_COUNT:-1}"
+    local warmup_time="${WARMUP_TIME:-0}"
+    local rand_type="${RAND_TYPE:-uniform}"
 
     # 先数一遍总共要跑多少个用例(场景×并发档)，仪表盘的进度条需要这个总数
     local total_jobs=0
@@ -141,36 +144,78 @@ do_run() {
         fi
         for t in "${threads_arr[@]}"; do
             total_runs=$((total_runs + 1))
-            raw_log="${raw_dir}/${scene_name}_t${t}.log"
-            log_info "跑 [${scene_name}] 并发=${t} 时长=${TEST_TIME}s ..."
+            log_info "跑 [${scene_name}] 并发=${t} 时长=${TEST_TIME}s x ${repeat_count}次(rand-type=${rand_type}) ..."
 
-            # 后台跑 sysbench，这样主进程能同时拉起实时采样协程；
-            # 用 wait+退出码 代替直接 if sysbench ...，效果等价，只是多了后台+等待
-            # shellcheck disable=SC2086
-            sysbench "${sb_script}" $conn_args --tables="${TABLES}" --table-size="${TABLE_SIZE}" \
-                --threads="${t}" --time="${TEST_TIME}" --report-interval="${DASHBOARD_SAMPLE_INTERVAL:-3}" ${SYSBENCH_EXTRA_ARGS:-} \
-                run > "$raw_log" 2>&1 &
-            local sb_pid=$!
-            dashboard_job_start "$TEST_LABEL" "$scene_name" "$t" "$total_runs" "$total_jobs" "$((ok_runs + fail_runs))" "$raw_log"
+            # 预热：只在第一次 repeat 之前跑一次，让 buffer pool/页缓存热起来；
+            # 预热阶段的输出直接丢弃，不参与任何统计
+            if [[ "$warmup_time" -gt 0 ]]; then
+                log_info "  预热 ${warmup_time}s(不计入结果) ..."
+                # shellcheck disable=SC2086
+                sysbench "${sb_script}" $conn_args --tables="${TABLES}" --table-size="${TABLE_SIZE}" \
+                    --rand-type="${rand_type}" --threads="${t}" --time="${warmup_time}" ${SYSBENCH_EXTRA_ARGS:-} \
+                    run > /dev/null 2>&1 || true
+            fi
 
-            if wait "$sb_pid"; then
-                local tps qps avg p95
-                IFS='|' read -r tps qps avg p95 <<< "$(parse_sysbench_output "$raw_log")" || true
-                if [[ -z "$tps" || -z "$qps" || -z "$avg" || -z "$p95" ]]; then
-                    log_warn "[${scene_name}] 并发=${t} 跑完了但解析不到完整指标，原始日志: ${raw_log}"
-                    fail_runs=$((fail_runs + 1))
-                    dashboard_job_finish "$scene_name" "$t" "" "" "" "" "false" "$TEST_LABEL" "$total_jobs" "$((ok_runs + fail_runs))"
-                    continue
+            local tps_arr=() qps_arr=() avg_arr=() p95_arr=() err_arr=() reconn_arr=()
+            local rep rep_ok_count=0 rep_log rep_scene_label
+
+            for ((rep = 1; rep <= repeat_count; rep++)); do
+                if [[ "$repeat_count" -eq 1 ]]; then
+                    rep_log="${raw_dir}/${scene_name}_t${t}.log"
+                    rep_scene_label="$scene_name"
+                else
+                    rep_log="${raw_dir}/${scene_name}_t${t}_rep${rep}.log"
+                    rep_scene_label="${scene_name}(重复${rep}/${repeat_count})"
                 fi
-                echo "${scene_name},${t},${tps},${qps},${avg},${p95}" >> "$csv_file"
-                log_ok "[${scene_name}] 并发=${t} TPS=${tps} QPS=${qps} 平均延迟=${avg}ms P95=${p95}ms"
-                ok_runs=$((ok_runs + 1))
-                dashboard_job_finish "$scene_name" "$t" "$tps" "$qps" "$avg" "$p95" "true" "$TEST_LABEL" "$total_jobs" "$((ok_runs + fail_runs))"
-            else
-                log_error "[${scene_name}] 并发=${t} 执行失败，原始日志: ${raw_log}"
+                raw_log="$rep_log"
+
+                dashboard_job_start "$TEST_LABEL" "$rep_scene_label" "$t" "$total_runs" "$total_jobs" "$((ok_runs + fail_runs))" "$raw_log"
+
+                # 后台跑 sysbench，这样主进程能同时拉起实时采样协程；
+                # 用 wait+退出码 代替直接 if sysbench ...，效果等价，只是多了后台+等待
+                # shellcheck disable=SC2086
+                sysbench "${sb_script}" $conn_args --tables="${TABLES}" --table-size="${TABLE_SIZE}" \
+                    --rand-type="${rand_type}" --threads="${t}" --time="${TEST_TIME}" \
+                    --report-interval="${DASHBOARD_SAMPLE_INTERVAL:-3}" ${SYSBENCH_EXTRA_ARGS:-} \
+                    run > "$raw_log" 2>&1 &
+                local sb_pid=$!
+
+                if wait "$sb_pid"; then
+                    local r_tps r_qps r_avg r_p95 r_err r_reconn
+                    IFS='|' read -r r_tps r_qps r_avg r_p95 r_err r_reconn <<< "$(parse_sysbench_output "$raw_log")" || true
+                    if [[ -n "$r_tps" && -n "$r_qps" && -n "$r_avg" && -n "$r_p95" ]]; then
+                        tps_arr+=("$r_tps"); qps_arr+=("$r_qps"); avg_arr+=("$r_avg"); p95_arr+=("$r_p95")
+                        err_arr+=("${r_err:-0}"); reconn_arr+=("${r_reconn:-0}")
+                        rep_ok_count=$((rep_ok_count + 1))
+                    else
+                        log_warn "[${rep_scene_label}] 并发=${t} 跑完了但解析不到完整指标，原始日志: ${raw_log}"
+                    fi
+                else
+                    log_error "[${rep_scene_label}] 并发=${t} 执行失败，原始日志: ${raw_log}"
+                fi
+            done
+
+            if [[ "$rep_ok_count" -eq 0 ]]; then
+                log_warn "[${scene_name}] 并发=${t} 全部 ${repeat_count} 次重复都失败/解析异常，这一档没有数据写进报告"
                 fail_runs=$((fail_runs + 1))
                 dashboard_job_finish "$scene_name" "$t" "" "" "" "" "false" "$TEST_LABEL" "$total_jobs" "$((ok_runs + fail_runs))"
+                continue
             fi
+
+            local tps qps avg p95 errors reconnects
+            tps="$(_median "${tps_arr[@]}")"
+            qps="$(_median "${qps_arr[@]}")"
+            avg="$(_median "${avg_arr[@]}")"
+            p95="$(_median "${p95_arr[@]}")"
+            errors="$(_median "${err_arr[@]}")"
+            reconnects="$(_median "${reconn_arr[@]}")"
+            echo "${scene_name},${t},${tps},${qps},${avg},${p95},${errors},${reconnects}" >> "$csv_file"
+            if [[ "$rep_ok_count" -lt "$repeat_count" ]]; then
+                log_warn "[${scene_name}] 并发=${t} 只有 ${rep_ok_count}/${repeat_count} 次重复有效，已用这几次的中位数"
+            fi
+            log_ok "[${scene_name}] 并发=${t} TPS=${tps}(中位数,n=${rep_ok_count}) QPS=${qps} 平均延迟=${avg}ms P95=${p95}ms 错误/秒=${errors} 重连/秒=${reconnects}"
+            ok_runs=$((ok_runs + 1))
+            dashboard_job_finish "$scene_name" "$t" "$tps" "$qps" "$avg" "$p95" "true" "$TEST_LABEL" "$total_jobs" "$((ok_runs + fail_runs))"
         done
     done
 
