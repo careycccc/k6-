@@ -42,6 +42,10 @@ _report_scene_summary() {
 }
 
 # 某个场景的详情表格行(含错误/重连两列 + TPS 条形图，按该场景自己的最大 TPS 等比例缩放到 30 格)
+# 开了 ENABLE_AUTO_OPTIMIZE 之后，同一个场景的行里会混入"网格固定档位"和"黄金分割
+# 精调补测出来的非网格档位"，写入 CSV 时不保证并发数严格递增，这里在 awk 输出时
+# 给每行前面加一个"并发数\x01"当排序 key，再用 sort -n 按并发数重新排好序，
+# 最后 cut 掉这个 key，保证报告里的表格始终按并发从小到大展示。
 _report_scene_table() {
     local csv_file="$1" scene="$2"
     awk -F, -v want="$scene" '
@@ -56,10 +60,10 @@ _report_scene_table() {
                 barlen = (maxtps>0) ? int(tps[i]/maxtps*30+0.5) : 0
                 bar=""
                 for (j=0;j<barlen;j++) bar = bar "\xe2\x96\x88"
-                printf "| %s | %s | %s | %s | %s | %s | %s | %s |\n", th[i], tps[i], qps[i], avg[i], p95[i], err[i], reconn[i], bar
+                printf "%d\x01| %s | %s | %s | %s | %s | %s | %s | %s |\n", th[i]+0, th[i], tps[i], qps[i], avg[i], p95[i], err[i], reconn[i], bar
             }
         }
-    ' "$csv_file"
+    ' "$csv_file" | sort -t $'\x01' -k1,1n | cut -d $'\x01' -f2-
 }
 
 # 判断一个(可能是小数的)字符串是不是大于0；bash 的 -gt/-lt 只认整数，错误率/重连率
@@ -175,11 +179,52 @@ _report_troubleshooting_guide() {
 EOF
 }
 
+# 渲染"自动寻优(USL拟合+黄金分割精调)"一节；optimize_csv 不存在/没有数据行时
+# 返回非0，调用方据此决定要不要加这一节(没开 ENABLE_AUTO_OPTIMIZE 的旧式报告
+# 完全不受影响，这一节不会出现)。
+# optimize CSV 格式: 场景,sigma,kappa,理论最优并发,理论峰值TPS,精调结果并发,精调结果TPS,精调轮数,状态
+_report_optimize_section() {
+    local optimize_csv="$1"
+    if [[ -z "$optimize_csv" || ! -f "$optimize_csv" ]]; then
+        return 1
+    fi
+    if [[ -z "$(awk -F, 'NR>1' "$optimize_csv" 2>/dev/null)" ]]; then
+        return 1
+    fi
+
+    cat <<'EOF'
+## 五、自动寻优(USL模型拟合 + 黄金分割精调)
+
+固定并发梯度只能在采样点里挑"最高的那一档"当最佳并发，真实峰值很可能落在两个
+采样点之间。下表是每个场景用已有网格数据拟合 USL(Universal Scalability Law)
+模型算出的理论最优并发，以及黄金分割搜索在理论值附近补测后找到的实际最优结果：
+
+| 场景 | σ(竞争系数) | κ(协调开销系数) | 理论最优并发 | 理论峰值TPS | 精调结果并发 | 精调结果TPS | 精调轮数 | 状态 |
+|---|---|---|---|---|---|---|---|---|
+EOF
+    awk -F, 'NR>1 {
+        sigma=($2==""?"-":sprintf("%.4f",$2+0))
+        kappa=($3==""?"-":sprintf("%.6f",$3+0))
+        nstar=($4==""?"-":$4)
+        xmax=($5==""?"-":$5)
+        printf "| %s | %s | %s | %s | %s | %s | %s | %s | %s |\n", $1, sigma, kappa, nstar, xmax, $6, $7, $8, $9
+    }' "$optimize_csv"
+    cat <<'EOF'
+
+> σ 越大说明资源竞争越明显(表现为过峰值后吞吐量真的下降，不只是走平)；κ 越大
+> 说明协调/一致性开销随并发增长越明显(表现为吞吐量逐渐放缓到平台期)。状态为
+> "未触发"/"跳过"的场景，意味着该场景在当前测试范围内还没出现明确拐点、或理论
+> 值和网格实测本来就很接近，没必要额外补测——这两种情况都不代表精调失败。
+EOF
+    return 0
+}
+
 # 根据 CSV 结果文件生成 Markdown 性能报告
-# 用法: generate_report <csv文件路径> [原始日志目录(可选，仅用于在报告里备注)]
+# 用法: generate_report <csv文件路径> [原始日志目录(可选，仅用于在报告里备注)] [自动寻优CSV路径(可选)]
 generate_report() {
     local csv_file="$1"
     local raw_dir="${2:-}"
+    local optimize_csv="${3:-}"
     if [[ ! -f "$csv_file" ]]; then
         log_warn "生成报告失败: 找不到 CSV 文件 ${csv_file}"
         return 1
@@ -280,6 +325,11 @@ generate_report() {
         echo
         _report_troubleshooting_guide
         echo
+
+        if _report_optimize_section "$optimize_csv"; then
+            echo
+        fi
+
         echo "---"
         echo "_本报告由 dbbench-suite 基于本轮测试结果自动生成(awk/bash 规则化分析)，仅供参考，不替代专业性能调优诊断。_"
     } > "$report_file"

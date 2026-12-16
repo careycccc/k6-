@@ -8,10 +8,16 @@ C_GREEN='\033[0;32m'
 C_BLUE='\033[0;34m'
 C_RESET='\033[0m'
 
-log_info()  { echo -e "${C_BLUE}[INFO ]${C_RESET} $(date '+%Y-%m-%d %H:%M:%S') $*"; }
+# 全部写到 stderr(>&2)，不写 stdout：这几个 log_* 是"人看的进度提示"，不是程序的
+# 真实输出。dbbench.sh 里 _dbbench_run_point() 这类函数会被 "$(...)" 捕获 stdout
+# 当返回值用(比如 "tps|qps|avg|p95|errors|reconnects")，如果 log_info/log_ok 混进
+# stdout，这些日志文字会被一起捕获进去，把本该是数字的返回值污染成一串日志文本——
+# 这是实测验证时发现的真实 bug(CSV 的 TPS 列变成了日志原文)，统一改成 stderr 后，
+# 终端上该打印的东西完全不受影响(stderr 默认也会显示在终端)，只是不再混进 stdout。
+log_info()  { echo -e "${C_BLUE}[INFO ]${C_RESET} $(date '+%Y-%m-%d %H:%M:%S') $*" >&2; }
 log_warn()  { echo -e "${C_YELLOW}[WARN ]${C_RESET} $(date '+%Y-%m-%d %H:%M:%S') $*" >&2; }
 log_error() { echo -e "${C_RED}[ERROR]${C_RESET} $(date '+%Y-%m-%d %H:%M:%S') $*" >&2; }
-log_ok()    { echo -e "${C_GREEN}[ OK  ]${C_RESET} $(date '+%Y-%m-%d %H:%M:%S') $*"; }
+log_ok()    { echo -e "${C_GREEN}[ OK  ]${C_RESET} $(date '+%Y-%m-%d %H:%M:%S') $*" >&2; }
 
 die() {
     log_error "$*"
