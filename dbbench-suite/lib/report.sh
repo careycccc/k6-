@@ -16,6 +16,11 @@ _report_parse_name() {
 #   scene|peak_th|peak_tps|count|last_th|last_tps|last_p95|peak_p95|max_err|max_reconn
 # max_err/max_reconn 是该场景所有并发档里"错误/秒"、"重连/秒"的最大值(没有就是0)，
 # 兼容旧版只有6列的CSV(没有错误/重连列时 $7/$8 读出来是空串，当0处理)。
+# 这里的"last"指"并发数最大的那一档"，不是"CSV里物理上最后一行"——开了
+# ENABLE_AUTO_OPTIMIZE 之后，同一场景的行里会混入网格固定档位和黄金分割精调
+# 补测出来的新档位，后者是按收敛顺序写进CSV的，并发数不一定递增，如果继续用
+# "物理最后一行"当"最高并发"，"拐点识别"那节就可能把一个中等并发的精调点误判
+# 成"测试过的最高并发"，给出"建议继续往上扩展并发"这种跟实际情况对不上的话。
 _report_scene_summary() {
     local csv_file="$1"
     awk -F, '
@@ -24,17 +29,17 @@ _report_scene_summary() {
             scene=$1; th=$2+0; tps=$3+0; p95=$6+0; err=$7+0; reconn=$8+0
             if (!(scene in seen)) { seen[scene]=1; order[++n]=scene }
             idx = count[scene]++
-            th_a[scene,idx]=th; tps_a[scene,idx]=tps; p95_a[scene,idx]=p95
-            if (idx==0 || tps > peak_tps[scene]) { peak_tps[scene]=tps; peak_th[scene]=th; peak_idx[scene]=idx }
+            if (idx==0 || tps > peak_tps[scene]) { peak_tps[scene]=tps; peak_th[scene]=th; peak_p95[scene]=p95 }
+            if (idx==0 || th > max_th[scene]) { max_th[scene]=th; max_th_tps[scene]=tps; max_th_p95[scene]=p95 }
             if (err > max_err[scene]) max_err[scene] = err
             if (reconn > max_reconn[scene]) max_reconn[scene] = reconn
         }
         END {
             for (i=1;i<=n;i++) {
-                scene=order[i]; c=count[scene]; last=c-1
+                scene=order[i]; c=count[scene]
                 printf "%s|%d|%.2f|%d|%d|%.2f|%.2f|%.2f|%.2f|%.2f\n", \
                     scene, peak_th[scene], peak_tps[scene], c, \
-                    th_a[scene,last], tps_a[scene,last], p95_a[scene,last], p95_a[scene,peak_idx[scene]], \
+                    max_th[scene], max_th_tps[scene], max_th_p95[scene], peak_p95[scene], \
                     max_err[scene]+0, max_reconn[scene]+0
             }
         }
