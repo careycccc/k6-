@@ -68,6 +68,7 @@
   tr.fail td.status { color: var(--accent-fail); }
   .table-wrap { max-height: 360px; overflow-y: auto; }
   .empty-hint { color: var(--text-dim); font-size: 13px; padding: 30px 0; text-align: center; }
+  .caption { color: var(--text-dim); font-size: 12px; margin-bottom: 8px; }
   .banner {
     background: rgba(255,202,40,0.12); border: 1px solid rgba(255,202,40,0.4); color: var(--accent-wait);
     border-radius: 8px; padding: 10px 16px; font-size: 13px; margin-bottom: 16px;
@@ -93,12 +94,13 @@
       <div class="progress-wrap"><div class="progress-bar" id="progressBar" style="width:0%"></div></div>
     </div>
     <div class="panel">
-      <h2>最新采样点</h2>
+      <h2>最近一次周期采样 <span style="font-weight:400">(运行期间参考值，非最终结果)</span></h2>
+      <div class="caption" id="latestCaption">等待采样...</div>
       <div class="big-num" id="latestTps">-</div>
-      <div class="kv"><span>TPS (当前)</span><b id="latestTpsSmall">-</b></div>
-      <div class="kv"><span>QPS (当前)</span><b id="latestQps">-</b></div>
+      <div class="kv"><span>TPS (周期采样)</span><b id="latestTpsSmall">-</b></div>
+      <div class="kv"><span>QPS (周期采样)</span><b id="latestQps">-</b></div>
       <div class="kv"><span>P95 延迟(ms)</span><b id="latestP95">-</b></div>
-      <div class="kv"><span>已运行(秒)</span><b id="latestT">-</b></div>
+      <div class="kv"><span>采样时间点(秒)</span><b id="latestT">-</b></div>
     </div>
   </div>
 
@@ -267,6 +269,14 @@ async function tick() {
     document.getElementById("latestQps").textContent = latest ? fmt(latest.qps) : "-";
     document.getElementById("latestP95").textContent = latest ? fmt(latest.lat95) : "-";
     document.getElementById("latestT").textContent = latest ? latest.t : "-";
+    const caption = document.getElementById("latestCaption");
+    if (!latest) {
+      caption.textContent = "等待采样...(sysbench 按 --report-interval 周期打印，不是每秒都有)";
+    } else if (status === "finished") {
+      caption.textContent = "该用例已结束，这是运行期间最后一次周期采样；准确的最终结果以下方「已完成用例」表格 / CSV / report.md 为准(两者通常只差零点几个百分点，属于采样窗口不同导致的正常现象)";
+    } else {
+      caption.textContent = "来自 sysbench 运行中的周期性进度行，是实时参考值；该用例结束时会被下方表格里的最终汇总结果覆盖";
+    }
 
     drawChart(document.getElementById("chart"), points);
     renderHistory(data.history || []);
