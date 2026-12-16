@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DBBench Suite · 实时仪表盘</title>
+<style>
+  :root {
+    --bg: #0f1115;
+    --panel: #171a21;
+    --panel-border: #262b35;
+    --text: #e6e8ec;
+    --text-dim: #8a90a0;
+    --accent-tps: #4fc3f7;
+    --accent-qps: #ffb74d;
+    --accent-ok: #66bb6a;
+    --accent-fail: #ef5350;
+    --accent-wait: #ffca28;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: "Segoe UI", "Microsoft YaHei", -apple-system, sans-serif;
+    padding: 24px;
+  }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .sub { color: var(--text-dim); font-size: 13px; margin-bottom: 20px; }
+  .grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+    margin-bottom: 16px;
+  }
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--panel-border);
+    border-radius: 10px;
+    padding: 16px 20px;
+  }
+  .panel h2 { font-size: 14px; color: var(--text-dim); margin: 0 0 10px; font-weight: 500; }
+  .status-row { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+  .badge {
+    display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600;
+  }
+  .badge.running { background: rgba(79,195,247,0.15); color: var(--accent-tps); }
+  .badge.finished { background: rgba(102,187,106,0.15); color: var(--accent-ok); }
+  .badge.waiting { background: rgba(255,202,40,0.15); color: var(--accent-wait); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; animation: pulse 1.4s infinite; }
+  .dot.running { background: var(--accent-tps); }
+  .dot.finished { background: var(--accent-ok); animation: none; }
+  .dot.waiting { background: var(--accent-wait); }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.3; } }
+  .big-num { font-size: 28px; font-weight: 700; }
+  .kv { display: flex; justify-content: space-between; font-size: 13px; padding: 4px 0; color: var(--text-dim); }
+  .kv b { color: var(--text); font-weight: 500; }
+  .progress-wrap { background: #0b0d11; border-radius: 999px; height: 8px; overflow: hidden; margin: 10px 0; }
+  .progress-bar { height: 100%; background: linear-gradient(90deg, var(--accent-tps), var(--accent-qps)); transition: width .4s ease; }
+  .legend { display: flex; gap: 18px; font-size: 12px; color: var(--text-dim); margin-bottom: 8px; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .swatch { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+  canvas { width: 100%; height: 260px; display: block; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--panel-border); }
+  th { color: var(--text-dim); font-weight: 500; }
+  tr.ok td.status { color: var(--accent-ok); }
+  tr.fail td.status { color: var(--accent-fail); }
+  .table-wrap { max-height: 360px; overflow-y: auto; }
+  .empty-hint { color: var(--text-dim); font-size: 13px; padding: 30px 0; text-align: center; }
+  .banner {
+    background: rgba(255,202,40,0.12); border: 1px solid rgba(255,202,40,0.4); color: var(--accent-wait);
+    border-radius: 8px; padding: 10px 16px; font-size: 13px; margin-bottom: 16px;
+  }
+</style>
+</head>
+<body>
+  <h1>DBBench Suite · 实时仪表盘</h1>
+  <div class="sub" id="subtitle">正在连接...</div>
+  <div class="banner" id="disconnectBanner" style="display:none"></div>
+
+  <div class="grid">
+    <div class="panel">
+      <h2>当前进度</h2>
+      <div class="status-row">
+        <span class="dot" id="statusDot"></span>
+        <span class="badge" id="statusBadge">等待中</span>
+      </div>
+      <div class="kv"><span>测试标签</span><b id="label">-</b></div>
+      <div class="kv"><span>当前场景</span><b id="curScene">-</b></div>
+      <div class="kv"><span>当前并发</span><b id="curThreads">-</b></div>
+      <div class="kv"><span>用例进度</span><b id="progressText">0 / 0</b></div>
+      <div class="progress-wrap"><div class="progress-bar" id="progressBar" style="width:0%"></div></div>
+    </div>
+    <div class="panel">
+      <h2>最新采样点</h2>
+      <div class="big-num" id="latestTps">-</div>
+      <div class="kv"><span>TPS (当前)</span><b id="latestTpsSmall">-</b></div>
+      <div class="kv"><span>QPS (当前)</span><b id="latestQps">-</b></div>
+      <div class="kv"><span>P95 延迟(ms)</span><b id="latestP95">-</b></div>
+      <div class="kv"><span>已运行(秒)</span><b id="latestT">-</b></div>
+    </div>
+  </div>
+
+  <div class="panel" style="margin-bottom:16px;">
+    <h2>实时吞吐曲线(当前用例)</h2>
+    <div class="legend">
+      <span><i class="swatch" style="background:var(--accent-tps)"></i> TPS</span>
+      <span><i class="swatch" style="background:var(--accent-qps)"></i> QPS</span>
+    </div>
+    <canvas id="chart" width="1200" height="260"></canvas>
+  </div>
+
+  <div class="panel">
+    <h2>已完成用例</h2>
+    <div class="table-wrap">
+      <table id="historyTable">
+        <thead>
+          <tr><th>场景</th><th>并发</th><th>TPS</th><th>QPS</th><th>平均延迟(ms)</th><th>P95延迟(ms)</th><th>状态</th></tr>
+        </thead>
+        <tbody id="historyBody"></tbody>
+      </table>
+      <div class="empty-hint" id="historyEmpty">暂无已完成用例</div>
+    </div>
+  </div>
+
+<script>
+const statusText = { running: "运行中", finished: "已完成", waiting: "等待中" };
+let hasEverConnected = false;
+
+function fmt(v, digits) {
+  if (v === undefined || v === null || v === "") return "-";
+  const n = Number(v);
+  if (Number.isNaN(n)) return String(v);
+  return n.toFixed(digits === undefined ? 2 : digits);
+}
+
+// 计算一组数值的绘图范围：取 min~max 再各加一点留白，而不是直接 0~max。
+// 真实压测里 TPS/QPS 往往在一个较窄的区间内小幅波动(比如 280~300)，如果硬从 0
+// 画到 max，所有点都会贴着顶部挤成一条看不出变化的"假直线"，看起来就像没数据。
+function computeRange(values) {
+  let min = Math.min(...values);
+  let max = Math.max(...values);
+  if (min === max) {
+    const pad = Math.max(Math.abs(min) * 0.1, 1);
+    return { min: min - pad, max: max + pad };
+  }
+  const pad = (max - min) * 0.15;
+  return { min: min - pad, max: max + pad };
+}
+
+function drawChart(canvas, points) {
+  const ctx = canvas.getContext("2d");
+  const w = canvas.width, h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = "#0b0d11";
+  ctx.fillRect(0, 0, w, h);
+  if (!points || points.length < 2) {
+    ctx.fillStyle = "#8a90a0";
+    ctx.font = "13px sans-serif";
+    ctx.fillText("等待采样数据...(每个用例每 2 秒更新一次，sysbench 自身按 --report-interval 出点)", 16, h / 2);
+    return;
+  }
+  const padL = 50, padR = 20, padT = 10, padB = 24;
+  const plotW = w - padL - padR, plotH = h - padT - padB;
+
+  const tpsRange = computeRange(points.map(p => p.tps));
+  const qpsRange = computeRange(points.map(p => p.qps));
+
+  // 网格
+  ctx.strokeStyle = "#1f242e";
+  ctx.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) {
+    const y = padT + plotH * i / 4;
+    ctx.beginPath();
+    ctx.moveTo(padL, y);
+    ctx.lineTo(w - padR, y);
+    ctx.stroke();
+  }
+
+  function drawLine(key, range, color) {
+    ctx.beginPath();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    points.forEach((p, i) => {
+      const x = padL + (plotW * i) / (points.length - 1);
+      const ratio = (p[key] - range.min) / (range.max - range.min);
+      const y = padT + plotH - ratio * plotH;
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+    ctx.fillStyle = color;
+    points.forEach((p, i) => {
+      const x = padL + (plotW * i) / (points.length - 1);
+      const ratio = (p[key] - range.min) / (range.max - range.min);
+      const y = padT + plotH - ratio * plotH;
+      ctx.beginPath();
+      ctx.arc(x, y, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  }
+  drawLine("tps", tpsRange, "#4fc3f7");
+  drawLine("qps", qpsRange, "#ffb74d");
+
+  // 坐标轴标签(两条线各自独立比例，标出各自当前窗口的数值范围)
+  ctx.fillStyle = "#4fc3f7";
+  ctx.font = "11px sans-serif";
+  ctx.fillText("TPS " + tpsRange.min.toFixed(0) + "~" + tpsRange.max.toFixed(0), padL, padT + 10);
+  ctx.fillStyle = "#ffb74d";
+  ctx.fillText("QPS " + qpsRange.min.toFixed(0) + "~" + qpsRange.max.toFixed(0), padL + 160, padT + 10);
+
+  ctx.fillStyle = "#8a90a0";
+  ctx.fillText("t=" + points[0].t + "s", padL, h - 6);
+  ctx.fillText("t=" + points[points.length - 1].t + "s", w - padR - 50, h - 6);
+}
+
+function renderHistory(history) {
+  const body = document.getElementById("historyBody");
+  const empty = document.getElementById("historyEmpty");
+  if (!history || history.length === 0) {
+    body.innerHTML = "";
+    empty.style.display = "block";
+    return;
+  }
+  empty.style.display = "none";
+  const rows = history.slice().reverse().map(h => {
+    const ok = h.ok === true || h.ok === "true";
+    return `<tr class="${ok ? 'ok' : 'fail'}">
+      <td>${h.scene}</td><td>${h.threads}</td>
+      <td>${fmt(h.tps)}</td><td>${fmt(h.qps)}</td>
+      <td>${fmt(h.avg)}</td><td>${fmt(h.p95)}</td>
+      <td class="status">${ok ? "成功" : "失败"}</td>
+    </tr>`;
+  });
+  body.innerHTML = rows.join("");
+}
+
+async function tick() {
+  try {
+    const res = await fetch("/api/status", { cache: "no-store" });
+    const data = await res.json();
+    hasEverConnected = true;
+    document.getElementById("disconnectBanner").style.display = "none";
+    const meta = data.meta || {};
+    const status = meta.status || "waiting";
+
+    document.getElementById("subtitle").textContent =
+      "本地压测实时数据，每 2 秒自动刷新一次 · 最后更新: " + (meta.updated_at || "-");
+    document.getElementById("statusBadge").className = "badge " + status;
+    document.getElementById("statusBadge").textContent = statusText[status] || status;
+    document.getElementById("statusDot").className = "dot " + status;
+    document.getElementById("label").textContent = meta.label || "-";
+
+    const cur = meta.current || {};
+    document.getElementById("curScene").textContent = cur.scene || "-";
+    document.getElementById("curThreads").textContent = cur.threads || "-";
+
+    const total = meta.total_jobs || 0;
+    const completed = meta.completed_jobs || 0;
+    document.getElementById("progressText").textContent = completed + " / " + total;
+    document.getElementById("progressBar").style.width = total > 0 ? (completed / total * 100) + "%" : "0%";
+
+    const points = data.points || [];
+    const latest = points.length ? points[points.length - 1] : null;
+    document.getElementById("latestTps").textContent = latest ? fmt(latest.tps) : "-";
+    document.getElementById("latestTpsSmall").textContent = latest ? fmt(latest.tps) : "-";
+    document.getElementById("latestQps").textContent = latest ? fmt(latest.qps) : "-";
+    document.getElementById("latestP95").textContent = latest ? fmt(latest.lat95) : "-";
+    document.getElementById("latestT").textContent = latest ? latest.t : "-";
+
+    drawChart(document.getElementById("chart"), points);
+    renderHistory(data.history || []);
+  } catch (e) {
+    const banner = document.getElementById("disconnectBanner");
+    banner.style.display = "block";
+    banner.textContent = hasEverConnected
+      ? "⚠ 与本地仪表盘 server 失去连接，页面上显示的是最后一次拿到的数据(压测可能已经结束，server 已关闭)"
+      : "等待压测开始...(server 已启动，还没有数据)";
+  }
+}
+
+tick();
+setInterval(tick, 2000);
+</script>
+</body>
+</html>

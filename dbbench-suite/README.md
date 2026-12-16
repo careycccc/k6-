@@ -24,6 +24,11 @@ DBBench Suite：标准化脚本 + 自动出报告 + 一键对比。
   最后汇总"成功几条/失败几条"，而不是直接整个脚本退出
 - **对比不要求两份报告完全对齐**：按"场景+并发"关联，某一行对不上会跳过并提示，
   不会假设两份 CSV 行数/顺序一致
+- **压测过程中的本地网页仪表盘**：效果类似 [locust](https://locust.io/)，浏览器打开
+  `http://127.0.0.1:8089` 能看实时 TPS/QPS 曲线、当前场景/并发、已完成用例列表；
+  纯 python3 标准库实现，不用额外 `pip install`，没装 python3 也不影响压测本身
+- **跑完自动出一份带性能建议的 Markdown 报告**：每个场景的最佳并发、拐点识别、
+  规则化的瓶颈分析(写路径瓶颈/索引维护开销/低并发即见顶等)，不只是一份 CSV 原始数据
 
 ## 快速开始
 
@@ -83,6 +88,30 @@ chmod +x dbbench.sh compare.sh lib/common.sh
 ./dbbench.sh all
 ```
 
+跑起来之后，如果本机装了 `python3`(标准库即可)，终端会打印一行：
+
+```
+[ OK  ] 实时仪表盘已启动，浏览器打开 http://127.0.0.1:8089 可看动态曲线
+```
+
+浏览器打开这个地址，就能看到类似 locust 的实时仪表盘：当前跑到哪个场景/第几档并发、
+实时 TPS/QPS 折线图、已完成用例的汇总表格，每 2 秒自动刷新一次。
+
+压测全部跑完后，仪表盘**不会立刻关掉**——终端会停下来等你看完最终结果再按回车：
+
+```
+[INFO ] 仪表盘还在跑: http://127.0.0.1:8089 （最终结果已经在上面刷新出来了，看完按回车键关闭仪表盘并继续）
+```
+
+（如果是在非交互环境里跑的，比如 CI/脚本调用，这一步会自动跳过，不会卡住自动化流程。）
+
+跑完同时会自动生成一份带性能建议的 Markdown 报告 `reports/report_<label>_<时间戳>.md`，
+也可以针对历史 CSV 单独重新生成：
+
+```bash
+./dbbench.sh report reports/benchmark_default_20261216_090000.csv
+```
+
 ## 使用示例
 
 ### 示例 1：对比 MySQL 5.7 vs MySQL 8.0
@@ -135,6 +164,8 @@ vim config.local.conf   # TEST_LABEL="after"
 | `RUN_POINT_SELECT` 等 7 个开关 | `true` | 是否跑对应场景，见下表 |
 | `TEST_LABEL` | `default` | 测试标签，用于区分被测对象，会出现在报告文件名里 |
 | `SYSBENCH_EXTRA_ARGS` | 空 | 额外透传给 sysbench 的参数，比如 `--mysql-ssl=on` |
+| `ENABLE_DASHBOARD` | `true` | 是否启动实时仪表盘；没装 python3 或设为 `false` 都只是跳过仪表盘，不影响压测本身 |
+| `DASHBOARD_PORT` | 8089 | 仪表盘监听端口，只绑定 `127.0.0.1`，不对外网暴露 |
 
 ## 测试场景说明
 
@@ -154,7 +185,8 @@ vim config.local.conf   # TEST_LABEL="after"
 
 ```
 reports/
-├── benchmark_MySQL8.0_20261214_170000.csv   # 汇总报告
+├── benchmark_MySQL8.0_20261214_170000.csv   # 汇总报告(CSV，给 compare.sh 用)
+├── report_MySQL8.0_20261214_170000.md       # 性能报告(Markdown，含拐点识别+性能建议)
 ├── raw_MySQL8.0_20261214_170000/            # 每个场景/并发档的原始 sysbench 输出
 │   ├── 只读点查_t1.log
 │   ├── 只读点查_t4.log
@@ -182,8 +214,14 @@ dbbench-suite/
 ├── config.conf          # 配置模板（可提交）
 ├── config.local.conf    # 你的真实配置（自己创建，不进 git）
 ├── lib/
-│   └── common.sh         # 公共函数：日志、预检查、sysbench 封装、结果解析
+│   ├── common.sh         # 公共函数：日志、预检查、sysbench 封装、结果解析
+│   ├── dashboard.sh      # 实时仪表盘数据落盘 + 启停控制
+│   └── report.sh         # 根据 CSV 生成 Markdown 性能报告
+├── dashboard/
+│   ├── server.py         # 仪表盘后端(python3 标准库 http.server，无第三方依赖)
+│   └── index.html        # 仪表盘前端(纯 HTML/CSS/JS，不依赖外部 CDN)
 ├── reports/              # 测试报告输出目录（内容不进 git）
+│   └── .live/            # 仪表盘运行期间的实时数据(meta/history/points)，不进 git
 ├── LICENSE
 └── README.md
 ```
@@ -208,6 +246,17 @@ A: 会。单个用例失败只会被记一条失败，继续跑剩下的用例�
 **Q: 两次测试的场景/并发梯度配置不一样，还能对比吗？**
 A: 能跑，但只有"场景+并发"都能在两份报告里对上的行才会出现在对比表里，
 对不上的行会在终端提示并跳过。
+
+**Q: 仪表盘里 TPS/QPS 折线图一直显示"等待采样数据"？**
+A: sysbench 是按 `--report-interval`(默认 10 秒)才打印一次周期性进度，如果单档并发的
+`TEST_TIME` 比较短(比如只有十几秒)，可能整档测试跑完也就只出现 0~1 个采样点，这种情况
+折线图确实没什么好画的，属于正常现象，不是 bug；默认配置 `TEST_TIME=120` 下每档会有
+十几个采样点，能看出正常的波动曲线。
+
+**Q: 仪表盘里"性能建议"写的瓶颈原因靠谱吗？**
+A: 这是基于本次压测数据的规则化启发式分析(比如写吞吐明显低于读吞吐、低并发就见顶等)，
+用来帮你快速定位可能的方向，不是确诊结论，具体原因建议结合服务器 CPU/IO/锁等待等监控
+指标进一步核实。
 
 ## 许可证
 
