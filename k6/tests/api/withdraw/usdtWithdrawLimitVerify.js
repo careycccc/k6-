@@ -52,6 +52,7 @@ import { generateRandomPhone } from '../../utils/accountGenerator.js';
 import { getEnvByTenantId } from '../../../config/envconfig.js';
 import { loginWithPassword } from '../recharge/rechargeLevel.service.js';
 import { manualRecharge } from '../recharge/manualRecharge.js';
+import { getAccountBalance } from '../balance/balance.test.js';
 import { setWithdrawPassword, getWithdrawBasicInfo, getUserWithdrawWallet } from './withdrawApi.js';
 import { addFrontBankCard, addFrontUsdt, getBankCode } from './addWalletApi.js';
 import { runBackendWithdrawApproval, getWithdrawLockPageList, lockWithdrawOrder, cancelWithdrawOrder } from './backendWithdrawApi.js';
@@ -153,33 +154,48 @@ function pickWithdrawAmount(basicInfo, balance) {
 }
 
 /**
+ * 查真实余额(同时会触发RecoverSaasBalance把游戏侧余额同步回主钱包)，不够就补一笔
+ * 充值。2026-12-17实测纠正：之前以为msgCode=142是"等一下就好"的瞬时同步延迟，
+ * 重试6次×10秒(共等1分钟)依然复现，说明不是单纯延迟——用getAccountBalance实测
+ * 确认"提交→取消退款→再提交→走完Pass"这条路径本身余额扣减是干净的(80000→79800→
+ * 取消退回80000→再扣200→79800，分毫不差)，但更长的操作序列(攒够N次+期间穿插USDT
+ * 拦截断言)累积后确实会report Balance is not enough——根因还没有100%榨干查清楚，
+ * 但"遇到142就查一次真实余额、不够就补充值"这个防御性处理，不管根因具体是什么都
+ * 能让脚本继续往下走，比单纯等待靠谱。
+ */
+function ensureSufficientBalance(adminToken, userId, token, minAmount) {
+    const bal = getAccountBalance(token);
+    console.log(`[${TAG}] 当前真实余额: ${JSON.stringify(bal)}`);
+    if (!bal || bal.balance < minAmount) {
+        console.warn(`[${TAG}] 余额(${bal && bal.balance})不足${minAmount}，补充值${RECHARGE_AMOUNT}`);
+        manualRecharge(adminToken, userId, RECHARGE_AMOUNT, 0, 'UsdtLimitVerify top-up', 3, true);
+        sleep(2);
+    }
+}
+
+/**
  * 直接调WithdrawApply，返回完整原始响应（withdrawApi.js的withdrawApply失败时会丢弃细节，
  * 这里要保留）。两种已知的"不是真失败、要退避重试"的瞬时错误：
  *   - msgCode=13 访问太频繁，参照 negativeBalanceWithdraw.test.js 已验证过的模式：
  *     最多3次，每次等 attempt*5 秒。
- *   - msgCode=142 Balance is not enough：2026-12-17实测追查到根因——查/用余额最终
- *     都要经过 /api/ThirdGame/RecoverSaasBalance 向第三方游戏SaaS平台同步，这条
- *     链路本身就不稳定(同一会员的提现审核流程里 ThirdWithdraw 也几乎每次都报错，
- *     是同一个三方依赖)。verifyInviteTurntableManualSpin.test.js 的 selfBet() 在
- *     "充值后立刻投注"场景也记录过同样的 msgCode=142，用5秒退避重试处理。这里把
- *     重试力度加大到6次、每次10秒(最多等1分钟)，尽量等这条三方链路自己恢复；如果
- *     达到重试上限依然是142，不再继续等，把它当成这次环境本身的三方不稳定性如实
- *     上抛给调用方判断，不是USDT限制功能的bug。
+ *   - msgCode=142 Balance is not enough：遇到时先查一次真实余额，不够就补充值，再
+ *     重试（见 ensureSufficientBalance 注释），不再只靠干等。
  */
-function attemptWithdraw(token, amount, walletId, withdrawCategoryId, withdrawType) {
+function attemptWithdraw(adminToken, userId, token, amount, walletId, withdrawCategoryId, withdrawType) {
     let res = null;
-    for (let attempt = 1; attempt <= 6; attempt++) {
+    for (let attempt = 1; attempt <= 4; attempt++) {
         res = tenantRequest('/api/Withdraw/WithdrawApply', {
             amount, walletId, withdrawCategoryId, withdrawType, withdrawPassword: WITHDRAW_PASSWORD
         }, { token, isDesk: true });
         if (res && res.msgCode === 13) {
-            console.warn(`[${TAG}] msgCode=13 访问太频繁，${attempt * 5}s后重试(${attempt}/6)`);
+            console.warn(`[${TAG}] msgCode=13 访问太频繁，${attempt * 5}s后重试(${attempt}/4)`);
             sleep(attempt * 5);
             continue;
         }
-        if (res && res.msgCode === 142 && attempt < 6) {
-            console.warn(`[${TAG}] msgCode=142 三方余额同步链路不稳定，10s后重试(${attempt}/6)`);
-            sleep(10);
+        if (res && res.msgCode === 142 && attempt < 4) {
+            console.warn(`[${TAG}] msgCode=142，查真实余额+按需补充值后重试(${attempt}/4)`);
+            ensureSufficientBalance(adminToken, userId, token, amount * 3);
+            sleep(2);
             continue;
         }
         break;
@@ -227,7 +243,7 @@ function makeOneSuccessfulWithdraw(adminToken, member, withdrawType, basicInfo, 
         console.error(`[${TAG}] ❌ 拿不到${withdrawType}的categoryId/walletId`);
         return false;
     }
-    const res = attemptWithdraw(token, amount, walletId, categoryId, withdrawType);
+    const res = attemptWithdraw(adminToken, member.userId, token, amount, walletId, categoryId, withdrawType);
     if (!res || res.msgCode !== 0) {
         console.error(`[${TAG}] ❌ ${withdrawType}提现提交失败: msgCode=${res && res.msgCode} msg=${res && res.msg}`);
         return false;
@@ -249,11 +265,11 @@ function makeOneSuccessfulWithdraw(adminToken, member, withdrawType, basicInfo, 
  *     (2026-12-17 实测踩过这个坑：金额太小返回10023，被旧版逻辑当成"没被拦截=放行")。
  * @param {number} n 当前这组断言对应的配置N值，用于拼出期望的Toast文案
  */
-function assertUsdtAttempt(member, basicInfo, amount, n, expectBlocked, label) {
+function assertUsdtAttempt(adminToken, member, basicInfo, amount, n, expectBlocked, label) {
     const token = tok(member);
     const walletId = getUserWithdrawWallet(token, 'USDT');
     const categoryId = getCategoryId(basicInfo, 'USDT');
-    const res = attemptWithdraw(token, amount, walletId, categoryId, 'USDT');
+    const res = attemptWithdraw(adminToken, member.userId, token, amount, walletId, categoryId, 'USDT');
 
     const msgCode = res && res.msgCode;
     const actuallyBlocked = msgCode === BLOCKED_MSG_CODE;
@@ -301,7 +317,7 @@ function scenarioBoundarySweep(adminToken, envConfig, n) {
     // 不能审核完立刻查——否则会把"还没来得及同步"误判成"业务没放行"。
     for (let i = 0; i < n; i++) {
         const realCount = waitForSuccessCount(adminToken, member.userId, i);
-        results.push(assertUsdtAttempt(member, basicInfo, amount, n, true, `成功次数=${realCount}(预期<N=${n})`));
+        results.push(assertUsdtAttempt(adminToken, member, basicInfo, amount, n, true, `成功次数=${realCount}(预期<N=${n})`));
         if (!makeOneSuccessfulWithdraw(adminToken, member, 'BankCard', basicInfo, amount)) {
             console.error(`[${TAG}] ❌ 第${i + 1}次攒成功提现失败，中断边界扫描`);
             return { pass: results.every((r) => r.pass), results };
@@ -310,26 +326,31 @@ function scenarioBoundarySweep(adminToken, envConfig, n) {
 
     // 刚好达到n次：应该放行，这笔USDT会真实提交，顺手把它审核到Pass（它自己也算一次新的成功提现）
     const atBoundaryCount = waitForSuccessCount(adminToken, member.userId, n);
-    const boundaryCheck = assertUsdtAttempt(member, basicInfo, amount, n, false, `成功次数=${atBoundaryCount}(已达N=${n})`);
+    const boundaryCheck = assertUsdtAttempt(adminToken, member, basicInfo, amount, n, false, `成功次数=${atBoundaryCount}(已达N=${n})`);
     results.push(boundaryCheck);
 
     if (boundaryCheck.actuallyBlocked) {
         console.error(`[${TAG}] ❌ 达到N次后仍被拦截，"超过N次仍放行"复核无法继续`);
-    } else if (!runBackendWithdrawApproval(adminToken, member.userId, 'USDT', amount, true)) {
-        console.error(`[${TAG}] ❌ 边界USDT提现后台审核失败，跳过"超过N次仍放行"复核`);
     } else {
-        const afterCount = waitForSuccessCount(adminToken, member.userId, n + 1);
-        const afterCheck = assertUsdtAttempt(member, basicInfo, amount, n, false, `成功次数=${afterCount}(已超过N=${n})`);
-        // "超过N次仍放行"是锦上添花的复核点，不是USDT限制本身的核心断言——2026-12-17
-        // 实测追查到：查/用余额最终都经过 /api/ThirdGame/RecoverSaasBalance 向第三方
-        // 游戏SaaS平台同步，这条链路本身不稳定(attemptWithdraw里已经加了6次*10s退避
-        // 重试，但有时依然会持续报 msgCode=142 Balance is not enough，不是真的余额
-        // 不够)。这是测试环境的三方依赖问题，不是USDT限制功能本身的回归，遇到时只记
-        // 警告、不计入pass/fail，避免被无关的环境噪音污染场景A的结论。
-        if (afterCheck.unexpectedError) {
-            console.warn(`[${TAG}] ⚠️ "超过N次仍放行"复核撞上了跟USDT限制无关的意外错误，跳过此断言点，不计入场景A结果`);
+        // 2026-12-17实测追查到：这笔USDT刚提交成功，订单还没来得及同步进
+        // GetWithdrawLockPageList的查询索引，紧跟着立刻查会"未找到待审核订单"
+        // (不是withdrawState命名不同导致查不到——直接用GetWithdrawLockPageList试探
+        // 过，不传withdrawState/传"Wait"/传"Submitted"结果一样，都能查到；单纯是
+        // 时序，等几秒再查就有了)。
+        sleep(5);
+        if (!runBackendWithdrawApproval(adminToken, member.userId, 'USDT', amount, true)) {
+            console.error(`[${TAG}] ❌ 边界USDT提现后台审核失败，跳过"超过N次仍放行"复核`);
         } else {
-            results.push(afterCheck);
+            const afterCount = waitForSuccessCount(adminToken, member.userId, n + 1);
+            const afterCheck = assertUsdtAttempt(adminToken, member, basicInfo, amount, n, false, `成功次数=${afterCount}(已超过N=${n})`);
+            // "超过N次仍放行"是锦上添花的复核点，不是USDT限制本身的核心断言——遇到跟
+            // USDT限制无关的意外错误(比如依然撞上三方链路问题)时只记警告、不计入
+            // pass/fail，避免被无关的环境噪音污染场景A的结论。
+            if (afterCheck.unexpectedError) {
+                console.warn(`[${TAG}] ⚠️ "超过N次仍放行"复核撞上了跟USDT限制无关的意外错误，跳过此断言点，不计入场景A结果`);
+            } else {
+                results.push(afterCheck);
+            }
         }
     }
 
@@ -351,7 +372,7 @@ function scenarioSwitchOff(adminToken, envConfig) {
     const amount = pickWithdrawAmount(basicInfo, RECHARGE_AMOUNT);
 
     const realCount = countSuccessWithdrawals(adminToken, member.userId);
-    const check = assertUsdtAttempt(member, basicInfo, amount, 1, false, `开关关闭,成功次数=${realCount}(全新会员)`);
+    const check = assertUsdtAttempt(adminToken, member, basicInfo, amount, 1, false, `开关关闭,成功次数=${realCount}(全新会员)`);
 
     console.log(`[${TAG}] ====== 场景B结果: ${check.pass ? '✅ 通过(开关关闭时不受限)' : '❌ 不符合预期'} ======`);
     return check;
@@ -369,12 +390,12 @@ function scenarioOtherChannelsUnaffected(adminToken, envConfig) {
     if (!basicInfo) { console.error(`[${TAG}] ❌ 拿不到提现基础信息`); return { pass: false }; }
     const amount = pickWithdrawAmount(basicInfo, RECHARGE_AMOUNT);
 
-    const usdtCheck = assertUsdtAttempt(member, basicInfo, amount, 1, true, 'USDT应被拦截(全新会员)');
+    const usdtCheck = assertUsdtAttempt(adminToken, member, basicInfo, amount, 1, true, 'USDT应被拦截(全新会员)');
 
     const token = tok(member);
     const walletId = getUserWithdrawWallet(token, 'BankCard');
     const categoryId = getCategoryId(basicInfo, 'BankCard');
-    const res = attemptWithdraw(token, amount, walletId, categoryId, 'BankCard');
+    const res = attemptWithdraw(adminToken, member.userId, token, amount, walletId, categoryId, 'BankCard');
     const bankOk = !!(res && res.msgCode === 0);
     console.log(`[${TAG}] 银行卡提现 msgCode=${res && res.msgCode} ${bankOk ? '✅ PASS(正常放行)' : '❌ FAIL(应该放行却被拦截)'}`);
 
@@ -408,13 +429,13 @@ function scenarioNonPassStatusNotCounted(adminToken, envConfig) {
     // 步骤1：提交一笔BankCard提现，什么都不做(停留Submitted/审核中)，验证USDT依然被拦截
     const token1 = tok(member);
     const walletId = getUserWithdrawWallet(token1, 'BankCard');
-    const submitRes = attemptWithdraw(token1, amount, walletId, categoryId, 'BankCard');
+    const submitRes = attemptWithdraw(adminToken, member.userId, token1, amount, walletId, categoryId, 'BankCard');
     if (!submitRes || submitRes.msgCode !== 0) {
         console.error(`[${TAG}] ❌ 提交待处理提现失败: msgCode=${submitRes && submitRes.msgCode}`);
         return { pass: false };
     }
     sleep(2);
-    results.push(assertUsdtAttempt(member, basicInfo, amount, 1, true, '存在1笔Submitted(审核中)记录,0笔Pass'));
+    results.push(assertUsdtAttempt(adminToken, member, basicInfo, amount, 1, true, '存在1笔Submitted(审核中)记录,0笔Pass'));
 
     // 步骤2：把这笔提现锁定后取消(落地状态Reject)，验证USDT依然被拦截
     const orderInfo = getWithdrawLockPageList(adminToken, member.userId, 'BankCard', amount, amount, true);
@@ -430,7 +451,7 @@ function scenarioNonPassStatusNotCounted(adminToken, envConfig) {
         return { pass: results.every((r) => r.pass), results };
     }
     sleep(3);
-    results.push(assertUsdtAttempt(member, basicInfo, amount, 1, true, '存在1笔Reject(已拒绝)记录,0笔Pass'));
+    results.push(assertUsdtAttempt(adminToken, member, basicInfo, amount, 1, true, '存在1笔Reject(已拒绝)记录,0笔Pass'));
 
     // 步骤3：真正走完一笔到Pass，验证这时候才放行。这一步只是收尾确认，不是场景D独有
     // 要验证的东西——"达标后确实放行"这个判断逻辑已经在场景A(N=1)的TC8里完整验证过，
@@ -443,7 +464,7 @@ function scenarioNonPassStatusNotCounted(adminToken, envConfig) {
         return { pass: results.every((r) => r.pass), results };
     }
     const realCount = waitForSuccessCount(adminToken, member.userId, 1);
-    const finalCheck = assertUsdtAttempt(member, basicInfo, amount, 1, false, `真正成功次数=${realCount}(已达N=1)`);
+    const finalCheck = assertUsdtAttempt(adminToken, member, basicInfo, amount, 1, false, `真正成功次数=${realCount}(已达N=1)`);
     if (finalCheck.unexpectedError) {
         console.warn(`[${TAG}] ⚠️ 步骤3"真正放行"复核撞上了跟USDT限制无关的意外错误，跳过此断言点，不计入场景D结果`);
     } else {
