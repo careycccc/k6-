@@ -104,6 +104,19 @@ module.exports = [
         ],
     },
     {
+        id: 'finance.usdtWithdrawLimit',
+        menu: ['finance', 'withdrawSecurity'],
+        kind: 'verify',
+        title: 'USDT提现限制(前N次提现禁用USDT)验证',
+        description: '验证开关IsLimitUSDTWithdrawBySuccessCount：累计成功提现(任意渠道合并计数)未达N次时USDT被拦截(code:11 msgCode:10070)，达到N次后永久放行(超过N次也一直放行)；开关关闭时不受限；USDT限制不影响其它渠道正常提现；只统计Pass状态(Submitted/Reject不计入)。覆盖5个场景、22条用例，全部实测通过，默认同时跑N=1/N=3两轮。',
+        scriptPath: `${WITHDRAW_DIR}/usdtWithdrawLimitVerify.js`,
+        testCasesPath: `${WITHDRAW_DIR}/USDT_WITHDRAW_LIMIT_TESTCASES.md`,
+        params: [
+            { key: 'TENANT_ID', label: '租户ID', type: 'select', required: true, default: '3004', options: TENANT_OPTS },
+            { key: 'N_LIST', label: 'N值列表(逗号分隔，每个N值独立跑一轮边界扫描)', type: 'text', default: '1,3' },
+        ],
+    },
+    {
         id: 'finance.withdrawSingleOrMulti',
         menu: ['finance', 'withdrawSecurity'],
         kind: 'seed',
