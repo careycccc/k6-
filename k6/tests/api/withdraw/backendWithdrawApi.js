@@ -189,6 +189,38 @@ export function confirmWithdrawOrder(adminToken, userId, orderInfo, forceTenant 
 }
 
 /**
+ * 取消提现订单（2026-12-17 实测确认存在的接口；"拒绝/Reject/Refuse/Deny"这些命名
+ * 候选在本后台都是404，这个系统里"审核不通过"对应的动作叫Cancel，不是Reject）
+ * @param {string} adminToken - 后台管理员token
+ * @param {number} userId - 用户ID
+ * @param {object} orderInfo - 订单信息 {orderNo, createTime}
+ * @param {string} remark - 备注（可选）
+ * @param {boolean} [forceTenant=false]
+ * @returns {boolean} 是否成功
+ */
+export function cancelWithdrawOrder(adminToken, userId, orderInfo, remark = 'Auto cancel by K6', forceTenant = false) {
+    const api = '/api/WithdrawOrder/CancelWithdrawOrder';
+    const tag = 'CancelWithdrawOrder';
+
+    const payload = {
+        orderNo: orderInfo.orderNo,
+        userId: userId,
+        createTime: orderInfo.createTime,
+        remark: remark
+    };
+
+    const response = tenantRequest(api, payload, { token: adminToken, isDesk: false, forceTenant });
+
+    if (!response || response.msgCode !== 0) {
+        console.error(`[${tag}] 取消提现失败:`, response);
+        return false;
+    }
+
+    console.log(`[${tag}] ✅ 取消提现成功: ${orderInfo.orderNo}`);
+    return true;
+}
+
+/**
  * 人工确认出款（三方提现失败时的保底方案）
  * @param {string} adminToken - 后台管理员token
  * @param {number} userId - 用户ID
