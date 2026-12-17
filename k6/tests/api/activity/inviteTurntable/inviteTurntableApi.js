@@ -414,3 +414,87 @@ export function clickWheelWithdraw(amount, userToken) {
         return { success: false };
     }
 }
+
+/**
+ * 提现到外部钱包(银行卡/USDT/电子钱包等)——区别于 clickWheelWithdraw(提现到主钱包)。
+ * 2026-12-17新增：当后台 IsInvitedWheelCashToMainWallet=0(不提现到主钱包，直接提
+ * 现到外部钱包)时，实测抓包确认 SumitInvitedWheelWithdraw 的payload要多带一个
+ * withdrawWalletInfo 字段 {walletId, withdrawType, withdrawCategoryId, withdrawPassword}，
+ * 跟常规提现 /api/Withdraw/WithdrawApply 的钱包信息字段结构一致，只是外层多包了一层
+ * withdrawWalletInfo、换了个接口名。此前项目里所有调用点(含 clickWheelWithdraw 本身)
+ * 都只测过 =1(提现到主钱包)这条分支，没有任何代码覆盖过这个字段，故新增而非改造
+ * clickWheelWithdraw，避免影响现有十几处调用方。
+ *
+ * ⚠️ 2026-12-17实测踩坑：底层 httpClient 的自动签名(SignatureUtil.calculateSignature，
+ * libs/utils/signature.js)只对payload顶层字段按key字母序排序后再JSON.stringify，
+ * 不会递归排序嵌套对象内部的字段——而后端对 withdrawWalletInfo 这个嵌套对象的签名
+ * 校验，要求其内部字段也必须严格按字母序排列(walletId < withdrawCategoryId <
+ * withdrawPassword < withdrawType)，顺序错了会直接报 msgCode:3 "Wrong signature"
+ * (不是什么别的业务错误，就是纯签名校验失败)。用一次性探针脚本实测确认：按原始
+ * 直觉顺序{walletId,withdrawType,withdrawCategoryId,withdrawPassword}必定报
+ * Wrong signature；改成字母序{walletId,withdrawCategoryId,withdrawPassword,
+ * withdrawType}、withdrawCategoryId保持数字类型(不要转字符串，同样实测确认转字符串
+ * 依然签名失败)，才能通过签名校验(验证时改用一个空转盘账户发真实请求，拿到的是业务层
+ * msgCode:502 "The data does not exist"——不再是签名错误，是"没有可提现的转盘奖金"
+ * 这个符合预期的后续业务报错，证明签名已经校验通过)。所以这里 withdrawWalletInfo
+ * 对象字面量的字段书写顺序不是随手写的，不能"顺手"改成更符合直觉的顺序。
+ *
+ * 返回里保留原始 code/msgCode/msg（不像 clickWheelWithdraw 那样简化成单一布尔值），
+ * 调用方需要精确判断是不是"USDT提现限制"拦截(msgCode===10070)还是其它失败原因。
+ *
+ * @param {number} amount 提现金额
+ * @param {string} userToken 用户token
+ * @param {string} walletId 钱包ID(addFrontUsdt/addFrontBankCard等绑定后返回的walletId)
+ * @param {string} withdrawType 'USDT'/'BankCard'/...
+ * @param {number} withdrawCategoryId 提现分类ID(需用 getWithdrawBasicInfo 动态查询，不能硬编码；
+ *   保持数字类型，不要转字符串)
+ * @param {string} withdrawPassword 提现密码
+ * @returns {object} { success, code, msgCode, msg }
+ */
+export function clickWheelWithdrawToExternalWallet(amount, userToken, walletId, withdrawType, withdrawCategoryId, withdrawPassword) {
+    console.log(`[ClickWheelWithdrawToExternalWallet] 提现到外部钱包，金额: ${amount}, 渠道: ${withdrawType}`);
+
+    const api = '/api/Activity/SumitInvitedWheelWithdraw';
+    const timeData = getTimeRandom();
+    const payload = {
+        random: timeData.random,
+        language: timeData.language,
+        signature: '',
+        timestamp: timeData.timestamp,
+        amount,
+        // 字段顺序必须是字母序(walletId/withdrawCategoryId/withdrawPassword/withdrawType)，
+        // 见上面的踩坑注释，不要"顺手"调整
+        withdrawWalletInfo: { walletId, withdrawCategoryId, withdrawPassword, withdrawType }
+    };
+
+    try {
+        httpClient.setAuthToken(userToken);
+        const response = httpClient.post(api, payload, {}, true);
+
+        if (!response || !response.body) {
+            console.error('[ClickWheelWithdrawToExternalWallet] 响应为空');
+            return { success: false };
+        }
+
+        let parsedBody;
+        if (typeof response.body === 'string') {
+            parsedBody = JSON.parse(response.body);
+        } else {
+            parsedBody = response.body;
+        }
+
+        if (!parsedBody) {
+            console.error('[ClickWheelWithdrawToExternalWallet] 无法解析响应');
+            return { success: false };
+        }
+
+        const { code, msgCode, msg } = parsedBody;
+        console.log(`[ClickWheelWithdrawToExternalWallet] 响应: code=${code} msgCode=${msgCode} msg=${msg}`);
+
+        return { success: code === 0 && msgCode === 0, code, msgCode, msg };
+
+    } catch (error) {
+        console.error(`[ClickWheelWithdrawToExternalWallet] 异常: ${error.message}`);
+        return { success: false };
+    }
+}

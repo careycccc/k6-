@@ -117,6 +117,19 @@ module.exports = [
         ],
     },
     {
+        id: 'finance.usdtWithdrawLimitInviteWheel',
+        menu: ['finance', 'withdrawSecurity'],
+        kind: 'verify',
+        title: 'USDT提现限制·邀请转盘入口验证',
+        description: '验证同一条USDT提现限制规则(IsLimitUSDTWithdrawBySuccessCount)在邀请转盘(Invited Wheel)提现到外部钱包(IsInvitedWheelCashToMainWallet=0)这个独立入口上同样生效：0次成功时提交被拦截(code:11 msgCode:10070)，攒够N次成功(银行卡渠道)后提交被放行(code:0 msgCode:0)。转盘余额走真实邀请下级+充值流程获取，不走免费旋转捷径。只验证提交阶段，不覆盖后续独立的"转盘出款自动审核"流程。',
+        scriptPath: `${WITHDRAW_DIR}/usdtWithdrawLimitInviteWheelVerify.js`,
+        testCasesPath: `${WITHDRAW_DIR}/USDT_WITHDRAW_LIMIT_INVITE_WHEEL_TESTCASES.md`,
+        params: [
+            { key: 'TENANT_ID', label: '租户ID', type: 'select', required: true, default: '3004', options: TENANT_OPTS },
+            { key: 'N', label: 'N值(成功提现次数门槛)', type: 'text', default: '1' },
+        ],
+    },
+    {
         id: 'finance.withdrawSingleOrMulti',
         menu: ['finance', 'withdrawSecurity'],
         kind: 'seed',

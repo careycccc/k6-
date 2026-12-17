@@ -5,6 +5,8 @@
 - 验证脚本：[usdtWithdrawLimitVerify.js](./usdtWithdrawLimitVerify.js)
 - 测试用例：[USDT_WITHDRAW_LIMIT_TESTCASES.md](./USDT_WITHDRAW_LIMIT_TESTCASES.md)
 - 最终跑法：`k6 run -e TENANT_ID=3004 usdtWithdrawLimitVerify.js`（默认同时跑 N=1、N=3 两轮）
+- 需求补充：同一条规则在邀请转盘提现入口(`/api/Activity/SumitInvitedWheelWithdraw`)上的验证，
+  见 [USDT_WITHDRAW_LIMIT_INVITE_WHEEL_VERIFY_REPORT.md](./USDT_WITHDRAW_LIMIT_INVITE_WHEEL_VERIFY_REPORT.md)
 
 ## 一、结论
 
