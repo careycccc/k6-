@@ -292,7 +292,17 @@ export function runBackendWithdrawApproval(adminToken, userId, withdrawType, amo
             console.error(`[${tag}] ❌ 人工确认出款也失败，审核流程终止`);
             return false;
         }
-        console.log(`[${tag}] ✅ 人工确认出款成功，跳过步骤5`);
+        // 2026-12-17 实测修正：artificialConfirmWithdrawOrder成功(含msgCode=8"订单已
+        // 处理"视为成功这条分支)只代表三方出款动作已经完成，不代表订单的 withdrawState
+        // 已经推进到最终的 Pass——实测确认人工兜底之后订单会停留在 Submitted，必须再调
+        // 一次 ConfirmWithdrawOrder(原步骤5)才能真正变成 Pass。旧版注释认为这里可以"跳过
+        // 步骤5"是不准确的，之前没有实测订单状态暴露出这个问题(调用方大多只关心
+        // runBackendWithdrawApproval 返回true/false，没有反过来查过订单最终状态)。
+        console.log(`[${tag}] ✅ 人工确认出款成功，继续走步骤5把订单真正确认到Pass`);
+        sleep(1);
+        if (!confirmWithdrawOrder(adminToken, userId, orderInfo, forceTenant)) {
+            console.warn(`[${tag}] ⚠️ 步骤5确认出款失败(钱大概率已出账，但订单状态可能仍停留在Submitted，不是Pass)`);
+        }
         console.log(`[${tag}] ========== 后台审核流程完成（人工兜底）==========`);
         return true;
     }
