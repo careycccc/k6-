@@ -52,6 +52,7 @@ import { generateRandomPhone } from '../../utils/accountGenerator.js';
 import { getEnvByTenantId } from '../../../config/envconfig.js';
 import { loginWithPassword } from '../recharge/rechargeLevel.service.js';
 import { manualRecharge } from '../recharge/manualRecharge.js';
+import { frontendRecharge } from '../recharge/rechargeService.js';
 import { getAccountBalance } from '../balance/balance.test.js';
 import { setWithdrawPassword, getWithdrawBasicInfo, getUserWithdrawWallet } from './withdrawApi.js';
 import { addFrontBankCard, addFrontUsdt, getBankCode } from './addWalletApi.js';
@@ -59,7 +60,19 @@ import { runBackendWithdrawApproval, getWithdrawLockPageList, lockWithdrawOrder,
 import { setUsdtWithdrawLimitBySuccessCount } from './rechargeWithdrawSetting.js';
 import { fetchAllPages } from '../../../libs/common/paging.js';
 
-export const options = { vus: 1, iterations: 1 };
+// 2026-12-17实测确认(3101这个UAT租户)：不显式指定scenarios时，k6对
+// {vus,iterations}这种写法用的是per-vu-iterations executor，默认maxDuration
+// 只有10分钟——在3101这类"人工充值接口有已知假成功问题、需要走前台兜底充值"的
+// 环境下，光是兜底充值遍历通道+多次sleep重试就会显著拉长耗时，配合默认两轮
+// (N=1,3)边界扫描+B+C+D四个场景，累计耗时实测超过10分钟，导致脚本被k6强制
+// 中断("0 complete and 1 interrupted iterations")、看不到任何总结/PASS/FAIL
+// 输出——这正是"脚本跑了很久却没有报告产生"这个现象的真正原因，不是业务逻辑
+// 卡住。显式声明scenarios并调大maxDuration，避免在这类较慢环境下被腰斩。
+export const options = {
+    scenarios: {
+        default: { executor: 'per-vu-iterations', vus: 1, iterations: 1, maxDuration: '30m' },
+    },
+};
 
 const TAG = 'UsdtLimitVerify';
 const TENANT_ID = __ENV.TENANT_ID || '3004';
@@ -162,15 +175,46 @@ function pickWithdrawAmount(basicInfo, balance) {
  * 拦截断言)累积后确实会report Balance is not enough——根因还没有100%榨干查清楚，
  * 但"遇到142就查一次真实余额、不够就补充值"这个防御性处理，不管根因具体是什么都
  * 能让脚本继续往下走，比单纯等待靠谱。
+ *
+ * 2026-12-17新增(在3101这个UAT租户上实测确认)：`manualRecharge`依赖的后台接口
+ * `/api/ArtificialRechargeRecord/ArtificialRecharge`在部分环境下会100%必现返回
+ * `{code:0,msgCode:0,msg:"Succeed",data:13001}`这种"假成功"占位响应——跟项目里
+ * addWalletApi.js已经记录过的"AddUserWallet返回msgCode=0、data=13001但不落库"
+ * 是同一类已知的后台静默失败模式(非偶发，连续5次请求100%复现)，`manualRecharge.js`
+ * 对"data是裸数字而不是真实充值记录对象"这种情况没有做业务层校验，会把它误判为
+ * 成功。所以这里充值后必须用`getAccountBalance`实查余额是否真的变化了，不能只信
+ * `manualRecharge`自己返回的`success`字段；确认没有真正生效后，降级走
+ * `frontendRecharge`(前台真实充值，走LocalUSDT等本地模拟通道)兜底——这条路径
+ * 走的是完全不同的接口链路，不受`manualRecharge.js`这个bug影响，在3101上实测
+ * 确认可行(充值后余额从0变为真实非0值)。
  */
 function ensureSufficientBalance(adminToken, userId, token, minAmount) {
     const bal = getAccountBalance(token);
     console.log(`[${TAG}] 当前真实余额: ${JSON.stringify(bal)}`);
-    if (!bal || bal.balance < minAmount) {
-        console.warn(`[${TAG}] 余额(${bal && bal.balance})不足${minAmount}，补充值${RECHARGE_AMOUNT}`);
-        manualRecharge(adminToken, userId, RECHARGE_AMOUNT, 0, 'UsdtLimitVerify top-up', 3, true);
-        sleep(2);
+    if (bal && bal.balance >= minAmount) return;
+
+    console.warn(`[${TAG}] 余额(${bal && bal.balance})不足${minAmount}，先尝试人工充值${RECHARGE_AMOUNT}`);
+    manualRecharge(adminToken, userId, RECHARGE_AMOUNT, 0, 'UsdtLimitVerify top-up', 3, true);
+    sleep(2);
+
+    const balAfterManual = getAccountBalance(token);
+    if (balAfterManual && balAfterManual.balance >= minAmount) {
+        console.log(`[${TAG}] ✅ 人工充值生效，当前余额: ${balAfterManual.balance}`);
+        return;
     }
+
+    console.warn(`[${TAG}] ⚠️ 人工充值后余额仍不足(${balAfterManual && balAfterManual.balance})，疑似撞上后台"假成功"已知问题，降级走前台真实充值兜底`);
+    for (let i = 0; i < 5; i++) {
+        const front = frontendRecharge(token, adminToken, userId, RECHARGE_AMOUNT, true);
+        console.log(`[${TAG}] 前台兜底充值第${i + 1}次: ${JSON.stringify(front)}`);
+        sleep(2);
+        const checkBal = getAccountBalance(token);
+        if (checkBal && checkBal.balance >= minAmount) {
+            console.log(`[${TAG}] ✅ 前台兜底充值生效，当前余额: ${checkBal.balance}`);
+            return;
+        }
+    }
+    console.error(`[${TAG}] ❌ 前台兜底充值5次后余额仍不足，可能环境充值通道本身不可用`);
 }
 
 /**
@@ -216,10 +260,16 @@ function setupFreshWithdrawableMember(adminToken, envConfig) {
     const userId = getUserId(adminToken, phone, 4, true);
     if (!userId) { console.error(`[${TAG}] ❌ 拿不到userId: ${phone}`); return null; }
 
-    if (!manualRecharge(adminToken, userId, RECHARGE_AMOUNT, 0, 'UsdtLimitVerify setup', 3, true)) {
-        console.error(`[${TAG}] ❌ 人工充值失败: userId=${userId}`); return null;
+    // 2026-12-17改为走ensureSufficientBalance(内含"人工充值假成功"自动兜底降级到
+    // 前台真实充值，见该函数注释)，不再直接裸调manualRecharge后只信它自己返回的
+    // success字段——否则在3101这类环境上，会在这一步就已经把"假成功的0余额"当成
+    // 就绪状态继续往下走，直到后面提现时才暴露成一堆142 Balance is not enough。
+    ensureSufficientBalance(adminToken, userId, token, RECHARGE_AMOUNT);
+    const readyBal = getAccountBalance(token);
+    if (!readyBal || readyBal.balance < 200) {
+        console.error(`[${TAG}] ❌ 初始充值失败，余额仍不足最低提现额度: userId=${userId} balance=${readyBal && readyBal.balance}`);
+        return null;
     }
-    sleep(1);
 
     setWithdrawPassword(token, WITHDRAW_PASSWORD);
 

@@ -49,6 +49,7 @@ import { generateCryptoRandomString } from '../../utils/utils.js';
 import { getEnvByTenantId } from '../../../config/envconfig.js';
 import { loginWithPassword } from '../recharge/rechargeLevel.service.js';
 import { manualRecharge } from '../recharge/manualRecharge.js';
+import { frontendRecharge } from '../recharge/rechargeService.js';
 import { getAccountBalance } from '../balance/balance.test.js';
 import { setWithdrawPassword, getWithdrawBasicInfo, getUserWithdrawWallet } from './withdrawApi.js';
 import { addFrontBankCard, addFrontUsdt, getBankCode } from './addWalletApi.js';
@@ -62,7 +63,13 @@ import {
 } from '../activity/inviteTurntable/inviteTurntableApi.js';
 import { registerSubordinate, finishSubordinate } from '../activity/inviteTurntable/verifyInviteTurntable.test.js';
 
-export const options = { vus: 1, iterations: 1 };
+// 同usdtWithdrawLimitVerify.js的教训：显式声明scenarios+调大maxDuration，避免
+// 在"人工充值假成功、需要走前台兜底充值"的较慢环境下被k6默认10分钟上限腰斩。
+export const options = {
+    scenarios: {
+        default: { executor: 'per-vu-iterations', vus: 1, iterations: 1, maxDuration: '30m' },
+    },
+};
 
 const TAG = 'UsdtLimitWheelVerify';
 const TENANT_ID = __ENV.TENANT_ID || '3004';
@@ -166,10 +173,14 @@ function setupWheelMember(adminToken, envConfig) {
     const userId = getUserId(adminToken, phone);
     if (!userId) { console.error(`[${TAG}] ❌ 拿不到userId: ${phone}`); return null; }
 
-    if (!manualRecharge(adminToken, userId, RECHARGE_AMOUNT, 0, 'UsdtLimitWheelVerify setup', 3, true)) {
-        console.error(`[${TAG}] ❌ 人工充值失败: userId=${userId}`); return null;
+    // 2026-12-17改为走ensureSufficientBalance(内含"人工充值假成功"自动兜底降级到
+    // 前台真实充值)，不再直接裸调manualRecharge后只信它自己返回的success字段。
+    ensureSufficientBalance(adminToken, userId, token, RECHARGE_AMOUNT);
+    const readyBal = getAccountBalance(token);
+    if (!readyBal || readyBal.balance < 200) {
+        console.error(`[${TAG}] ❌ 初始充值失败，余额仍不足最低提现额度: userId=${userId} balance=${readyBal && readyBal.balance}`);
+        return null;
     }
-    sleep(1);
 
     setWithdrawPassword(token, WITHDRAW_PASSWORD);
 
@@ -234,15 +245,40 @@ function earnWheelPrize(adminToken, envConfig, userToken, subCount = 3) {
  * 里 ensureSufficientBalance 的教训完全一致：遇到 msgCode=142 Balance is not enough
  * 不能只靠干等重试，要查真实余额+按需补充值(这次是我自己写代码时漏掉了这个防御，
  * 2026-12-17第一次跑撞上了同样的坑)。
+ *
+ * 2026-12-17新增(3101环境实测确认)：`manualRecharge`依赖的后台接口在部分环境下会
+ * 100%必现返回`{code:0,msgCode:0,msg:"Succeed",data:13001}`这种"假成功"占位响应
+ * (跟addWalletApi.js记录过的AddUserWallet data=13001是同一类已知后台静默失败模式)，
+ * 充值后必须实查余额确认，没生效就降级走`frontendRecharge`前台真实充值兜底(不受
+ * 这个bug影响，实测可行)。
  */
 function ensureSufficientBalance(adminToken, userId, token, minAmount) {
     const bal = getAccountBalance(token);
     console.log(`[${TAG}] 当前真实余额: ${JSON.stringify(bal)}`);
-    if (!bal || bal.balance < minAmount) {
-        console.warn(`[${TAG}] 余额(${bal && bal.balance})不足${minAmount}，补充值${RECHARGE_AMOUNT}`);
-        manualRecharge(adminToken, userId, RECHARGE_AMOUNT, 0, 'UsdtLimitWheelVerify top-up', 3, true);
-        sleep(2);
+    if (bal && bal.balance >= minAmount) return;
+
+    console.warn(`[${TAG}] 余额(${bal && bal.balance})不足${minAmount}，先尝试人工充值${RECHARGE_AMOUNT}`);
+    manualRecharge(adminToken, userId, RECHARGE_AMOUNT, 0, 'UsdtLimitWheelVerify top-up', 3, true);
+    sleep(2);
+
+    const balAfterManual = getAccountBalance(token);
+    if (balAfterManual && balAfterManual.balance >= minAmount) {
+        console.log(`[${TAG}] ✅ 人工充值生效，当前余额: ${balAfterManual.balance}`);
+        return;
     }
+
+    console.warn(`[${TAG}] ⚠️ 人工充值后余额仍不足(${balAfterManual && balAfterManual.balance})，疑似撞上后台"假成功"已知问题，降级走前台真实充值兜底`);
+    for (let i = 0; i < 5; i++) {
+        const front = frontendRecharge(token, adminToken, userId, RECHARGE_AMOUNT, true);
+        console.log(`[${TAG}] 前台兜底充值第${i + 1}次: ${JSON.stringify(front)}`);
+        sleep(2);
+        const checkBal = getAccountBalance(token);
+        if (checkBal && checkBal.balance >= minAmount) {
+            console.log(`[${TAG}] ✅ 前台兜底充值生效，当前余额: ${checkBal.balance}`);
+            return;
+        }
+    }
+    console.error(`[${TAG}] ❌ 前台兜底充值5次后余额仍不足，可能环境充值通道本身不可用`);
 }
 
 /** 走一次完整的银行卡提现(提交+后台审核通过)，用来攒"累计成功提现次数" */

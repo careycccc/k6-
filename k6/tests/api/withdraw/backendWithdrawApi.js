@@ -307,18 +307,26 @@ export function runBackendWithdrawApproval(adminToken, userId, withdrawType, amo
     // 3. 获取三方通道
     console.log(`[${tag}] 步骤3: 获取三方提现通道...`);
     const channelId = getCanWithdrawChannelByOrder(adminToken, userId, orderInfo, forceTenant);
-    if (!channelId) {
-        console.error(`[${tag}] ❌ 获取提现通道失败`);
-        return false;
+    // 2026-12-17实测确认(3101这个UAT租户)：某些环境压根没有配置任何三方提现通道
+    // (GetCanWithdrawChannelByOrder返回空列表)，不是"这一笔订单恰好没有可用通道"
+    // 这种偶发情况——之前代码在这里直接return false终止整个审核流程，没有机会走
+    // 第4步那条已有的"降级到人工确认出款"兜底路径，导致这类环境下提现永远无法
+    // 走到Pass。既然连通道都没有，自然也没法尝试三方提现，这里直接跳过第4步尝试，
+    // 走跟"三方提现失败"完全相同的人工确认降级分支。
+    let thirdWithdrawOk = false;
+    if (channelId) {
+        // 等待1秒
+        sleep(1);
+        // 4. 三方提现
+        console.log(`[${tag}] 步骤4: 执行三方提现...`);
+        thirdWithdrawOk = thirdWithdraw(adminToken, userId, orderInfo, channelId, forceTenant);
+    } else {
+        console.warn(`[${tag}] ⚠️ 没有可用的三方提现通道(环境未配置)，跳过步骤4直接走人工确认出款降级`);
     }
-
-    // 等待1秒
-    sleep(1);
-
-    // 4. 三方提现
-    console.log(`[${tag}] 步骤4: 执行三方提现...`);
-    if (!thirdWithdraw(adminToken, userId, orderInfo, channelId, forceTenant)) {
-        console.warn(`[${tag}] ⚠️ 三方提现失败，降级到人工确认出款...`);
+    if (!thirdWithdrawOk) {
+        if (channelId) {
+            console.warn(`[${tag}] ⚠️ 三方提现失败，降级到人工确认出款...`);
+        }
         sleep(1);
         if (!artificialConfirmWithdrawOrder(adminToken, userId, orderInfo, 'Auto artificial confirm by K6', forceTenant)) {
             console.error(`[${tag}] ❌ 人工确认出款也失败，审核流程终止`);

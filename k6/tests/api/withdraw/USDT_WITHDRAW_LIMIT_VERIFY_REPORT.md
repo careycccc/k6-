@@ -17,6 +17,12 @@
 `runBackendWithdrawApproval` 的一个真实bug，以及一个开放问题需要和产品/开发确认
 （value2上限未被后端校验）。
 
+**2026-12-17补充：已在TENANT_ID=3101这个UAT租户上重新完整验证一遍，结论同样
+全部通过**（见第七节"多租户(3101)验证记录"）。这次切换到3101后脚本一开始反复
+报错、也跑不出任何总结/报告，排查后发现是3101这个环境独有的3个真实环境/代码
+缺陷共同导致的（详见第四节4.3/4.4/4.5），均已修复，且已用3004回归测试确认
+修复对原有环境零行为影响。
+
 ## 二、用例覆盖情况总表
 
 | 章节 | TC | 结果 | 证据 |
@@ -87,15 +93,104 @@
 这个业务动作统一走 `CancelWithdrawOrder`，落地的 `withdrawState` 值叫 `"Reject"`。
 已在 [backendWithdrawApi.js](./backendWithdrawApi.js) 补充 `cancelWithdrawOrder` 封装。
 
+### 4.3 人工充值接口`data=13001`假成功（2026-12-17在3101上发现）
+
+**现象**：切到TENANT_ID=3101后，`manualRecharge`（调`/api/ArtificialRechargeRecord/
+ArtificialRecharge`）连续5次独立请求**100%必现**返回`{code:0,msgCode:0,
+msg:"Succeed",data:13001}`，外层看起来完全正常，但后台`GetUserDetail`查询确认
+`totalRechargeCount:0 totalRechargeAmount:0`——钱根本没有真正入账。不是偶发网络
+抖动，是这个环境下该接口本身的系统性问题。
+
+**根因**：这跟项目里[addWalletApi.js:375](./addWalletApi.js)已经记录过的"后台
+`AddUserWallet`返回`msgCode=0、data=13001`但不落库"是**同一类已知的后台静默
+失败占位模式**（`data=13001`在多个管理员写操作接口上复用，含义待和后端确认，
+推测是某种通用的"未处理"内部标记码）。更深一层的代码bug在`manualRecharge.js`：
+`sendRequest`最终返回的是`parsedBody.data`本身而不是完整响应体，`data=13001`这个
+裸数字没有`msgCode`/`code`属性，导致`manualRecharge.js`走到"可能是data对象"的
+无条件成功兜底分支（第75-89行），把这种情况也误判为充值成功。
+
+**修复**：`usdtWithdrawLimitVerify.js`和`usdtWithdrawLimitInviteWheelVerify.js`的
+`ensureSufficientBalance`改为：人工充值后用`getAccountBalance`实查余额确认是否
+真的变化了，没有生效就降级走`frontendRecharge`（前台真实充值，走LocalUSDT等
+本地模拟通道，实测在3101上可行）兜底，不再只信`manualRecharge`自己返回的
+`success`字段。**没有修改`manualRecharge.js`本身**（这是被多处复用的公共文件，
+参照项目里`freeWeeklySuite/TESTCASES.md`已有先例的处理方式，只在本次两个脚本
+内局部规避，是否要根治这个公共函数待产品/开发确认）。
+
+### 4.4 `runBackendWithdrawApproval`"无可用三方通道"场景未降级（2026-12-17在3101上发现）
+
+**现象**：3101这个租户下`GetCanWithdrawChannelByOrder`返回空通道列表（环境没有
+配置任何三方出款通道），原代码在这一步直接`return false`终止整个审核流程，没有
+机会走第4步"三方提现失败→人工确认出款"这条已有的降级路径——导致这类环境下
+提现订单永远卡在无法推进到Pass，首次验证时这个bug还导致场景D被"提前结束"但
+脚本汇总逻辑误判成了PASS（假阳性，因为`results.every()`只统计已经跑完的断言点）。
+
+**修复**：[backendWithdrawApi.js](./backendWithdrawApi.js)的`runBackendWithdrawApproval`
+现在"无可用三方通道"时也会跳过步骤4、直接走人工确认出款降级分支，跟"三方提现
+失败"走完全相同的兜底逻辑。
+
+### 4.5 两个脚本的k6默认10分钟执行上限腰斩（2026-12-17在3101上发现）
+
+**现象**：3101这类需要频繁走前台兜底充值（遍历多个渠道+多次重试）的较慢环境下，
+默认`N_LIST='1,3'`两轮边界扫描+B+C+D场景累计耗时超过了k6对`{vus,iterations}`
+这种写法隐式使用的per-vu-iterations executor默认`maxDuration:10m`，脚本被强制
+中断（`0 complete and 1 interrupted iterations`），完全看不到任何总结/PASS/FAIL
+输出——这正是"脚本跑了很久却没有产出任何报告"这个现象的真实原因，不是业务逻辑
+卡死或脚本挂起。
+
+**修复**：两个脚本的`options`都改为显式声明`scenarios`，把`maxDuration`调大到
+`30m`。
+
 ## 五、开放问题（需要产品/开发确认）
 
 1. **value2 上限未被后端校验**：后台页面标注"正整数，1-99"，实测后端只校验了
    "必须是正整数(>=1)"，`value2=100`一样会设置成功。需要确认这是UI-only的软限制
    还是应该在后端也补上硬校验。
+2. **`data=13001`这个"假成功"占位码的确切含义**：目前只确认了现象（外层
+   `code:0 msgCode:0 msg:Succeed`但实际没有生效）和复现条件（3101这个环境下
+   `ArtificialRecharge`接口100%必现），不清楚后端内部`13001`具体代表哪种失败
+   原因（比如"该租户未开通此功能"/"参数校验失败但没有走正常错误码分支"等），
+   也不确认是否所有管理员写操作接口都共用这同一个占位码。需要和开发确认。
+3. **是否要根治`manualRecharge.js`本身**：本次只在两个USDT限制验证脚本内局部
+   规避了`data=13001`假成功问题（见4.3），没有修改这个被多处复用的公共文件，
+   跟`freeWeeklySuite`那次调查时的处理方式一致——是否要在公共文件层面统一修复
+   （比如`sendRequest`在`data`是裸数字/非预期类型时不要直接返回裸数字、或者
+   `manualRecharge.js`增加对这种情况的业务层校验），待产品/开发决定。
 
-## 六、本次产出的文件
+## 六、多租户(3101)验证记录
+
+**测试环境**：TENANT_ID=3101（UAT租户，域名风格与3004明显不同，充值/提现相关
+三方通道大多未配置，仅本地模拟通道`LocalUSDT`等可用）
+**跑法**：`k6 run -e TENANT_ID=3101 usdtWithdrawLimitVerify.js`（默认N=1、N=3两轮）
+**结果**：5个场景、13个断言点，**全部真实PASS**（会员ID/手机号均为本次运行
+实际生成，可用于复查后台记录；每个场景独立使用全新会员，避免相互污染）
+
+| 会员ID(userId) | 手机号 | 场景/用例 | 预期结果 | 实际结果 | 判定 |
+|------|------|------|------|------|------|
+| 113997 | 919579009704 | 场景A(N=1)：成功次数=0时提USDT | 拦截 | `code=11 msgCode=10070 msg="...after 1 successful withdrawals"` | ✅ PASS |
+| 113997 | 919579009704 | 场景A(N=1)：成功次数=1(已达N=1)时再提USDT | 放行 | `code=0 msgCode=0 msg="Succeed"` | ✅ PASS |
+| 113998 | 919727014354 | 场景A(N=3)：成功次数=0时提USDT | 拦截 | `msgCode=10070 msg="...after 3 successful withdrawals"` | ✅ PASS |
+| 113998 | 919727014354 | 场景A(N=3)：成功次数=1时提USDT | 拦截 | `msgCode=10070` | ✅ PASS |
+| 113998 | 919727014354 | 场景A(N=3)：成功次数=2时提USDT | 拦截 | `msgCode=10070` | ✅ PASS |
+| 113998 | 919727014354 | 场景A(N=3)：成功次数=3(已达N=3)时提USDT | 放行 | `msgCode=0 msg="Succeed"` | ✅ PASS |
+| 113999 | 919926028528 | 场景B：开关关闭，全新会员直接提USDT | 放行 | `msgCode=0 msg="Succeed"` | ✅ PASS |
+| 114000 | 919978036788 | 场景C：开关开启N=1，全新会员提USDT | 拦截 | `msgCode=10070` | ✅ PASS |
+| 114000 | 919978036788 | 场景C：同期提银行卡(不应受USDT限制牵连) | 放行 | `msgCode=0` | ✅ PASS |
+| 114001 | 918089045980 | 场景D：存在1笔Submitted(审核中)记录时提USDT | 拦截 | `msgCode=10070` | ✅ PASS |
+| 114001 | 918089045980 | 场景D：存在1笔Reject(已拒绝)记录时提USDT | 拦截 | `msgCode=10070` | ✅ PASS |
+| 114001 | 918089045980 | 场景D：真正攒够1次Pass后提USDT | 放行 | `msgCode=0 msg="Succeed"` | ✅ PASS |
+
+**排查到最终通过的完整过程**：第一次尝试时脚本反复报`msgCode=142 Balance is
+not enough`、最后连总结都没打印出来——依次定位并修复了4.3(人工充值假成功)、
+4.4(审核通道无降级)、4.5(10分钟执行上限腰斩)这三个真实问题后，才拿到以上这份
+干净的完整结果。修复后额外用TENANT_ID=3004跑了一次N=1场景的回归测试（场景
+A/B/C/D共4个断言全部PASS，含"超过N次仍放行"复核点），确认这些修复对原本就
+验证通过的3004环境零行为影响。
+
+## 七、本次产出的文件
 
 - [USDT_WITHDRAW_LIMIT_TESTCASES.md](./USDT_WITHDRAW_LIMIT_TESTCASES.md) 完整测试用例
 - [usdtWithdrawLimitVerify.js](./usdtWithdrawLimitVerify.js) 可重复运行的验证脚本
 - [rechargeWithdrawSetting.js](./rechargeWithdrawSetting.js) 新增 `setUsdtWithdrawLimitBySuccessCount`
-- [backendWithdrawApi.js](./backendWithdrawApi.js) 修复 `runBackendWithdrawApproval`，新增 `cancelWithdrawOrder`
+- [backendWithdrawApi.js](./backendWithdrawApi.js) 修复 `runBackendWithdrawApproval`，新增 `cancelWithdrawOrder`，
+  本次新增"无可用三方通道"降级分支
