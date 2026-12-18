@@ -246,4 +246,20 @@ module.exports = [
             { key: 'PHONE_NUMBER', label: '指定账号(留空=随机生成新账号走自动注册)', type: 'text' },
         ],
     },
+    // ======================= 下载奖励 =======================
+    {
+        id: 'operation.downloadRewardVerify',
+        menu: ['operation', 'downloadReward'],
+        kind: 'verify',
+        liveMetrics: true, // 虽是verify类(默认不走实时引擎)，但内部真实建号/充值/改配置，
+        // 不是纯只读查询，而且整体耗时很长(含G组多次sleep(60))，显式打开实时接口卡片墙
+        // +中途可"停止运行"，不用对着"执行中…"干等；跑完后自动切回結构化结果渲染。
+        title: '下载APP奖励(DownloadPage)全量验证',
+        description: '下载奖励接口级全量验证：clientType客户端识别(含安全发现)/PWA+APP合计限1次/首充6场景/充值发起时间vs资格获得时间点(时序bug)/真实订单补单流程阈值判定/设备ID+IP+浏览器指纹三项限流/PWA与APP开关延迟生效/注册端跨接口路径防重复发放/"待完成记录字段停留默认值"展示问题复现，共12个场景组自动跑完并打印汇总+2处安全问题结论。⚠️G组含多次sleep(60)等待开关生效，单独约7-8分钟，整体运行较耗时；⚠️E组(IP限流)要完整验证"额度内应放行"，需给这次k6 run进程设HTTP_PROXY/HTTPS_PROXY环境变量换一个干净出口IP，不设代理只能验出"超额度会被拦截"这部分。',
+        scriptPath: 'k6/tests/api/activity/downloadReward/downloadRewardVerify.js',
+        testCasesPath: 'k6/tests/api/activity/downloadReward/DOWNLOAD_REWARD_TESTCASES.md',
+        params: [
+            { key: 'TENANT_ID', label: '租户ID', type: 'select', default: '3004', options: TENANT_OPTS },
+        ],
+    },
 ];

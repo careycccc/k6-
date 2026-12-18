@@ -90,6 +90,7 @@
  */
 import http from 'k6/http';
 import { sleep } from 'k6';
+import { reportTestCase } from '../../../../libs/testcaseMarker.js';
 import { httpClient } from '../../../../libs/http/client.js';
 import { tenantAdminLogin } from '../../../../libs/http/tenantRequest.js';
 import { resolveApiRoute } from '../../../../config/environment.js';
@@ -125,6 +126,9 @@ function reportCase(caseId, userId, account, expected, record) {
     const line = `caseId=${caseId} | 会员ID=${userId} | 账号=${account} | 预期=${expected} | 实际=${actual}`;
     results.push(line);
     console.log(`[用例报告] ${line}`);
+    // 本脚本大量用例是"如实记录预期vs实际，由人工核对是否吻合"的探索性风格，不强行
+    // 自动判定对错(passed传null，前端展示成"未判定"，不是替用户瞎猜)。
+    reportTestCase({ caseName: caseId, scenario: `账号=${account}`, expected, actual, memberId: userId, passed: null });
 }
 
 /** 注册一个新账号并以 clientType 身份登录，返回 {phone, userId, token} 供后续充值/查询使用 */
@@ -204,6 +208,10 @@ function runGroupI_ConcurrentLogin(adminToken) {
     const line = `caseId=I1-并发登录竞态测试 | 会员ID=${userId} | 账号=${phone} | 预期=${expected} | 实际=${actual}`;
     results.push(line);
     console.log(`[用例报告] ${line}`);
+    reportTestCase({
+        caseName: 'I1-并发登录竞态测试', scenario: `账号=${phone}`, expected, actual, memberId: userId,
+        passed: allRecords.length <= 1,
+    });
     if (allRecords.length >= 2) {
         console.warn(`[I组⚠️] 检测到${allRecords.length}条记录——疑似存在并发竞态漏洞！`);
     }

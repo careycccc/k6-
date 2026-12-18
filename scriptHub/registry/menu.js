@@ -92,6 +92,7 @@ module.exports = [
             { key: 'channelRegister', title: '渠道埋点注册' },
             { key: 'firebasePush', title: 'Firebase推送' },
             { key: 'flutterClient', title: 'Flutter客户端识别' },
+            { key: 'downloadReward', title: '下载奖励' },
         ],
     },
     {
