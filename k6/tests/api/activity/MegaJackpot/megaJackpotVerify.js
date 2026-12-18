@@ -28,6 +28,7 @@
 
 import { tenantRequest, tenantAdminLogin } from '../../../../libs/http/tenantRequest.js';
 import { fetchAllPages, getDayRange, formatTs, getTzOffsetMs, toNum } from '../../../../libs/common/index.js';
+import { reportTestCase } from '../../../../libs/testcaseMarker.js';
 
 const TENANT_ID = __ENV.TENANT_ID || __ENV.TENANT || '3004';
 const GRACE_SEC = parseInt(__ENV.GRACE_SEC || '120', 10);
@@ -291,6 +292,16 @@ export default function () {
         const c = {};
         u.items.forEach(it => { c[it.status] = (c[it.status] || 0) + 1; counter[it.status] = (counter[it.status] || 0) + 1; });
         const bad = u.items.filter(it => STATUS_TEXT[it.status].startsWith('❌'));
+        reportTestCase({
+            caseName: `超级大奖触发核对-会员${u.userId}`,
+            scenario: `注单窗口 ${fmt(windowStart)} ~ ${fmt(endTs)}`,
+            expected: '按配置生效(state=1且投注时间>lastUpdateTime)+范围+倍率+每日限制规则逐笔核对，不应出现❌异常',
+            actual: bad.length
+                ? `❌ 发现${bad.length}处问题：${bad.slice(0, 3).map(it => it.note).join('；')}${bad.length > 3 ? '...' : ''}`
+                : `✅ 正常（满足条件注单${u.qualifyingCount}笔，有效触发${u.globalUsed}次，系统不发${u.notSendCount}条不判定）`,
+            memberId: u.userId,
+            passed: bad.length === 0,
+        });
         lines.push('--------------------------------------------------');
         lines.push(`会员 ${u.userId}：满足条件注单 ${u.qualifyingCount} 笔 | 有效触发 ${u.globalUsed} 次（全局限制 ${globalLimit || '不限'}）| 系统不发 ${u.notSendCount} 条(不判定) | 各配置 ${Object.keys(u.perConfig).map(k => `${k}:${u.perConfig[k]}`).join(' ') || '-'} | ${bad.length ? `❌ ${bad.length} 处问题` : '✅ 正常'}`);
         u.items.slice().sort((a, b) => Number((a.b || a.r).betTime) - Number((b.b || b.r).betTime)).forEach(it => {

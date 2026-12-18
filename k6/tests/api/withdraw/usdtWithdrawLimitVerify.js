@@ -59,6 +59,7 @@ import { addFrontBankCard, addFrontUsdt, getBankCode } from './addWalletApi.js';
 import { runBackendWithdrawApproval, getWithdrawLockPageList, lockWithdrawOrder, cancelWithdrawOrder } from './backendWithdrawApi.js';
 import { setUsdtWithdrawLimitBySuccessCount } from './rechargeWithdrawSetting.js';
 import { fetchAllPages } from '../../../libs/common/paging.js';
+import { reportTestCase } from '../../../libs/testcaseMarker.js';
 
 // 2026-12-17实测确认(3101这个UAT租户)：不显式指定scenarios时，k6对
 // {vus,iterations}这种写法用的是per-vu-iterations executor，默认maxDuration
@@ -314,8 +315,10 @@ function makeOneSuccessfulWithdraw(adminToken, member, withdrawType, basicInfo, 
  *     不是预期的放行，必须单独判定为FAIL并标注"意外错误"，不能被当成"放行"而误判PASS
  *     (2026-12-17 实测踩过这个坑：金额太小返回10023，被旧版逻辑当成"没被拦截=放行")。
  * @param {number} n 当前这组断言对应的配置N值，用于拼出期望的Toast文案
+ * @param {string} [scenario] 所属场景标识(A/B/C/D)，只用于报告管理里的用例名称/场景
+ *   字段，不影响断言逻辑本身——不传也完全不影响函数行为，只是报告里场景字段会显示"?"。
  */
-function assertUsdtAttempt(adminToken, member, basicInfo, amount, n, expectBlocked, label) {
+function assertUsdtAttempt(adminToken, member, basicInfo, amount, n, expectBlocked, label, scenario) {
     const token = tok(member);
     const walletId = getUserWithdrawWallet(token, 'USDT');
     const categoryId = getCategoryId(basicInfo, 'USDT');
@@ -340,6 +343,15 @@ function assertUsdtAttempt(adminToken, member, basicInfo, amount, n, expectBlock
     console.log(`[${TAG}] [${label}] 预期${expectBlocked ? '拦截' : '放行'} 实际${actualDesc} `
         + `code=${rawCode} msgCode=${msgCode} msg="${res && res.msg}" `
         + `文案${toastOk ? '✅' : '❌'} -> ${pass ? '✅ PASS' : '❌ FAIL'}`);
+
+    reportTestCase({
+        caseName: `USDT提现限制-场景${scenario || '?'}`,
+        scenario: `N=${n}，${label}`,
+        expected: expectBlocked ? `应被拦截(msgCode=${BLOCKED_MSG_CODE}，文案="${expectedToast}")` : '应正常放行(msgCode=0)',
+        actual: `实际${actualDesc} code=${rawCode} msgCode=${msgCode} msg="${res && res.msg}"`,
+        memberId: member.phone,
+        passed: pass,
+    });
 
     return { pass, res, actuallyBlocked, actuallyAllowed, unexpectedError };
 }
@@ -367,7 +379,7 @@ function scenarioBoundarySweep(adminToken, envConfig, n) {
     // 不能审核完立刻查——否则会把"还没来得及同步"误判成"业务没放行"。
     for (let i = 0; i < n; i++) {
         const realCount = waitForSuccessCount(adminToken, member.userId, i);
-        results.push(assertUsdtAttempt(adminToken, member, basicInfo, amount, n, true, `成功次数=${realCount}(预期<N=${n})`));
+        results.push(assertUsdtAttempt(adminToken, member, basicInfo, amount, n, true, `成功次数=${realCount}(预期<N=${n})`, 'A'));
         if (!makeOneSuccessfulWithdraw(adminToken, member, 'BankCard', basicInfo, amount)) {
             console.error(`[${TAG}] ❌ 第${i + 1}次攒成功提现失败，中断边界扫描`);
             return { pass: results.every((r) => r.pass), results };
@@ -376,7 +388,7 @@ function scenarioBoundarySweep(adminToken, envConfig, n) {
 
     // 刚好达到n次：应该放行，这笔USDT会真实提交，顺手把它审核到Pass（它自己也算一次新的成功提现）
     const atBoundaryCount = waitForSuccessCount(adminToken, member.userId, n);
-    const boundaryCheck = assertUsdtAttempt(adminToken, member, basicInfo, amount, n, false, `成功次数=${atBoundaryCount}(已达N=${n})`);
+    const boundaryCheck = assertUsdtAttempt(adminToken, member, basicInfo, amount, n, false, `成功次数=${atBoundaryCount}(已达N=${n})`, 'A');
     results.push(boundaryCheck);
 
     if (boundaryCheck.actuallyBlocked) {
@@ -392,7 +404,7 @@ function scenarioBoundarySweep(adminToken, envConfig, n) {
             console.error(`[${TAG}] ❌ 边界USDT提现后台审核失败，跳过"超过N次仍放行"复核`);
         } else {
             const afterCount = waitForSuccessCount(adminToken, member.userId, n + 1);
-            const afterCheck = assertUsdtAttempt(adminToken, member, basicInfo, amount, n, false, `成功次数=${afterCount}(已超过N=${n})`);
+            const afterCheck = assertUsdtAttempt(adminToken, member, basicInfo, amount, n, false, `成功次数=${afterCount}(已超过N=${n})`, 'A');
             // "超过N次仍放行"是锦上添花的复核点，不是USDT限制本身的核心断言——遇到跟
             // USDT限制无关的意外错误(比如依然撞上三方链路问题)时只记警告、不计入
             // pass/fail，避免被无关的环境噪音污染场景A的结论。
@@ -422,7 +434,7 @@ function scenarioSwitchOff(adminToken, envConfig) {
     const amount = pickWithdrawAmount(basicInfo, RECHARGE_AMOUNT);
 
     const realCount = countSuccessWithdrawals(adminToken, member.userId);
-    const check = assertUsdtAttempt(adminToken, member, basicInfo, amount, 1, false, `开关关闭,成功次数=${realCount}(全新会员)`);
+    const check = assertUsdtAttempt(adminToken, member, basicInfo, amount, 1, false, `开关关闭,成功次数=${realCount}(全新会员)`, 'B');
 
     console.log(`[${TAG}] ====== 场景B结果: ${check.pass ? '✅ 通过(开关关闭时不受限)' : '❌ 不符合预期'} ======`);
     return check;
@@ -440,7 +452,7 @@ function scenarioOtherChannelsUnaffected(adminToken, envConfig) {
     if (!basicInfo) { console.error(`[${TAG}] ❌ 拿不到提现基础信息`); return { pass: false }; }
     const amount = pickWithdrawAmount(basicInfo, RECHARGE_AMOUNT);
 
-    const usdtCheck = assertUsdtAttempt(adminToken, member, basicInfo, amount, 1, true, 'USDT应被拦截(全新会员)');
+    const usdtCheck = assertUsdtAttempt(adminToken, member, basicInfo, amount, 1, true, 'USDT应被拦截(全新会员)', 'C');
 
     const token = tok(member);
     const walletId = getUserWithdrawWallet(token, 'BankCard');
@@ -448,6 +460,14 @@ function scenarioOtherChannelsUnaffected(adminToken, envConfig) {
     const res = attemptWithdraw(adminToken, member.userId, token, amount, walletId, categoryId, 'BankCard');
     const bankOk = !!(res && res.msgCode === 0);
     console.log(`[${TAG}] 银行卡提现 msgCode=${res && res.msgCode} ${bankOk ? '✅ PASS(正常放行)' : '❌ FAIL(应该放行却被拦截)'}`);
+    reportTestCase({
+        caseName: 'USDT提现限制-场景C-其它渠道不受影响',
+        scenario: 'USDT被拦截期间，同一会员改用BankCard渠道提现',
+        expected: '应正常放行(msgCode=0)，不受USDT限制牵连',
+        actual: `code=${res && res.raw && res.raw.code} msgCode=${res && res.msgCode} msg="${res && res.msg}"`,
+        memberId: member.phone,
+        passed: bankOk,
+    });
 
     const pass = usdtCheck.pass && bankOk;
     console.log(`[${TAG}] ====== 场景C结果: ${pass ? '✅ 通过' : '❌ 不符合预期'} ======`);
@@ -485,7 +505,7 @@ function scenarioNonPassStatusNotCounted(adminToken, envConfig) {
         return { pass: false };
     }
     sleep(2);
-    results.push(assertUsdtAttempt(adminToken, member, basicInfo, amount, 1, true, '存在1笔Submitted(审核中)记录,0笔Pass'));
+    results.push(assertUsdtAttempt(adminToken, member, basicInfo, amount, 1, true, '存在1笔Submitted(审核中)记录,0笔Pass', 'D'));
 
     // 步骤2：把这笔提现锁定后取消(落地状态Reject)，验证USDT依然被拦截
     const orderInfo = getWithdrawLockPageList(adminToken, member.userId, 'BankCard', amount, amount, true);
@@ -501,7 +521,7 @@ function scenarioNonPassStatusNotCounted(adminToken, envConfig) {
         return { pass: results.every((r) => r.pass), results };
     }
     sleep(3);
-    results.push(assertUsdtAttempt(adminToken, member, basicInfo, amount, 1, true, '存在1笔Reject(已拒绝)记录,0笔Pass'));
+    results.push(assertUsdtAttempt(adminToken, member, basicInfo, amount, 1, true, '存在1笔Reject(已拒绝)记录,0笔Pass', 'D'));
 
     // 步骤3：真正走完一笔到Pass，验证这时候才放行。这一步只是收尾确认，不是场景D独有
     // 要验证的东西——"达标后确实放行"这个判断逻辑已经在场景A(N=1)的TC8里完整验证过，
@@ -514,7 +534,7 @@ function scenarioNonPassStatusNotCounted(adminToken, envConfig) {
         return { pass: results.every((r) => r.pass), results };
     }
     const realCount = waitForSuccessCount(adminToken, member.userId, 1);
-    const finalCheck = assertUsdtAttempt(adminToken, member, basicInfo, amount, 1, false, `真正成功次数=${realCount}(已达N=1)`);
+    const finalCheck = assertUsdtAttempt(adminToken, member, basicInfo, amount, 1, false, `真正成功次数=${realCount}(已达N=1)`, 'D');
     if (finalCheck.unexpectedError) {
         console.warn(`[${TAG}] ⚠️ 步骤3"真正放行"复核撞上了跟USDT限制无关的意外错误，跳过此断言点，不计入场景D结果`);
     } else {

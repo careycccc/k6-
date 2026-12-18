@@ -37,6 +37,7 @@ import {
 import { getEnvByTenantId } from '../../../../../config/envconfig.js';
 import { phoneRegister, getLastRegisterError, isRateLimitError } from '../../../login/register.test.js';
 import { generateRandomPhone } from '../../../../utils/accountGenerator.js';
+import { reportTestCase } from '../../../../../libs/testcaseMarker.js';
 
 export { generateCryptoRandomString } from '../../../../utils/utils.js';
 
@@ -156,12 +157,26 @@ export function registerAndClassify(adminData, tag, deviceOverride = '', browser
  * 创建一个结果收集器：rec(name, pass, detail, member) 记录一条，summarize() 统一打印汇总。
  * pass: true=通过 / false=不符合预期 / null=仅记录现象，不预设对错
  */
-export function createResultRecorder() {
+export function createResultRecorder(scenario = 'BlacklistDeviceVerify') {
     const results = [];
     const rec = (name, pass, detail, member) => {
         results.push({ name, pass, detail, member });
         const memberTag = member ? `[会员:${member}]` : '';
         console.log(`[${name}]${memberTag} ${pass === null ? '📋' : pass ? '✅' : '❌'} ${detail}`);
+
+        // 接入报告管理：detail 本身是"<操作描述> → <实际结果>"格式时按箭头拆成期望/实际，
+        // 没有箭头(如BD-E02纯记录场景)就整句放进actual，不强行编造期望。
+        const arrowIdx = detail ? detail.indexOf('→') : -1;
+        const expected = arrowIdx >= 0 ? detail.slice(0, arrowIdx).trim() : '';
+        const actual = arrowIdx >= 0 ? detail.slice(arrowIdx + 1).trim() : detail;
+        reportTestCase({
+            caseName: name,
+            scenario,
+            expected,
+            actual,
+            memberId: member || '',
+            passed: pass,
+        });
     };
     const summarize = () => {
         console.log(`\n========== 全部结果汇总（用例 | 会员 | 结果 | 说明/原因） ==========`);

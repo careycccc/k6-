@@ -17,6 +17,7 @@ import { AdminLogin } from '../login/adminlogin.test.js';
 import { getEnvByTenantId, ENV_CONFIG } from '../../../config/envconfig.js';
 import { fetchAgentLine, fetchDayTransfers } from './agentHierarchyApi.js';
 import { verifyHierarchy, verifyTransfers, buildMaps, deriveStrayGeneralAgents } from './agentVerifyCore.js';
+import { reportTestCase } from '../../../libs/testcaseMarker.js';
 
 export const options = {
     scenarios: {
@@ -99,6 +100,14 @@ export default function (data) {
         if (!agentLine || agentLine.list.length === 0) {
             console.log(`  ❌ 拉取代理线为空，无法验证（该总代可能无成员或 userId 有误）`);
             failCount++; failed.push(gaId);
+            reportTestCase({
+                caseName: `代理层级验证-总代${gaId}`,
+                scenario: `${tagWho} Step1层级一致性校验 + Step2当天转线校验`,
+                expected: '应能拉取到该总代的代理线数据',
+                actual: '拉取代理线为空，无法验证（该总代可能无成员或userId有误）',
+                memberId: String(gaId),
+                passed: false
+            });
             continue;
         }
 
@@ -127,6 +136,20 @@ export default function (data) {
         }
 
         const ok = s1.errors.length === 0 && !!s1.rootNode && s2.errors.length === 0 && !isStray;
+        const actualParts = [];
+        actualParts.push(s1.rootNode
+            ? `Step1: 根层级=${s1.rootNode.hierarchy}，总代generalAgentId=${s1.expectedGA}，子树成员=${s1.teamSet.size}人${s1.errors.length ? `，${s1.errors.length}处问题: ${s1.errors.join('; ')}` : '，无问题'}`
+            : 'Step1: 根节点缺失');
+        actualParts.push(`Step2: 转入本团队${s2.intoTeamCount}人${s2.errors.length ? `，${s2.errors.length}处问题: ${s2.errors.join('; ')}` : '，无问题'}`);
+        if (isStray) actualParts.push('⚠️该总代是野生总代(当天转线未闭合)');
+        reportTestCase({
+            caseName: `代理层级验证-总代${gaId}`,
+            scenario: `${tagWho} Step1层级一致性校验 + Step2当天转线校验`,
+            expected: 'Step1/Step2均无问题，且不是野生总代',
+            actual: actualParts.join('；'),
+            memberId: String(gaId),
+            passed: ok
+        });
         if (ok) { passCount++; }
         else { failCount++; failed.push(gaId); }
     }

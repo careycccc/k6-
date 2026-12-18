@@ -61,7 +61,7 @@ export default function (data) {
     // 是undefined，导致所有黑名单接口调用都没带Authorization header，详见
     // lib/blacklistDeviceCommon.js的setupAdminAndEnv函数头注释。
     const { adminToken, adminData } = data;
-    const { rec, summarize } = createResultRecorder();
+    const { rec, summarize } = createResultRecorder(TAG);
 
     runE01(adminToken, adminData, rec);
     runE02(adminToken, rec);

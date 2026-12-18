@@ -124,6 +124,7 @@ import {
 } from './lib/ifscCommon.js';
 import { signAndPost } from '../../activity/workOrderSuite/lib/submitHelper.js';
 import { sendToGetVerCode } from '../../login/SendVerifiyCode.test.js';
+import { reportTestCase } from '../../../../libs/testcaseMarker.js';
 
 export const options = { vus: 1, iterations: 1 };
 
@@ -163,7 +164,16 @@ function runTC1(adminToken, adminData, classification, rec) {
     const pass = check(null, {
         [`${tag}: 提交bankCode=${NEUTRAL_BANK_CODE}+IFSC前缀${prefix}后，bankName应被强制纠正为"${expectedBankName}"`]: () => actualBankName === expectedBankName
     });
-    rec(tag, pass, `提交bankCode=${NEUTRAL_BANK_CODE} IFSC=${ifsc}(${verifiedIfsc ? '真实' : '未确认'}) → 实际bankName="${actualBankName}"（期望"${expectedBankName}"）`, member.phone);
+    const tc1Detail = `提交bankCode=${NEUTRAL_BANK_CODE} IFSC=${ifsc}(${verifiedIfsc ? '真实' : '未确认'}) → 实际bankName="${actualBankName}"（期望"${expectedBankName}"）`;
+    rec(tag, pass, tc1Detail, member.phone);
+    reportTestCase({
+        caseName: `IFSC自动校验-${tag}`,
+        scenario: `唯一命中且启用(前缀${prefix})`,
+        expected: `应强制纠正bankName为字典银行名"${expectedBankName}"`,
+        actual: tc1Detail,
+        memberId: member.phone,
+        passed: pass
+    });
 
     if (!pass || !wallet) return null;
     return { prefix, bankRecord, expectedBankName, verifiedIfsc: verifiedIfsc || ifsc, member, wallet };
@@ -200,9 +210,18 @@ function runTC1b(adminToken, adminData, tc1Result, rec) {
     const wallet = wallets.find((w) => w.accountNo === cardNo);
     const actualBankName = wallet && wallet.bankName;
     const corrected = actualBankName === expectedBankName;
-    rec(tag, null, `前缀${prefix}+不存在的支行(${fakeIfsc}) → 绑定成功，实际bankName="${actualBankName}"；` +
+    const tc1bDetail = `前缀${prefix}+不存在的支行(${fakeIfsc}) → 绑定成功，实际bankName="${actualBankName}"；` +
         (corrected ? '📋现象=仍被强制纠正（系统只校验前4位，不要求完整IFSC是真实支行）'
-            : '📋现象=未被纠正（按提交值保存，说明系统对"支行是否真实存在"这一维度也有影响）'), member.phone);
+            : '📋现象=未被纠正（按提交值保存，说明系统对"支行是否真实存在"这一维度也有影响）');
+    rec(tag, null, tc1bDetail, member.phone);
+    reportTestCase({
+        caseName: `IFSC自动校验-${tag}`,
+        scenario: `前缀有效但支行不存在(前缀${prefix})`,
+        expected: '探索性验证，无预设对错：观察系统是否只校验前4位',
+        actual: tc1bDetail,
+        memberId: member.phone,
+        passed: null
+    });
 }
 
 // ============================================================
@@ -233,7 +252,16 @@ function runTC2(adminToken, adminData, classification, dictList, rec) {
     const pass = check(null, {
         [`${tag}: IFSC前缀${prefix}完全无命中时，bankName应保持为提交的bankCode对应银行"${expectedBankName}"`]: () => actualBankName === expectedBankName
     });
-    rec(tag, pass, `提交bankCode=${NEUTRAL_BANK_CODE} IFSC前缀=${prefix}(无命中) → 实际bankName="${actualBankName}"（期望"${expectedBankName}"）`, member.phone);
+    const tc2Detail = `提交bankCode=${NEUTRAL_BANK_CODE} IFSC前缀=${prefix}(无命中) → 实际bankName="${actualBankName}"（期望"${expectedBankName}"）`;
+    rec(tag, pass, tc2Detail, member.phone);
+    reportTestCase({
+        caseName: `IFSC自动校验-${tag}`,
+        scenario: `IFSC前缀完全无命中(前缀${prefix})`,
+        expected: `应按提交bankCode原样保存，bankName="${expectedBankName}"`,
+        actual: tc2Detail,
+        memberId: member.phone,
+        passed: pass
+    });
 }
 
 // ============================================================
@@ -282,7 +310,16 @@ function runTC3(adminToken, adminData, classification, rec) {
     const pass = check(null, {
         [`${tag}: 提交bankCode=${NEUTRAL_BANK_CODE}+IFSC前缀${prefix}(命中多条)后，bankName应被强制纠正为"${expectedBankName}"`]: () => actualBankName === expectedBankName
     });
-    rec(tag, pass, `提交bankCode=${NEUTRAL_BANK_CODE} IFSC=${ifsc}(${verifiedIfsc ? '真实' : '未确认'}，多条命中) → 实际bankName="${actualBankName}"（期望"${expectedBankName}"）`, member.phone);
+    const tc3Detail = `提交bankCode=${NEUTRAL_BANK_CODE} IFSC=${ifsc}(${verifiedIfsc ? '真实' : '未确认'}，多条命中) → 实际bankName="${actualBankName}"（期望"${expectedBankName}"）`;
+    rec(tag, pass, tc3Detail, member.phone);
+    reportTestCase({
+        caseName: `IFSC自动校验-${tag}`,
+        scenario: `IFSC前缀命中多条且银行启用(前缀${prefix})`,
+        expected: `应强制纠正bankName为字典银行名"${expectedBankName}"（命中几条不影响）`,
+        actual: tc3Detail,
+        memberId: member.phone,
+        passed: pass
+    });
 }
 
 // ============================================================
@@ -332,6 +369,14 @@ function runTC4(adminToken, adminData, tc1Result, rec) {
         setBankState(adminToken, bankRecord.code, 1, true);
     }
     rec(tag, pass, detail, memberPhone);
+    reportTestCase({
+        caseName: `IFSC自动校验-${tag}`,
+        scenario: `唯一命中但该银行被禁用(前缀${tc1Result ? tc1Result.prefix : '?'})`,
+        expected: '应按提交bankCode原样保存，不应纠正为已禁用的银行',
+        actual: detail,
+        memberId: memberPhone,
+        passed: pass
+    });
 }
 
 // ============================================================
@@ -420,7 +465,16 @@ function runTC5(adminToken, adminData, tc1Result, classification, rec) {
         const pass = check(null, {
             [`${subTag}: ${label}`]: () => actualIfsc === newIfsc && actualBankName === expectedBankName
         });
-        rec(subTag, pass, `${label} → 提交IFSC=${newIfsc} → ifscCode="${actualIfsc}" bankName="${actualBankName}"（期望ifscCode="${newIfsc}" bankName="${expectedBankName}"，提交前bankName="${beforeBankName}"）；轮询最多${maxAttempts}次(每次2秒)${settled ? '内达到期望值' : '后仍未达到期望值'}`, member.phone);
+        const tc5Detail = `${label} → 提交IFSC=${newIfsc} → ifscCode="${actualIfsc}" bankName="${actualBankName}"（期望ifscCode="${newIfsc}" bankName="${expectedBankName}"，提交前bankName="${beforeBankName}"）；轮询最多${maxAttempts}次(每次2秒)${settled ? '内达到期望值' : '后仍未达到期望值'}`;
+        rec(subTag, pass, tc5Detail, member.phone);
+        reportTestCase({
+            caseName: `IFSC自动校验-${subTag}`,
+            scenario: `工单改IFSC(入口3)：${label}`,
+            expected: `ifscCode应为"${newIfsc}"，bankName应为"${expectedBankName}"`,
+            actual: tc5Detail,
+            memberId: member.phone,
+            passed: pass
+        });
         if (walletAfter) currentWallet = walletAfter;
         sleep(1);
     };
@@ -540,7 +594,16 @@ function runTC6(adminToken, adminData, tc5Result, classification, dictList, rec)
         const pass = check(null, {
             [`${subTag}: ${label}`]: () => actualIfsc === newIfsc && actualBankName === expectedBankName
         });
-        rec(subTag, pass, `${label} → 提交bankCode=${NEUTRAL_BANK_CODE} IFSC=${newIfsc} → ifscCode="${actualIfsc}" bankName="${actualBankName}"（期望bankName="${expectedBankName}"）；轮询最多${maxAttempts}次(每次2秒)${settled ? '内达到期望值' : '后仍未达到期望值'}`, member.phone);
+        const tc6Detail = `${label} → 提交bankCode=${NEUTRAL_BANK_CODE} IFSC=${newIfsc} → ifscCode="${actualIfsc}" bankName="${actualBankName}"（期望bankName="${expectedBankName}"）；轮询最多${maxAttempts}次(每次2秒)${settled ? '内达到期望值' : '后仍未达到期望值'}`;
+        rec(subTag, pass, tc6Detail, member.phone);
+        reportTestCase({
+            caseName: `IFSC自动校验-${subTag}`,
+            scenario: `后台UpdateUserWallet(入口2)：${label}`,
+            expected: `ifscCode应为"${newIfsc}"，bankName应为"${expectedBankName}"`,
+            actual: tc6Detail,
+            memberId: member.phone,
+            passed: pass
+        });
         if (walletAfter) currentWallet = walletAfter;
         sleep(1);
     };
@@ -646,7 +709,16 @@ function runTC7(adminToken, adminData, tc1Result, dictList, rec) {
         : becameY
             ? '📋现象=已改成Y（工单生效，未被IFSC规则覆盖）'
             : '📋现象=既不是X也不是Y，需要人工核查';
-    rec(tag, null, `工单改名提交目标="${anotherBank.name}" → 回查实际bankName="${actualBankName}"；${phenomenon}`, member.phone);
+    const tc7Detail = `工单改名提交目标="${anotherBank.name}" → 回查实际bankName="${actualBankName}"；${phenomenon}`;
+    rec(tag, null, tc7Detail, member.phone);
+    reportTestCase({
+        caseName: `IFSC自动校验-${tag}`,
+        scenario: `工单改银行名称(typeId=12) 与IFSC自动纠正规则是否冲突`,
+        expected: '探索性验证，无预设对错：如实记录是否出现"静默纠正打回原银行"',
+        actual: tc7Detail,
+        memberId: member.phone,
+        passed: null
+    });
 }
 
 /** 容错JSON解析：http.batch拿到的原始响应体可能解析失败，不应让整个TC8崩掉 */
@@ -780,7 +852,16 @@ function runTC8(adminToken, adminData, classification, rec) {
         : consistentWithB
             ? `📋现象=最终以后台UpdateUserWallet(入口2)为准，bankName/ifscCode一致指向"${bankB.name}"`
             : `⚠️现象=既不完全是A也不完全是B（finalIfsc="${finalIfsc}" finalBankName="${finalBankName}"），疑似竞态导致bankName和ifscCode分别来自两次不同写入，数据不一致`;
-    rec(tag, null, `工单提交IFSC=${ifscA}(目标"${bankA.name}")并发后台UpdateUserWallet提交IFSC=${ifscB}(目标"${bankB.name}") → 最终ifscCode="${finalIfsc}" bankName="${finalBankName}"；${phenomenon}`, member.phone);
+    const tc8Detail = `工单提交IFSC=${ifscA}(目标"${bankA.name}")并发后台UpdateUserWallet提交IFSC=${ifscB}(目标"${bankB.name}") → 最终ifscCode="${finalIfsc}" bankName="${finalBankName}"；${phenomenon}`;
+    rec(tag, null, tc8Detail, member.phone);
+    reportTestCase({
+        caseName: `IFSC自动校验-${tag}`,
+        scenario: `工单改IFSC(入口3) 与 后台UpdateUserWallet(入口2) 并发操作同一钱包`,
+        expected: '探索性验证，无预设对错：如实记录最终以哪个为准/是否出现竞态不一致',
+        actual: tc8Detail,
+        memberId: member.phone,
+        passed: null
+    });
 }
 
 // ============================================================

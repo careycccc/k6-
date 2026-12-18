@@ -24,6 +24,7 @@ import { getFrontUserInfo } from '../../user/userManagement.js';
 import { sendRequest } from '../../common/request.js';
 import { signAndPost } from './lib/submitHelper.js';
 import { getEnvByTenantId, ENV_CONFIG } from '../../../../config/envconfig.js';
+import { reportTestCase } from '../../../../libs/testcaseMarker.js';
 
 const TENANT_ID = __ENV.TENANT_ID || '3004';
 const ACCOUNT = __ENV.ACCOUNT || '';
@@ -68,14 +69,16 @@ function uploadBanner(env, memberToken) {
         },
     };
     try {
+        // 前台上传真实契约(经 k6/safetest/lib/uploadProbe.js 诊断确认，这里之前一直写错)：
+        // multipart 字段名是单数 file，不是 files；成功响应 data 是单个对象
+        // { fileName, aliasFileName, imagePath, imageDomain }，不是数组。工单 ImageUpload
+        // 字段要填 "imagePath?原始文件名(fileName)"，不是拼出来的完整URL。
         const res = http.post(`${baseUrl}/api/WorkOrder/UploadToOss`,
-            { files: http.file(img.content, img.name, 'image/png'), fileType: 'other', customPath: '' }, params);
+            { file: http.file(img.content, img.name, 'image/png'), fileType: 'other', customPath: '' }, params);
         const body = JSON.parse(res.body);
-        if (body.code === 0 && body.data && body.data.length > 0) {
-            const item = body.data[0];
-            const fullUrl = item.src || item.file || '';
-            const attachmentPath = fullUrl.replace(/^https?:\/\/[^/]+\//, '');
-            return { success: true, fieldValue: `${attachmentPath}?${item.title}`, img: img.name };
+        if (body.code === 0 && body.data && body.data.imagePath) {
+            const d = body.data;
+            return { success: true, fieldValue: `${d.imagePath}?${d.fileName || img.name}`, img: img.name };
         }
         return { success: false, error: body.msg || res.body };
     } catch (e) { return { success: false, error: e.message }; }
@@ -166,13 +169,26 @@ export default function (data) {
     for (const s of submits) {
         const r2 = signAndPost(s.payload, '/api/WorkOrder/Submit', true, memberToken, TAG);
         W(`${s.t.type} 第2次结果 code=${r2 ? r2.code : '?'} msgCode=${r2 ? r2.msgCode : '?'} msg=${r2 ? r2.msg : '?'}`);
+        const actual = `code=${r2 ? r2.code : '?'} msgCode=${r2 ? r2.msgCode : '?'} msg=${r2 ? r2.msg : '?'}`;
+        let passed;
         if (r2 && r2.msgCode === 14013) {
             W(`${s.t.type} ✅ 第2次被拒(14013 同类型进行中) → 防重正常，未产生重复工单`);
+            passed = true;
         } else if (r2 && r2.code === 0) {
             W(`${s.t.type} 🔴 第2次又提交成功 → 疑似【重复提交】：未处理工单可再次提交`);
+            passed = false;
         } else {
             W(`${s.t.type} ⚠️ 第2次返回异常 code=${r2 ? r2.code : '?'} msg=${r2 ? r2.msg : '?'}`);
+            passed = false;
         }
+        reportTestCase({
+            caseName: `充值工单重复提交-${s.t.type}`,
+            scenario: `会员对有Wait状态${s.t.type}充值记录(订单号${s.t.record.orderNo})的工单，用相同payload间隔${WAIT}s连续提交两次`,
+            expected: '第2次提交应被拒绝(msgCode=14013 同类型进行中)，不应产生重复工单',
+            actual,
+            memberId: ACCOUNT,
+            passed,
+        });
         sleep(1);
     }
     W('—— 完成 ——');
