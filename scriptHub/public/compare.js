@@ -87,6 +87,10 @@ function render(reports) {
             }
         }
         chart.setOption(buildChartOption(spec.title, seriesList, spec.unit));
+        // 同 report.js：echarts.init() 读到的容器宽度有时早于 CSS Grid 布局完成，
+        // canvas 会锁死在一个偏窄的初始尺寸，补一次 resize() 用真实尺寸纠正。这个
+        // 页面只渲染一次(不像 report.js 会轮询)，没有这行就会一直错下去。
+        chart.resize();
     }
 }
 

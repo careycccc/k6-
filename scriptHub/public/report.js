@@ -74,7 +74,8 @@ function renderSkeleton() {
 function updateCharts(run) {
     for (const spec of CHART_SPECS) {
         const el = document.getElementById(`chart-${spec.key}`);
-        if (!chartInstances[spec.key]) {
+        const isNewInstance = !chartInstances[spec.key];
+        if (isNewInstance) {
             chartInstances[spec.key] = echarts.init(el);
         }
         let seriesList;
@@ -88,8 +89,18 @@ function updateCharts(run) {
             seriesList = toSeriesList(run.charts[spec.key] || {});
         }
         chartInstances[spec.key].setOption(buildChartOption(spec.title, seriesList, spec.unit));
+        // echarts.init() 读容器宽度的那一刻，CSS Grid 的最终布局有时还没跑完(实测
+        // 会先拿到一个偏窄的中间态宽度，比如 320px，而不是 Grid 分配好的真实宽度)，
+        // 之后不会自动感知容器变化——canvas 就一直锁在那个偏窄的初始尺寸，右侧露出
+        // 大片空白。每次 setOption 后补一次 resize()，用容器当前的真实尺寸纠正。
+        chartInstances[spec.key].resize();
     }
 }
+
+// 浏览器窗口尺寸变化时(比如用户拖动窗口)，所有图表跟着重新适配容器宽度。
+window.addEventListener('resize', () => {
+    for (const key of Object.keys(chartInstances)) chartInstances[key].resize();
+});
 
 function renderK6Summary(run) {
     if (!run.k6Summary) return '';
@@ -109,7 +120,8 @@ function renderK6Summary(run) {
 function render(run) {
     document.getElementById('report-title').textContent = `${run.title}（${statusLabel(run.status)}）`;
     document.getElementById('report-meta').textContent = `开始于 ${run.startedAt}${run.finishedAt ? ' · 结束于 ' + run.finishedAt : ''} · 已运行 ${(run.elapsedMs / 1000).toFixed(1)}s` +
-        (run.generatedFrom ? ` · 来自压测计划 ${run.generatedFrom}` : '');
+        (run.generatedFrom ? ` · 来自压测计划 ${run.generatedFrom}` : '') +
+        (run.distributed ? ` · 本机${run.workerCount}个进程并行汇总` : '');
     document.getElementById('report-actions').innerHTML = (run.status === 'running' || run.status === 'stopping')
         ? `<button id="report-stop-btn" class="btn-stop-run" ${run.status === 'stopping' ? 'disabled' : ''}>${run.status === 'stopping' ? '正在停止…' : '停止运行'}</button>` : '';
     const stopBtn = document.getElementById('report-stop-btn');
