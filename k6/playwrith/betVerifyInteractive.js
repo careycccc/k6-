@@ -86,6 +86,7 @@
  * RecoverSaasBalance、GetUserGameReportList、GetUserFinancialList），不涉及
  * 任何转账/下注/改密码等操作；会员登录全程只做一次，避免反复顶掉用户自己的
  * 浏览器会话。
+ * 
  *
  * 运行方式：
  *   仅后台核对：
@@ -99,7 +100,7 @@
  *   自动轮询模式（额外提供POLL_INTERVAL_SEC=轮询间隔秒数；有真人在手机/浏览器
  *   里连续游玩，脚本不再等回车，自动识别新厂商切局，随时敲end收尾；基线和
  *   end收尾各做一次完整前后台核对，轮询期间暂停前台查询，不会顶掉你的登录）：
- *     $env:TENANT="3004"; $env:USER_ID="171836"; $env:POLL_INTERVAL_SEC="8"; $env:MEMBER_ACCOUNT="7284065118"; $env:MEMBER_PASSWORD="qwer1234"; node betVerifyInteractive.js
+ *     $env:TENANT="3004"; $env:USER_ID="172078"; $env:POLL_INTERVAL_SEC="8"; $env:MEMBER_ACCOUNT="3793037618"; $env:MEMBER_PASSWORD="qwer1234"; node betVerifyInteractive.js
  */
 
 const crypto = require('crypto');
