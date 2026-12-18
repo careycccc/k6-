@@ -11,6 +11,7 @@ const { SCENES } = require('../registry/scenes');
 const plansStore = require('./plansStore');
 const reportsStore = require('./reportsStore');
 const machinePoolStore = require('./machinePoolStore');
+const requirementNotesStore = require('./requirementNotesStore');
 const { runScript } = require('./runner');
 const liveRunner = require('./liveRunner');
 const distributedRunner = require('./distributedRunner');
@@ -20,7 +21,7 @@ const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 const RUNS_DIR = path.join(__dirname, '..', 'runs');
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
-const STATIC_FILES = ['app.js', 'style.css', 'reportShared.js', 'report.html', 'report.js', 'runs.html', 'runs.js', 'compare.html', 'compare.js', 'plans.html', 'plans.js', 'reports.html', 'reports.js', 'machines.html', 'machines.js'];
+const STATIC_FILES = ['app.js', 'style.css', 'reportShared.js', 'report.html', 'report.js', 'runs.html', 'runs.js', 'compare.html', 'compare.js', 'plans.html', 'plans.js', 'reports.html', 'reports.js', 'machines.html', 'machines.js', 'requirementNotes.html', 'requirementNotes.js'];
 const MIXED_SCENARIO_SCRIPT_ID = 'load.mixedScenario';
 
 function sendJson(res, status, obj) {
@@ -265,6 +266,28 @@ async function handleRequest(req, res) {
 
         if (req.method === 'GET' && pathname === '/api/reports') {
             sendJson(res, 200, { reports: reportsStore.listTestCases() });
+            return;
+        }
+
+        if (req.method === 'GET' && pathname === '/api/requirement-notes') {
+            sendJson(res, 200, { notes: requirementNotesStore.listNotes() });
+            return;
+        }
+
+        if (req.method === 'POST' && pathname === '/api/requirement-notes') {
+            let body;
+            try {
+                body = await readBody(req);
+            } catch (e) {
+                sendJson(res, 400, { error: e.message });
+                return;
+            }
+            try {
+                const note = requirementNotesStore.addNote(body);
+                sendJson(res, 200, { note });
+            } catch (e) {
+                sendJson(res, 400, { error: e.message });
+            }
             return;
         }
 
