@@ -9,15 +9,18 @@ const MENU = require('../registry/menu');
 const { ALL_SCRIPTS } = require('../registry/scripts');
 const { SCENES } = require('../registry/scenes');
 const plansStore = require('./plansStore');
+const reportsStore = require('./reportsStore');
+const machinePoolStore = require('./machinePoolStore');
 const { runScript } = require('./runner');
 const liveRunner = require('./liveRunner');
+const distributedRunner = require('./distributedRunner');
 const { parseTestCaseFile, extractRawSections } = require('./testcaseParser');
 
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 const RUNS_DIR = path.join(__dirname, '..', 'runs');
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
-const STATIC_FILES = ['app.js', 'style.css', 'reportShared.js', 'report.html', 'report.js', 'runs.html', 'runs.js', 'compare.html', 'compare.js', 'plans.html', 'plans.js'];
+const STATIC_FILES = ['app.js', 'style.css', 'reportShared.js', 'report.html', 'report.js', 'runs.html', 'runs.js', 'compare.html', 'compare.js', 'plans.html', 'plans.js', 'reports.html', 'reports.js', 'machines.html', 'machines.js'];
 const MIXED_SCENARIO_SCRIPT_ID = 'load.mixedScenario';
 
 function sendJson(res, status, obj) {
@@ -100,7 +103,8 @@ function listUnifiedRuns() {
                 });
             } catch (e) { /* 单条坏文件不影响其它行 */ }
         } else if (ent.isDirectory()) {
-            const live = liveRunner.getLiveSnapshot(ent.name) || liveRunner.loadMetaFromDisk(ent.name);
+            const live = liveRunner.getLiveSnapshot(ent.name) || liveRunner.loadMetaFromDisk(ent.name)
+                || distributedRunner.getLiveSnapshot(ent.name) || distributedRunner.loadMetaFromDisk(ent.name);
             if (live) {
                 rows.push({
                     runId: live.runId,
@@ -118,9 +122,12 @@ function listUnifiedRuns() {
     return rows;
 }
 
-/** 单个 load run 的完整详情：内存优先，没有就回退读磁盘 meta.json。 */
+/** 单个 load run 的完整详情：内存优先，没有就回退读磁盘 meta.json；先试单进程
+ *  路径(liveRunner)，查不到再试本机并行路径(distributedRunner)——两边各自用
+ *  独立的内存态 + meta.json 里的 distributed 标记区分，不会互相误判。 */
 function getLoadRunDetail(runId) {
-    return liveRunner.getLiveSnapshot(runId) || liveRunner.loadMetaFromDisk(runId);
+    return liveRunner.getLiveSnapshot(runId) || liveRunner.loadMetaFromDisk(runId)
+        || distributedRunner.getLiveSnapshot(runId) || distributedRunner.loadMetaFromDisk(runId);
 }
 
 /**
@@ -190,7 +197,15 @@ async function handleRequest(req, res) {
                 return;
             }
             try {
-                if (liveRunner.usesLiveEngine(entry)) {
+                if (distributedRunner.usesDistributed(entry)) {
+                    // 「机器管理」里配了并行度(>1)，且这个脚本声明了可拆分的总量参数：
+                    // 本机多进程并行跑，合并出一份报告——判断顺序放在 usesLiveEngine 之前，
+                    // 因为能走这条路径的脚本必然也会被 usesLiveEngine 判定为 true，
+                    // 不存在"分布式但走同步引擎"的情况，先判更精确的那个。
+                    const workerCount = machinePoolStore.getConfig().workerCount;
+                    const started = distributedRunner.startDistributedRun(entry, body.params || {}, workerCount);
+                    sendJson(res, 200, { result: { kind: entry.kind, async: true, ...started } });
+                } else if (liveRunner.usesLiveEngine(entry)) {
                     // 压测类(kind==='load')：不等待完成，立刻返回 runId，前端跳到 report.html 轮询。
                     // 其它走这条引擎的 kind(默认覆盖 create/seed 这两类业务接口脚本，判定逻辑
                     // 统一收在 liveRunner.usesLiveEngine 里，不在每个脚本条目上手动登记)：
@@ -248,6 +263,11 @@ async function handleRequest(req, res) {
             return;
         }
 
+        if (req.method === 'GET' && pathname === '/api/reports') {
+            sendJson(res, 200, { reports: reportsStore.listTestCases() });
+            return;
+        }
+
         const liveMatch = pathname.match(/^\/api\/runs\/([^/]+)\/live$/);
         if (req.method === 'GET' && liveMatch) {
             const runId = decodeURIComponent(liveMatch[1]);
@@ -263,12 +283,34 @@ async function handleRequest(req, res) {
         const stopMatch = pathname.match(/^\/api\/runs\/([^/]+)\/stop$/);
         if (req.method === 'POST' && stopMatch) {
             const runId = decodeURIComponent(stopMatch[1]);
-            const ok = liveRunner.stopRun(runId);
+            const ok = liveRunner.stopRun(runId) || distributedRunner.stopDistributedRun(runId);
             if (!ok) {
                 sendJson(res, 400, { error: `运行记录 ${runId} 不存在，或已经结束，无法停止` });
                 return;
             }
             sendJson(res, 200, { ok: true });
+            return;
+        }
+
+        if (req.method === 'GET' && pathname === '/api/machine-pool') {
+            sendJson(res, 200, { snapshot: machinePoolStore.getSnapshot() });
+            return;
+        }
+
+        if (req.method === 'POST' && pathname === '/api/machine-pool') {
+            let body;
+            try {
+                body = await readBody(req);
+            } catch (e) {
+                sendJson(res, 400, { error: '请求体不是合法 JSON' });
+                return;
+            }
+            try {
+                const saved = machinePoolStore.saveConfig(body.workerCount);
+                sendJson(res, 200, { config: saved, snapshot: machinePoolStore.getSnapshot() });
+            } catch (e) {
+                sendJson(res, 400, { error: e.message });
+            }
             return;
         }
 
@@ -336,7 +378,9 @@ async function handleRequest(req, res) {
             }
             try {
                 const formValues = buildMixedScenarioFormValues(plan);
-                const started = liveRunner.startLoadRun(entry, formValues, { generatedFrom: planId });
+                const started = distributedRunner.usesDistributed(entry)
+                    ? distributedRunner.startDistributedRun(entry, formValues, machinePoolStore.getConfig().workerCount, { generatedFrom: planId })
+                    : liveRunner.startLoadRun(entry, formValues, { generatedFrom: planId });
                 sendJson(res, 200, { result: { kind: 'load', ...started } });
             } catch (e) {
                 sendJson(res, 400, { error: e.message });

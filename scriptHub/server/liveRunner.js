@@ -40,6 +40,8 @@ const path = require('path');
 const crypto = require('crypto');
 const { flattenChecks, extractK6Summary, buildEnvArgs } = require('./runner');
 const metrics = require('./metrics');
+const reportsStore = require('./reportsStore');
+const { pruneOldRuns } = require('./runsCleanup');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const RUNS_DIR = path.join(__dirname, '..', 'runs');
@@ -104,6 +106,21 @@ function writeMeta(runId) {
         fs.writeFileSync(path.join(st.runDir, 'meta.json'), JSON.stringify(meta, null, 2));
     } catch (e) {
         // 落盘失败不影响内存里的实时展示
+    }
+
+    // 报告管理归档 + 运行记录清理：只在跑完/失败这一刻做一次，不是每次 tick 的
+    // writeMeta(running 态也会频繁调这个函数)都做；st.testCasesReported 防止
+    // error/close 两个事件理论上都可能触发 terminal 分支时重复写一遍报告。
+    if (terminal && !st.testCasesReported) {
+        st.testCasesReported = true;
+        try {
+            reportsStore.appendTestCasesFromMarkers(st.markers, {
+                runId, scriptId: st.scriptId, title: st.title, kind: st.kind, startedAt: st.startedAtIso,
+            });
+        } catch (e) {
+            // 报告管理是旁路归档，失败不影响这次运行本身的实时展示/落盘。
+        }
+        pruneOldRuns();
     }
 }
 
@@ -443,6 +460,11 @@ function loadMetaFromDisk(runId) {
     if (!fs.existsSync(metaPath)) return null;
     try {
         const meta = JSON.parse(fs.readFileSync(metaPath, 'utf-8'));
+        // 这份 meta.json 是 distributedRunner(本机多进程并行)写的，不是这里该处理的——
+        // 交给 distributedRunner.loadMetaFromDisk，否则这边会"抢答"返回一份缺失
+        // distributed/workerCount 标记的对象，routes.js 里的 || 短路就再也轮不到
+        // distributedRunner 那份正确的了(实测验证时踩过这个坑)。
+        if (meta.distributed) return null;
         return {
             runId,
             scriptId: meta.scriptId,

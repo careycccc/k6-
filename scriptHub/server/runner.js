@@ -19,6 +19,8 @@ const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 const metrics = require('./metrics');
+const reportsStore = require('./reportsStore');
+const { pruneOldRuns } = require('./runsCleanup');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const RUNS_DIR = path.join(__dirname, '..', 'runs');
@@ -329,6 +331,16 @@ function runScript(scriptEntry, formValues) {
             } catch (e) {
                 // 落盘失败不影响本次返回结果，只是二期报告列表会少一条。
             }
+
+            try {
+                reportsStore.appendTestCasesFromMarkers(markers, {
+                    runId, scriptId: scriptEntry.id, title: scriptEntry.title,
+                    kind: scriptEntry.kind, startedAt: result.startedAt,
+                });
+            } catch (e) {
+                // 报告管理是旁路归档，这里失败不影响脚本本身的执行结果返回。
+            }
+            pruneOldRuns();
 
             resolve(result);
         });
