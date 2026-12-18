@@ -59,6 +59,7 @@ Markdown 报告 report_<label>_<时间戳>.md，和 CSV 放在同一个 reports/
   # 第一轮
   vim config.local.conf   # TEST_LABEL="before"，指向调优前
   ./dbbench.sh all
+  windows: bash dbbench.sh all
 
   # 第二轮
   vim config.local.conf   # TEST_LABEL="after"，指向调优后
