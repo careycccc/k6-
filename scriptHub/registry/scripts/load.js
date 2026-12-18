@@ -43,8 +43,8 @@ module.exports = [
                 { value: 'concurrency', label: '并发模式(concurrency，固定VU数)' },
                 { value: 'qps', label: 'QPS模式(qps，固定每秒请求数)' },
             ] },
-            { key: 'PEAK_VUS', label: '峰值并发数(仅并发模式生效)', type: 'text', default: '15', required: false },
-            { key: 'PEAK_RPS', label: '峰值QPS(仅QPS模式生效)', type: 'text', default: '20', required: false },
+            { key: 'PEAK_VUS', label: '峰值并发数(仅并发模式生效)', type: 'text', default: '15', required: false, distributable: true },
+            { key: 'PEAK_RPS', label: '峰值QPS(仅QPS模式生效)', type: 'text', default: '20', required: false, distributable: true },
         ],
     },
     {
@@ -69,7 +69,7 @@ module.exports = [
         params: [
             { key: 'TENANT', label: '租户ID', type: 'select', default: '3004', options: ['3001', '3002', '3003', '3004', '3005', '3006', '3007', '3101'] },
             { key: 'ENVIRONMENT', label: '环境', type: 'select', default: 'local', options: ['local', 'staging', 'production'] },
-            { key: 'SPIKE_VUS', label: '峰值并发', type: 'text', default: '200' },
+            { key: 'SPIKE_VUS', label: '峰值并发(机器管理里开多进程并行可突破单进程瓶颈)', type: 'text', default: '200', distributable: true },
         ],
     },
     {
@@ -82,7 +82,7 @@ module.exports = [
         params: [
             { key: 'TENANT', label: '租户ID', type: 'select', default: '3004', options: ['3001', '3002', '3003', '3004', '3005', '3006', '3007', '3101'] },
             { key: 'ENVIRONMENT', label: '环境', type: 'select', default: 'local', options: ['local', 'staging', 'production'] },
-            { key: 'MAX_VUS', label: '最大并发', type: 'text', default: '500' },
+            { key: 'MAX_VUS', label: '最大并发(机器管理里开多进程并行可突破单进程瓶颈)', type: 'text', default: '500', distributable: true },
         ],
     },
     {
@@ -109,9 +109,9 @@ module.exports = [
         params: [
             { key: 'TENANT_ID', label: '租户ID', type: 'select', default: '3004', options: ['3001', '3002', '3003', '3004', '3005', '3006', '3007', '3101'] },
             { key: 'REDIS_URL', label: 'Redis地址(留空=redis://localhost:6379)', type: 'text', default: '', required: false },
-            { key: 'TOTAL_ONLINE_VUS', label: '在线人数(单机k6建议几百以内，10万级需分布式方案)', type: 'text', default: '200', required: false },
+            { key: 'TOTAL_ONLINE_VUS', label: '在线人数(单机k6建议几百以内，机器管理里开多进程并行可突破单进程瓶颈)', type: 'text', default: '200', required: false, distributable: true },
             { key: 'SCENES', label: '启用场景(逗号分隔key，留空=全部6个：login_register,browse,recharge,withdraw,bet,activity)', type: 'text', default: '', required: false },
-            { key: 'LOGIN_REGISTER_VUS', label: '登录/注册并发数(独立设置，不计入在线人数比例)', type: 'text', default: '20', required: false },
+            { key: 'LOGIN_REGISTER_VUS', label: '登录/注册并发数(独立设置，不计入在线人数比例)', type: 'text', default: '20', required: false, distributable: true },
             { key: 'DURATION', label: '压测持续时长', type: 'text', default: '60s', required: false },
             { key: 'PCT_RECHARGE', label: '充值占比(%)', type: 'text', default: '5', required: false },
             { key: 'PCT_WITHDRAW', label: '提现占比(%)', type: 'text', default: '3', required: false },
