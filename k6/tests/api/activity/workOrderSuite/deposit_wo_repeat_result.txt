@@ -1,0 +1,6 @@
+===== 充值工单重复提交验证 =====
+账号=912026121613 userId=172019 登录成功
+Wait 充值记录数=2
+目标工单：BankCard(RC261217132032219k3aIQGeRdE)
+BankCard ❌ banner 上传失败: Param is Invalid，跳过
+无成功的第一次提交，终止
