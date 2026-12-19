@@ -51,12 +51,62 @@ function render(reports) {
         <h2>报告管理</h2>
         <div class="breadcrumb">用例级验证结果归档，长期保留不自动清理；"运行记录"页只保留最近 10 条过程数据</div>
     </div>
-    <table class="agg-table">
+    <div class="card-actions" style="margin-bottom:10px">
+        <button class="btn-run" id="download-report-btn">下载报告(HTML)</button>
+    </div>
+    <table class="agg-table" id="reports-table">
         <thead><tr>
             <th>序号</th><th>状态</th><th>用例名称</th><th>用例场景</th><th>期望</th><th>实际执行结果</th><th>会员ID</th><th>来源脚本</th><th>时间</th>
         </tr></thead>
         <tbody>${rows}</tbody>
     </table>`;
+
+    const downloadBtn = document.getElementById('download-report-btn');
+    if (downloadBtn) downloadBtn.addEventListener('click', () => downloadStandaloneReport());
+}
+
+/**
+ * 导出当前这份报告归档为一份独立、不依赖服务端的静态HTML文件——把当前页面已经渲染好
+ * 的表格(跟页面上看到的一模一样，包含状态徽标颜色)连同它依赖的style.css原样内联进
+ * 一份完整的HTML文档里，本地双击打开就能看，不需要再启动scriptHub服务。
+ */
+async function downloadStandaloneReport() {
+    const table = document.getElementById('reports-table');
+    if (!table) return;
+    let css = '';
+    try {
+        const res = await fetch('/style.css');
+        css = await res.text();
+    } catch (e) {
+        console.warn('获取style.css失败，导出文件将缺少样式', e);
+    }
+    const exportedAt = new Date().toLocaleString('zh-CN', { hour12: false });
+    const html = `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<title>报告管理归档导出 - k6 脚本聚合执行平台</title>
+<style>${css}</style>
+</head>
+<body>
+    <main class="content" style="max-width:1400px;margin:0 auto">
+        <div class="page-header">
+            <h2>报告管理(离线导出)</h2>
+            <div class="breadcrumb">用例级验证结果归档快照，导出时间：${escapeHtml(exportedAt)}；本文件为静态快照，不会随后续新用例自动更新</div>
+        </div>
+        ${table.outerHTML}
+    </main>
+</body>
+</html>`;
+    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `scriptHub-reports-${new Date().toISOString().replace(/[:.]/g, '-')}.html`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
 }
 
 fetchJson('/api/reports').then((data) => render(data.reports)).catch((e) => {

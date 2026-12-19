@@ -119,16 +119,27 @@ export const options = { vus: 1, iterations: 1 };
 // ============================================================
 const results = [];
 
-function reportCase(caseId, userId, account, expected, record) {
+// state字段取值含义(文件头事实已确认)：0=待完成(判定事件尚未发生/尚未处理)，
+// 1=已完成(已发放)，2=已拒绝(不会再发放)；record本身为null/undefined=被静默拦截
+// (限流超额)或压根没查到。下面几个判定函数把这套语义固化成可复用的布尔断言——
+// expected文本里早就写清楚每条用例是"应发放"还是"不应发放/应被拦截/不应被追认"，
+// 结合record.state完全足够自动判定对错，不该再无脑传null。
+function isGranted(record) { return !!record && record.state === 1; }
+function isPending(record) { return !!record && record.state === 0; }
+function notGranted(record) { return !isGranted(record); }
+
+function reportCase(caseId, userId, account, expected, record, passed) {
     const actual = record
         ? `state=${record.state}, rewardAmount=${record.rewardAmount}, rechargeType=${record.rechargeType}, rechargeRequire=${record.rechargeRequire}, deviceId=${record.deviceId}, ip=${record.ip}, fingerprint=${record.fingerprint}, remark=${JSON.stringify(record.remark)}`
         : '无记录(null) = 未发放/被拦截';
     const line = `caseId=${caseId} | 会员ID=${userId} | 账号=${account} | 预期=${expected} | 实际=${actual}`;
     results.push(line);
     console.log(`[用例报告] ${line}`);
-    // 本脚本大量用例是"如实记录预期vs实际，由人工核对是否吻合"的探索性风格，不强行
-    // 自动判定对错(passed传null，前端展示成"未判定"，不是替用户瞎猜)。
-    reportTestCase({ caseName: caseId, scenario: `账号=${account}`, expected, actual, memberId: userId, passed: null });
+    // passed由调用方根据expected描述的业务规则+record.state算出明确的true/false；
+    // 只有极少数确实依赖外部环境、这次运行的数据没法判定对错的场景(比如E组没配
+    // 代理时"额度内应放行"那部分)才显式传null，代表"这条用例没法用这次运行的
+    // 数据判定"，不是偷懒不判——其余应该都有明确结论。
+    reportTestCase({ caseName: caseId, scenario: `账号=${account}`, expected, actual, memberId: userId, passed: typeof passed === 'boolean' ? passed : null });
 }
 
 /** 注册一个新账号并以 clientType 身份登录，返回 {phone, userId, token} 供后续充值/查询使用 */
@@ -235,9 +246,10 @@ function runGroupA_ClientTypeDetection(adminToken) {
     const infoA1 = tokenA1 ? getFrontUserInfo(tokenA1) : null;
     const userIdA1 = infoA1 ? infoA1.userId : null;
     sleep(3);
+    const recordA1 = userIdA1 ? getDownloadRewardRecordByUserId(adminToken, userIdA1) : null;
     reportCase('A1-clientType=2注册时注入(安全问题1)', userIdA1, phoneA1,
         '仅注册阶段手动传clientType:2(无真实APP环境)，后端零校验，注册当下即应发放奖励——这是一处业务逻辑漏洞，不是正常行为',
-        userIdA1 ? getDownloadRewardRecordByUserId(adminToken, userIdA1) : null);
+        recordA1, isGranted(recordA1));
 
     // A2: clientType=1(H5/PWA)同样在注册阶段注入，印证同一套漏洞对H5/PWA也成立
     sleep(2);
@@ -247,9 +259,10 @@ function runGroupA_ClientTypeDetection(adminToken) {
     const infoA2 = tokenA2 ? getFrontUserInfo(tokenA2) : null;
     const userIdA2 = infoA2 ? infoA2.userId : null;
     sleep(3);
+    const recordA2 = userIdA2 ? getDownloadRewardRecordByUserId(adminToken, userIdA2) : null;
     reportCase('A2-clientType=1注册时注入(PWA对照组)', userIdA2, phoneA2,
         '同样手动传clientType:1，验证H5/PWA路径同样零校验，注册当下即应发放',
-        userIdA2 ? getDownloadRewardRecordByUserId(adminToken, userIdA2) : null);
+        recordA2, isGranted(recordA2));
 }
 
 // ============================================================
@@ -272,15 +285,18 @@ function runGroupB_CombinedClaimLimit(adminToken) {
     const userId = loginPwa.data ? loginPwa.data.userId : null;
     sleep(3);
     const recordAfterPwa = userId ? getDownloadRewardRecordByUserId(adminToken, userId) : null;
-    reportCase('B1-PWA首次登录', userId, phone, 'PWA(clientType=1)首次登录应正常发放一次奖励', recordAfterPwa);
+    reportCase('B1-PWA首次登录', userId, phone, 'PWA(clientType=1)首次登录应正常发放一次奖励', recordAfterPwa, isGranted(recordAfterPwa));
 
     sleep(3); // 避开登录接口限流窗口
     loginAsDownloadRewardClient(phone, 2); // 同账号紧接着套壳包APP登录
     sleep(3);
     const recordAfterApp = userId ? getDownloadRewardRecordByUserId(adminToken, userId) : null;
+    // 不只要求仍是"已发放"，还要求订单号跟PWA那次完全一致(没有新增第二条记录)——
+    // 否则即使两条都state=1，也意味着重复发放了，是货真价实的bug。
+    const b2Passed = isGranted(recordAfterApp) && !!recordAfterPwa && recordAfterApp.orderNo === recordAfterPwa.orderNo;
     reportCase('B2-同账号紧接着APP登录', userId, phone,
         'PWA已领取过，APP(clientType=2)登录不应再触发第二次发放，奖励记录应跟PWA那次是同一条(不新增)',
-        recordAfterApp);
+        recordAfterApp, b2Passed);
     if (recordAfterPwa && recordAfterApp) {
         console.log(`[B组核实] PWA/APP两次查询到的订单号是否一致: ${recordAfterPwa.orderNo === recordAfterApp.orderNo}`);
     }
@@ -303,9 +319,10 @@ function runGroupC_RechargeRules(adminToken) {
     let u = newAccount('C0-对照组不充值', 2);
     if (u) {
         sleep(3);
+        const recordC0 = getDownloadRewardRecordByUserId(adminToken, u.userId);
         reportCase('C0-对照组-完全不充值', u.userId, u.phone,
             '首充模式下完全不充值，不应发放(对照组，排除"随便登录就发"的误判)',
-            getDownloadRewardRecordByUserId(adminToken, u.userId));
+            recordC0, notGranted(recordC0));
     }
 
     // C1 正例-精确等于1200
@@ -315,7 +332,8 @@ function runGroupC_RechargeRules(adminToken) {
         updateDownloadRewardSetting(adminToken, 'DownloadRewardRechargeType', '1', '1200');
         manualRecharge(adminToken, u.userId, 1200, 1, 'C1-精确等于', 3, true);
         sleep(3);
-        reportCase('C1-正例-精确等于1200', u.userId, u.phone, '一次性充值精确等于阈值1200，应发放', getDownloadRewardRecordByUserId(adminToken, u.userId));
+        const recordC1 = getDownloadRewardRecordByUserId(adminToken, u.userId);
+        reportCase('C1-正例-精确等于1200', u.userId, u.phone, '一次性充值精确等于阈值1200，应发放', recordC1, isGranted(recordC1));
     }
 
     // C2 正例-大于1200
@@ -325,7 +343,8 @@ function runGroupC_RechargeRules(adminToken) {
         updateDownloadRewardSetting(adminToken, 'DownloadRewardRechargeType', '1', '1200');
         manualRecharge(adminToken, u.userId, 1500, 1, 'C2-大于阈值', 3, true);
         sleep(3);
-        reportCase('C2-正例-大于1200(充1500)', u.userId, u.phone, '一次性充值大于阈值1200(1500)，应发放', getDownloadRewardRecordByUserId(adminToken, u.userId));
+        const recordC2 = getDownloadRewardRecordByUserId(adminToken, u.userId);
+        reportCase('C2-正例-大于1200(充1500)', u.userId, u.phone, '一次性充值大于阈值1200(1500)，应发放', recordC2, isGranted(recordC2));
     }
 
     // C3 反例1-累计充值凑够1200(两笔各600)
@@ -337,7 +356,8 @@ function runGroupC_RechargeRules(adminToken) {
         sleep(2);
         manualRecharge(adminToken, u.userId, 600, 1, 'C3-第2笔600(累计1200)', 3, true);
         sleep(3);
-        reportCase('C3-反例1-累计充值凑够1200(600+600)', u.userId, u.phone, '不支持累计充值凑够阈值，两笔都不达标，不应发放', getDownloadRewardRecordByUserId(adminToken, u.userId));
+        const recordC3 = getDownloadRewardRecordByUserId(adminToken, u.userId);
+        reportCase('C3-反例1-累计充值凑够1200(600+600)', u.userId, u.phone, '不支持累计充值凑够阈值，两笔都不达标，不应发放', recordC3, notGranted(recordC3));
     }
 
     // C4 反例2-只发起充值，后台不审核(留在Wait/PendingReview状态)
@@ -354,7 +374,8 @@ function runGroupC_RechargeRules(adminToken) {
         const depositResult = assembleFiatRechargeNoUsdt(u.token, adminToken, u.userId, 1200, { audit: false, forceTenant: true });
         console.log(`[C4] 发起充值结果: ${JSON.stringify(depositResult)}`);
         sleep(3);
-        reportCase('C4-反例2-只发起充值不审核', u.userId, u.phone, '只是发起充值，后台不进行补单(不审核)，不算成功充值，不应发放', getDownloadRewardRecordByUserId(adminToken, u.userId));
+        const recordC4 = getDownloadRewardRecordByUserId(adminToken, u.userId);
+        reportCase('C4-反例2-只发起充值不审核', u.userId, u.phone, '只是发起充值，后台不进行补单(不审核)，不算成功充值，不应发放', recordC4, notGranted(recordC4));
     } else if (u) {
         console.error('[C4] 没拿到userToken，跳过发起充值这一步');
     }
@@ -368,7 +389,8 @@ function runGroupC_RechargeRules(adminToken) {
         sleep(2);
         manualRecharge(adminToken, u.userId, 1300, 1, 'C5-第2笔1300(大于阈值)', 3, true);
         sleep(3);
-        reportCase('C5-反例3-先小后大(500→1300)', u.userId, u.phone, '首笔(500)未达标，资格已失效，第2笔再怎么充都不应被追认发放', getDownloadRewardRecordByUserId(adminToken, u.userId));
+        const recordC5 = getDownloadRewardRecordByUserId(adminToken, u.userId);
+        reportCase('C5-反例3-先小后大(500→1300)', u.userId, u.phone, '首笔(500)未达标，资格已失效，第2笔再怎么充都不应被追认发放', recordC5, notGranted(recordC5));
     }
 }
 
@@ -407,10 +429,14 @@ function runGroupK_RechargeOrderingVsEligibility(adminToken) {
         const result = assembleFiatRechargeNoUsdt(u.token, adminToken, u.userId, 2000, { audit: true, forceTenant: true });
         console.log(`[K0] 真实订单+补单结果: ${JSON.stringify(result)}`);
         sleep(3);
+        // result.success标识补单本身是否成功——补单本身都没成功的话，没发放不能证明任何
+        // 时序结论，排除这个假阴性，没拿到明确补单成功结果时保留null不强判。
+        const recordK0 = getDownloadRewardRecordByUserId(adminToken, u.userId);
+        const k0Passed = result && result.success ? isGranted(recordK0) : null;
         reportCase('K0-对照组-正常顺序(先资格后充值补单)', u.userId, u.phone,
             '先获得资格(clientType=2登录)，之后才用真实订单流程发起充值2000(≥阈值1200)并补单完成，应正常发放——'
             + '验证真实订单+补单流程本身没问题，作为K1的时序对照基准',
-            getDownloadRewardRecordByUserId(adminToken, u.userId));
+            recordK0, k0Passed);
     } else if (u) {
         console.error('[K0] 没拿到userToken，跳过');
     }
@@ -460,12 +486,16 @@ function runGroupK_RechargeOrderingVsEligibility(adminToken) {
             }
 
             sleep(3);
+            // auditOkK1=false说明补单本身就没成功，"没发放"证明不了任何时序结论(假阴性)，
+            // 只有补单确认成功时，才能用notGranted(record)去验证"预期state≠1"这条结论。
+            const recordK1 = getDownloadRewardRecordByUserId(adminToken, userIdK1);
+            const k1Passed = auditOkK1 ? notGranted(recordK1) : null;
             reportCase('K1-核心bug验证-充值发起早于资格获得', userIdK1, phoneK1,
                 '标准H5注册后立即发起充值2000(≥阈值1200,T1,此时不具备资格)，之后才clientType=2登录获得资格'
                 + '(T2>T1)，后台才给T1那笔订单补单完成(T3>T2)——订单发起时间早于资格获得时间，修复后不应该'
                 + '被算作"资格获得后的首笔充值"，预期state≠1(应为2已拒绝或停留0待完成)；补单本身确认成功='
                 + auditOkK1 + '，补单后订单状态=' + (orderAfterK1 ? orderAfterK1.rechargeState : '查不到'),
-                getDownloadRewardRecordByUserId(adminToken, userIdK1));
+                recordK1, k1Passed);
         }
     }
 }
@@ -492,10 +522,11 @@ function runGroupL_RealOrderFirstRechargeThreshold(adminToken) {
         const second = assembleFiatRechargeNoUsdt(u.token, adminToken, u.userId, 2000, { audit: true, forceTenant: true });
         console.log(`[L1] 第2笔(2000,≥阈值1200)真实订单+补单结果: ${JSON.stringify(second)}`);
         sleep(3);
+        const recordL1 = getDownloadRewardRecordByUserId(adminToken, u.userId);
         reportCase('L1-真实流程先小后大(500→2000)', u.userId, u.phone,
             '首笔(500)未达标，资格已失效，第2笔(2000)再怎么充都不应被追认发放——用真实订单+补单流程重做'
             + 'C5同款场景，应跟C5(人工充值捷径)保持一致的"不发放"结论；如果这里不一致要如实报告为新发现',
-            getDownloadRewardRecordByUserId(adminToken, u.userId));
+            recordL1, notGranted(recordL1));
     } else if (u) {
         console.error('[L1] 没拿到userToken，跳过');
     }
@@ -526,7 +557,8 @@ function runGroupD_DeviceIdLimit(adminToken) {
             const expected = i <= 2
                 ? `全新账号(userId=${u.userId})用同一设备ID领取，该设备ID累计未超限(2)，应发放`
                 : `全新账号(userId=${u.userId})用同一设备ID领取，该设备ID已累计达上限(2)，即使是全新用户也应被拦截，不发放`;
-            reportCase(`D${i}-设备ID限流-第${i}次`, u.userId, u.phone, expected, getDownloadRewardRecordByUserId(adminToken, u.userId));
+            const recordD = getDownloadRewardRecordByUserId(adminToken, u.userId);
+            reportCase(`D${i}-设备ID限流-第${i}次`, u.userId, u.phone, expected, recordD, i <= 2 ? isGranted(recordD) : notGranted(recordD));
         }
     }
 }
@@ -559,7 +591,12 @@ function runGroupE_IpLimit(adminToken) {
             const expected = i <= 2
                 ? `全新账号(userId=${u.userId})同一出口IP领取，该IP累计未超限(2)，应发放${proxyConfigured ? '' : '(若未配代理且该IP历史额度已耗尽，可能仍会被拦截，属已知环境限制)'}`
                 : `全新账号(userId=${u.userId})同一出口IP领取，该IP已累计达上限(2)，应被拦截，不发放`;
-            reportCase(`E${i}-IP限流-第${i}次`, u.userId, u.phone, expected, getDownloadRewardRecordByUserId(adminToken, u.userId));
+            const recordE = getDownloadRewardRecordByUserId(adminToken, u.userId);
+            // i<=2(额度内应放行)这部分真的依赖出口IP历史风控状态——没配代理时本机IP可能
+            // 历史额度已耗尽，"没发放"分不清是bug还是环境限制，只有配了代理才强判；i=3
+            // (超过本次运行刚设的上限2)不受历史状态影响，不管有没有代理都能确定判。
+            const ePassed = i <= 2 ? (proxyConfigured ? isGranted(recordE) : null) : notGranted(recordE);
+            reportCase(`E${i}-IP限流-第${i}次`, u.userId, u.phone, expected, recordE, ePassed);
         }
     }
 }
@@ -594,7 +631,8 @@ function runGroupF_FingerprintLimit(adminToken) {
         const expected = i <= 2
             ? `PWA登录，第${i}次用同一浏览器指纹(browserId)领取，未超过限制(2)，应发放`
             : `PWA登录，第${i}次用同一浏览器指纹(browserId)领取，已达上限(2)，不应发放`;
-        reportCase(`F${i}-指纹限流-PWA-固定browserId-第${i}次`, userId, phone, expected, userId ? getDownloadRewardRecordByUserId(adminToken, userId) : null);
+        const recordF = userId ? getDownloadRewardRecordByUserId(adminToken, userId) : null;
+        reportCase(`F${i}-指纹限流-PWA-固定browserId-第${i}次`, userId, phone, expected, recordF, i <= 2 ? isGranted(recordF) : notGranted(recordF));
     }
 }
 
@@ -622,17 +660,19 @@ function runGroupG_SwitchToggle(adminToken) {
     let u = newAccount('G1a-PWA关闭后PWA登录', 1);
     if (u) {
         sleep(3);
+        const recordG1a = getDownloadRewardRecordByUserId(adminToken, u.userId);
         reportCase('G1a-PWA开关关闭后PWA登录', u.userId, u.phone,
             'PWA下载奖励开关(DownloadRewardPwaIsOpen)已关闭，PWA(clientType=1)登录不应能领取奖励',
-            getDownloadRewardRecordByUserId(adminToken, u.userId));
+            recordG1a, notGranted(recordG1a));
     }
     sleep(2);
     u = newAccount('G1b-PWA关闭后APP登录', 2);
     if (u) {
         sleep(3);
+        const recordG1b = getDownloadRewardRecordByUserId(adminToken, u.userId);
         reportCase('G1b-PWA开关关闭,APP登录', u.userId, u.phone,
             'PWA开关关闭不应影响APP开关，套壳包APP(clientType=2)登录应能正常领取奖励',
-            getDownloadRewardRecordByUserId(adminToken, u.userId));
+            recordG1b, isGranted(recordG1b));
     }
 
     // ---- 恢复PWA开关，为G2做准备 ----
@@ -649,17 +689,19 @@ function runGroupG_SwitchToggle(adminToken) {
     u = newAccount('G2a-APP关闭后APP登录', 2);
     if (u) {
         sleep(3);
+        const recordG2a = getDownloadRewardRecordByUserId(adminToken, u.userId);
         reportCase('G2a-APP开关关闭后APP登录', u.userId, u.phone,
             'APP下载奖励开关(DownloadRewardAppIsOpen)已关闭，套壳包APP(clientType=2)登录不应能领取奖励',
-            getDownloadRewardRecordByUserId(adminToken, u.userId));
+            recordG2a, notGranted(recordG2a));
     }
     sleep(2);
     u = newAccount('G2b-APP关闭后PWA登录', 1);
     if (u) {
         sleep(3);
+        const recordG2b = getDownloadRewardRecordByUserId(adminToken, u.userId);
         reportCase('G2b-APP开关关闭,PWA登录', u.userId, u.phone,
             'APP开关关闭不应影响PWA开关，PWA(clientType=1)登录应能正常领取奖励',
-            getDownloadRewardRecordByUserId(adminToken, u.userId));
+            recordG2b, isGranted(recordG2b));
     }
 
     // ---- G3：两个开关都关闭(APP此时已经是关闭状态，只需再关PWA) ----
@@ -671,17 +713,19 @@ function runGroupG_SwitchToggle(adminToken) {
     u = newAccount('G3a-都关闭后PWA登录', 1);
     if (u) {
         sleep(3);
+        const recordG3a = getDownloadRewardRecordByUserId(adminToken, u.userId);
         reportCase('G3a-两开关都关闭,PWA登录', u.userId, u.phone,
             'PWA/APP开关都已关闭，PWA(clientType=1)登录不应能领取奖励',
-            getDownloadRewardRecordByUserId(adminToken, u.userId));
+            recordG3a, notGranted(recordG3a));
     }
     sleep(2);
     u = newAccount('G3b-都关闭后APP登录', 2);
     if (u) {
         sleep(3);
+        const recordG3b = getDownloadRewardRecordByUserId(adminToken, u.userId);
         reportCase('G3b-两开关都关闭,APP登录', u.userId, u.phone,
             'PWA/APP开关都已关闭，套壳包APP(clientType=2)登录不应能领取奖励',
-            getDownloadRewardRecordByUserId(adminToken, u.userId));
+            recordG3b, notGranted(recordG3b));
     }
 
     // ---- 恢复两个开关，留给后续其它组/其它人干净状态 ----
@@ -735,15 +779,18 @@ function runGroupH_RegisterLoginCrossPath(adminToken) {
         const recordAfterReg = getDownloadRewardRecordByUserId(adminToken, u.userId);
         reportCase(`${c.id}a-${c.registerLabel}注册后`, u.userId, u.phone,
             `${c.registerLabel}注册阶段应已发放一次奖励(安全问题1的直接后果)`,
-            recordAfterReg);
+            recordAfterReg, isGranted(recordAfterReg));
 
         sleep(3); // 避开登录接口限流窗口
         loginAsDownloadRewardClient(u.phone, c.loginClientType);
         sleep(3);
         const recordAfterLogin = getDownloadRewardRecordByUserId(adminToken, u.userId);
+        // 跟B2同理：不只要求仍是"已发放"，还要求订单号跟注册阶段那次完全一致，
+        // 排除"换了接口路径就被重复计数发放"这种跨路径bug。
+        const hPassed = isGranted(recordAfterLogin) && !!recordAfterReg && recordAfterLogin.orderNo === recordAfterReg.orderNo;
         reportCase(`${c.id}b-${c.registerLabel}注册后${c.loginLabel}`, u.userId, u.phone,
             `注册阶段已经发放过，之后${c.loginLabel}不应再触发第二次发放(跨接口路径仍应遵循合计限1次)`,
-            recordAfterLogin);
+            recordAfterLogin, hPassed);
         if (recordAfterReg && recordAfterLogin) {
             console.log(`[${c.id}核实] 注册后/登录后查到的订单号是否一致: ${recordAfterReg.orderNo === recordAfterLogin.orderNo}`);
         }
@@ -759,20 +806,22 @@ function runGroupH_RegisterLoginCrossPath(adminToken) {
 // 过充值判定事件"的待完成记录上，不是无需充值模式本身没有发放。
 // ============================================================
 /** 记录自身的充值类型/充值要求字段，跟同一时刻GetSetting查到的"当前配置"做对比并打印，
- * 不对一致/不一致做任何预先假设，只如实记录观察结果。 */
+ * 不对一致/不一致做任何预先假设，只如实记录观察结果。返回{record, matches}，matches在
+ * 无记录时为null(没法比较)，供调用方(J2)把"字段正确等于当下配置"也纳入判定依据。 */
 function logRecordVsLiveConfig(adminToken, userId, label) {
     const record = getDownloadRewardRecordByUserId(adminToken, userId);
     const liveConfig = getDownloadRewardSetting(adminToken);
     const liveType = liveConfig.downloadRewardRechargeType ? liveConfig.downloadRewardRechargeType.value1 : undefined;
     const liveRequire = liveConfig.downloadRewardRechargeType ? liveConfig.downloadRewardRechargeType.value2 : undefined;
+    let matches = null;
     if (record) {
-        const matches = String(record.rechargeType) === String(liveType) && String(record.rechargeRequire) === String(liveRequire);
+        matches = String(record.rechargeType) === String(liveType) && String(record.rechargeRequire) === String(liveRequire);
         console.log(`[${label}] 记录: rechargeType=${record.rechargeType}/rechargeRequire=${record.rechargeRequire}/state=${record.state} `
             + `| GetSetting当下配置: rechargeType=${liveType}/rechargeRequire=${liveRequire} | 两者一致=${matches}`);
     } else {
         console.log(`[${label}] 无记录；GetSetting当下配置: rechargeType=${liveType}/rechargeRequire=${liveRequire}`);
     }
-    return record;
+    return { record, matches };
 }
 
 function runGroupJ_PendingRecordDefaultFields(adminToken) {
@@ -790,12 +839,12 @@ function runGroupJ_PendingRecordDefaultFields(adminToken) {
     const u1 = newAccount('J1-首充模式下从未充值(造永久待完成记录)', 2);
     if (u1) {
         sleep(3);
-        const record1 = logRecordVsLiveConfig(adminToken, u1.userId, 'J1');
+        const { record: record1 } = logRecordVsLiveConfig(adminToken, u1.userId, 'J1');
         reportCase('J1-首充模式下从未充值', u1.userId, u1.phone,
             '账号完全不充值，没有发生过"充值订单完成/审核"这个判定事件，应长期停留在待完成(state=0)——'
             + '这是预期行为；此时充值类型/充值要求字段会停留在从未被赋值的默认0/0，看起来像"无需充值"，'
             + '实际上账号全程都在首充模式下，只是这两个字段压根没机会被真正赋值',
-            record1);
+            record1, isPending(record1));
     } else {
         console.error('[J1] 账号创建失败，跳过');
     }
@@ -809,12 +858,12 @@ function runGroupJ_PendingRecordDefaultFields(adminToken) {
     const u2 = newAccount('J2-无需充值模式对照组', 2);
     if (u2) {
         sleep(3);
-        const record2 = logRecordVsLiveConfig(adminToken, u2.userId, 'J2');
+        const { record: record2, matches: matches2 } = logRecordVsLiveConfig(adminToken, u2.userId, 'J2');
         reportCase('J2-无需充值模式对照组', u2.userId, u2.phone,
             '无需充值模式下"登录"本身就是判定事件，应立刻正确发放(state=1)，且充值类型/充值要求正确'
             + '等于0/0(因为规则真的是无需充值，不是因为字段没被赋值)——用来跟J1对照，证明问题只出现在'
             + '"从未发生过判定事件"的待完成记录上',
-            record2);
+            record2, isGranted(record2) && matches2 === true);
     } else {
         console.error('[J2] 账号创建失败，跳过');
     }
