@@ -1,0 +1,41 @@
+appId: com.ar3004.fb.app
+---
+# 登录基类 flow：供其他 UI 自动化用例通过 runFlow 复用。
+#
+# 用法（在其他 flow 里）：
+#   - runFlow:
+#       file: ../base/login.yaml
+#
+# 依赖的环境变量（通过 `maestro test -e KEY=value`，或 MCP run 工具的 env 参数注入）：
+#   MAESTRO_TEST_ACCOUNT  - 登录手机号/账号
+#   MAESTRO_TEST_PASSWORD - 登录密码
+#
+# 前提：App 已 launchApp（允许处于闪屏/资源更新过程中），本 flow 会先等待登录页出现
+# 再继续，不要求调用者自己等待。
+
+# 等待进入登录页。用登录提交按钮作锚点：无论当前停留在闪屏/资源更新/验证码登录/密码登录
+# 哪个状态，这个按钮最终都会出现，可以统一等待（最长等 30s，覆盖 clearState 后的更新耗时）。
+- extendedWaitUntil:
+    visible: "Sign Up/Sign In"
+    timeout: 30000
+
+# 若当前是验证码登录模式（页面上会显示"Password Login"切换按钮），先切到密码登录模式；
+# 若已经在密码登录模式（没有这个按钮），则跳过。
+- runFlow:
+    when:
+      visible: "Password Login"
+    commands:
+      - tapOn: "Password Login"
+
+- tapOn:
+    text: "Enter your phone no."
+- inputText: "${MAESTRO_TEST_ACCOUNT}"
+
+- tapOn:
+    text: "Please Enter password"
+- inputText: "${MAESTRO_TEST_PASSWORD}"
+
+# 关键步骤：必须先收起软键盘，否则键盘会遮挡住登录按钮导致 tapOn 定位失败
+- hideKeyboard
+
+- tapOn: "Sign Up/Sign In"

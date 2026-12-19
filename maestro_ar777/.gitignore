@@ -1,0 +1,10 @@
+# 真实测试账号/密码，禁止提交到 git（遵循仓库根目录 CLAUDE.md 红线规则精神）
+credentials/test_accounts.env
+*.env
+!*.env.example
+
+# Maestro 运行产物
+reports/
+screenshots/
+*.mp4
+.maestro/
