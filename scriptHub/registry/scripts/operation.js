@@ -260,6 +260,8 @@ module.exports = [
         testCasesPath: 'k6/tests/api/activity/downloadReward/DOWNLOAD_REWARD_TESTCASES.md',
         params: [
             { key: 'TENANT_ID', label: '租户ID', type: 'select', default: '3004', options: TENANT_OPTS },
+            { key: 'HTTP_PROXY', label: 'HTTP代理(可选，用于换出口IP验证E组IP限流"额度内应放行")', type: 'text', default: '', required: false },
+            { key: 'HTTPS_PROXY', label: 'HTTPS代理(同HTTP_PROXY，建议两个一起传)', type: 'text', default: '', required: false },
         ],
     },
 ];

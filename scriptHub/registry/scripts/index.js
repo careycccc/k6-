@@ -52,7 +52,6 @@ const redRainActivityScripts = require('./redRainActivity');
 const systemActiveScripts = require('./systemActive');
 const tagScripts = require('./tag');
 const weekCardScripts = require('./weekCard');
-const downloadRewardScripts = require('./downloadReward');
 const partnerBonusScripts = require('./partnerBonus');
 const rescueScripts = require('./rescue');
 const memberLimitAdapterScripts = require('./memberLimitAdapter');
@@ -103,7 +102,6 @@ const ALL_SCRIPTS = [
     ...systemActiveScripts,
     ...tagScripts,
     ...weekCardScripts,
-    ...downloadRewardScripts,
     ...partnerBonusScripts,
     ...rescueScripts,
     ...memberLimitAdapterScripts,

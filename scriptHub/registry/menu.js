@@ -52,7 +52,6 @@ module.exports = [
             { key: 'systemActive', title: '系统活动页' },
             { key: 'tag', title: '会员标签' },
             { key: 'weekCard', title: '周卡月卡' },
-            { key: 'downloadReward', title: '下载APP奖励' },
             { key: 'partnerBonus', title: '合伙人奖励' },
             { key: 'rescue', title: '亏损救援金' },
             { key: 'memberLimitAdapter', title: '会员准入限制测试框架' },
