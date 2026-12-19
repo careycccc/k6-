@@ -291,6 +291,24 @@ async function handleRequest(req, res) {
             return;
         }
 
+        const reqNoteMatch = pathname.match(/^\/api\/requirement-notes\/(\d+)$/);
+        if (req.method === 'PUT' && reqNoteMatch) {
+            let body;
+            try {
+                body = await readBody(req);
+            } catch (e) {
+                sendJson(res, 400, { error: e.message });
+                return;
+            }
+            try {
+                const note = requirementNotesStore.updateNote(parseInt(reqNoteMatch[1], 10), body);
+                sendJson(res, 200, { note });
+            } catch (e) {
+                sendJson(res, e.message.startsWith('未找到') ? 404 : 400, { error: e.message });
+            }
+            return;
+        }
+
         const liveMatch = pathname.match(/^\/api\/runs\/([^/]+)\/live$/);
         if (req.method === 'GET' && liveMatch) {
             const runId = decodeURIComponent(liveMatch[1]);

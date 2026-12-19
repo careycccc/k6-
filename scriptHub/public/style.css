@@ -290,6 +290,17 @@ body {
 .reqnote-time { font-size: 12px; color: var(--text-2); white-space: nowrap; }
 .reqnote-desc { font-size: 14px; line-height: 1.6; color: var(--text-1); white-space: pre-wrap; word-break: break-word; }
 .reqnote-mark { background: #fff3b0; padding: 0 1px; border-radius: 2px; }
+.reqnote-card-head .reqnote-edit-btn { padding: 2px 10px; font-size: 12px; margin-left: auto; flex-shrink: 0; }
+.btn-cancel-edit {
+    background: #fff;
+    color: var(--text-2);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 8px 18px;
+    font-size: 14px;
+    cursor: pointer;
+}
+.btn-cancel-edit:hover { background: #f5f5f5; }
 
 /* ---- 脚本卡片内联"实时曲线"面板(liveMetrics 开关开着的脚本跑的时候展示，
    比 report.html 那个全页图表网格矮小紧凑，配合卡片本身的尺寸) ---- */

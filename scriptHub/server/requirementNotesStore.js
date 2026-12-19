@@ -84,4 +84,43 @@ function addNote(input) {
     return { id: nextId, name, description, createdAt };
 }
 
-module.exports = { listNotes, addNote, NOTES_FILE };
+/**
+ * 编辑已有记录：按 id 原地替换名称/描述，createdAt(创建时间)保持不变——
+ * 语义上这个时间戳是"何时记下这条特殊说明"，编辑内容不应该把它冲掉。
+ * 用的是跟 listNotes() 完全相同的单条记录正则，定位到该记录在原文件里的
+ * 起止位置后做字符串级替换，不碰文件里其它记录的文本（包括用户手动编辑
+ * 过的格式细节）。
+ * @param {number} id
+ * @param {{name:string, description:string}} input
+ * @returns {{id:number, name:string, description:string, createdAt:string}}
+ */
+function updateNote(id, input) {
+    const name = String((input && input.name) || '').trim();
+    const description = String((input && input.description) || '').trim();
+    if (!name) throw new Error('需求名称不能为空');
+    if (!description) throw new Error('需求描述不能为空');
+    if (name.includes('\n')) throw new Error('需求名称不能换行');
+
+    const text = readRaw();
+    const re = /<!--REQNOTE\s+id=(\d+)\s+time="([^"]*)"-->\s*\n##\s*(.*)\n([\s\S]*?)(?=\n<!--REQNOTE|\s*$)/g;
+    let m;
+    let found = null;
+    while ((m = re.exec(text)) !== null) {
+        if (parseInt(m[1], 10) === id) {
+            found = m;
+            break;
+        }
+    }
+    if (!found) throw new Error(`未找到id=${id}的记录`);
+
+    const createdAt = found[2] || '';
+    const start = found.index;
+    const end = found.index + found[0].length;
+    const block = `<!--REQNOTE id=${id} time="${createdAt}"-->\n## ${name}\n\n${description}\n`;
+    const newText = text.slice(0, start) + block + text.slice(end);
+    fs.writeFileSync(NOTES_FILE, newText);
+
+    return { id, name, description, createdAt };
+}
+
+module.exports = { listNotes, addNote, updateNote, NOTES_FILE };

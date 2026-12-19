@@ -7,6 +7,7 @@
 
 const appEl = document.getElementById('app');
 let ALL_NOTES = [];
+let editingId = null; // null = 新增态；非null = 正在编辑这条记录的id
 
 function escapeHtml(s) {
     return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -47,9 +48,39 @@ function renderList(keyword) {
                 <span class="reqnote-idx">${i + 1}</span>
                 <span class="reqnote-name">${escapeAndHighlight(n.name, kw)}</span>
                 <span class="reqnote-time">${escapeHtml(n.createdAt)}</span>
+                <button class="btn-view-testcases reqnote-edit-btn" data-id="${n.id}">编辑</button>
             </div>
             <div class="reqnote-desc">${escapeAndHighlight(n.description, kw)}</div>
         </div>`).join('');
+
+    listEl.querySelectorAll('.reqnote-edit-btn').forEach((btn) => {
+        btn.addEventListener('click', () => enterEditMode(parseInt(btn.dataset.id, 10)));
+    });
+}
+
+/** 切到编辑态：把表单填充为该条记录内容，标题/按钮文案跟着变 */
+function enterEditMode(id) {
+    const note = ALL_NOTES.find((n) => n.id === id);
+    if (!note) return;
+    editingId = id;
+    document.getElementById('reqnoteName').value = note.name;
+    document.getElementById('reqnoteDesc').value = note.description;
+    document.getElementById('reqnoteFormTitle').textContent = `编辑说明 #${id}`;
+    document.getElementById('reqnoteAddBtn').textContent = '保存修改';
+    document.getElementById('reqnoteCancelBtn').style.display = '';
+    document.getElementById('reqnoteFormMsg').textContent = '';
+    document.getElementById('reqnoteName').scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
+/** 退出编辑态，恢复成"新增一条说明"的默认表单 */
+function exitEditMode() {
+    editingId = null;
+    document.getElementById('reqnoteName').value = '';
+    document.getElementById('reqnoteDesc').value = '';
+    document.getElementById('reqnoteFormTitle').textContent = '新增一条说明';
+    document.getElementById('reqnoteAddBtn').textContent = '新增记录';
+    document.getElementById('reqnoteCancelBtn').style.display = 'none';
+    document.getElementById('reqnoteFormMsg').textContent = '';
 }
 
 function render() {
@@ -59,7 +90,7 @@ function render() {
         <div class="breadcrumb">记录容易被遗忘/混淆的特殊业务规则；数据直接存在 k6/REQUIREMENT_NOTES.md，也可以直接用编辑器打开手动改</div>
     </div>
     <div class="result-section">
-        <h4>新增一条说明</h4>
+        <h4 id="reqnoteFormTitle">新增一条说明</h4>
         <div class="reqnote-form">
             <div>
                 <label for="reqnoteName">需求名称</label>
@@ -71,6 +102,7 @@ function render() {
             </div>
             <div style="display:flex;align-items:center;gap:10px">
                 <button class="btn-run" id="reqnoteAddBtn">新增记录</button>
+                <button class="btn-cancel-edit" id="reqnoteCancelBtn" style="display:none">取消编辑</button>
                 <span class="reqnote-form-msg" id="reqnoteFormMsg"></span>
             </div>
         </div>
@@ -93,28 +125,47 @@ function render() {
             msg.textContent = '需求名称和需求描述都不能为空';
             return;
         }
+        const isEdit = editingId !== null;
         btn.disabled = true;
         msg.className = 'reqnote-form-msg';
         msg.textContent = '提交中…';
         try {
-            const data = await fetchJson('/api/requirement-notes', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ name, description }),
-            });
-            ALL_NOTES.unshift(data.note);
-            nameInput.value = '';
-            descInput.value = '';
+            const data = isEdit
+                ? await fetchJson(`/api/requirement-notes/${editingId}`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ name, description }),
+                })
+                : await fetchJson('/api/requirement-notes', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ name, description }),
+                });
+            if (isEdit) {
+                const idx = ALL_NOTES.findIndex((n) => n.id === data.note.id);
+                if (idx >= 0) ALL_NOTES[idx] = data.note;
+                exitEditMode();
+                renderList(document.getElementById('reqnoteSearch').value);
+            } else {
+                ALL_NOTES.unshift(data.note);
+                nameInput.value = '';
+                descInput.value = '';
+                document.getElementById('reqnoteSearch').value = '';
+                renderList('');
+            }
             msg.className = 'reqnote-form-msg ok';
-            msg.textContent = '已新增';
-            document.getElementById('reqnoteSearch').value = '';
-            renderList('');
+            msg.textContent = isEdit ? '已保存修改' : '已新增';
         } catch (e) {
             msg.className = 'reqnote-form-msg err';
-            msg.textContent = `新增失败：${e.message}`;
+            msg.textContent = `${isEdit ? '保存' : '新增'}失败：${e.message}`;
         } finally {
             btn.disabled = false;
         }
+    });
+
+    document.getElementById('reqnoteCancelBtn').addEventListener('click', () => {
+        exitEditMode();
+        renderList(document.getElementById('reqnoteSearch').value);
     });
 
     document.getElementById('reqnoteSearch').addEventListener('input', (e) => renderList(e.target.value));
