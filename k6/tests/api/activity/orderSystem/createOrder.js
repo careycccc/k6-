@@ -1,4 +1,4 @@
-import { sleep } from 'k6';
+import { sleep, check } from 'k6';
 import { logger } from '../../../../libs/utils/logger.js';
 import { sendRequest } from '../../common/request.js';
 import { createImageUploader, getErrorMessage } from '../../uploadFile/uploadFactory.js';
@@ -432,7 +432,9 @@ function createOrderForms(data) {
             const result = sendRequest(payload, api, createOrderTag, false, token, true);
 
             // 检查返回结果
-            if (result && result.msgCode === 0) {
+            const createOk = !!(result && result.msgCode === 0);
+            check(result, { [`[${createOrderTag}] 工单表单应能创建成功`]: () => createOk });
+            if (createOk) {
                 successCount++;
                 logger.info(`[${createOrderTag}] 工单 "${orderName}" 创建成功`);
             } else {

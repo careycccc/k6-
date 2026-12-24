@@ -9,6 +9,7 @@
  *
  * 运行：k6 run -e TENANT_ID=3006 createFreeWeekly3006.js
  */
+import { check } from 'k6';
 import { groupAdminLogin } from '../../../../../libs/http/groupRouting.js';
 import { GROUP_ADMIN_TEST_WITHDRAW_SUPERVISOR } from '../../../../../config/groupAdminConfig.js';
 import { tenantRequest } from '../../../../../libs/http/tenantRequest.js';
@@ -74,6 +75,7 @@ export default function () {
         }
     });
 
+    check(createResult, { [`[${TAG}] 活动造数应能成功`]: () => createResult.success === true });
     if (!createResult.success) {
         logger.error(`[${TAG}] 创建失败，终止: ${createResult.msg}`);
         console.log(`[CreateResult] success=false msg=${createResult.msg} raw=${JSON.stringify(createResult.raw)}`);

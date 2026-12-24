@@ -17,7 +17,7 @@ import http from 'k6/http';
 import { buildBaseHeaders, signPayload, resolveTenant, getTenantBaseUrl } from './primitives.js';
 import { totpVCode } from '../utils/totp.js';
 import { getTimeRandom } from '../../tests/utils/utils.js';
-import { getGroupAdminByTenantId } from '../../config/groupAdminConfig.js';
+import { getGroupAdminByTenantId, getGroupLoginAccountByTenantId } from '../../config/groupAdminConfig.js';
 
 /**
  * 集团模式总开关，默认开启。排查问题时可以 -e USE_GROUP_ADMIN=false 整体关掉，
@@ -82,7 +82,11 @@ export function getGroupToken(tenantId) {
     if (!isGroupModeEnabled()) return null;
 
     const tenant = resolveTenant(tenantId);
-    const g = getGroupAdminByTenantId(tenant);
+    // 用 getGroupLoginAccountByTenantId 而不是 getGroupAdminByTenantId：后者返回的是
+    // "集团实例"（决定 BASE_URL/COVERS_TENANT_IDS），不是"该用哪个账号登录"——集团
+    // 顶级账号 carey_jd_11_12 对多个业务模块没权限，这里统一换成 carey_jt_000（2026-12-23，
+    // 见 groupAdminConfig.js 该函数的详细注释和用户决策）。
+    const g = getGroupLoginAccountByTenantId(tenant);
     if (!g) return null;
 
     const state = groupLoginState[g.NAME] || (groupLoginState[g.NAME] = { tried: false, available: false, token: null });
@@ -106,6 +110,42 @@ export function getGroupToken(tenantId) {
  *   会报 "Account type does not match the admin site"）。
  * @returns {{baseUrl: string, extraHeaders: object, isGroupMode: boolean}}
  */
+/**
+ * 判断一次响应是否属于"集团身份在这个域名/模块下不被接受"类错误——这是请求级集团
+ * 优先机制唯一认可的降级触发条件（2026-12-23 新增，见 libs/http/client.js 的三步
+ * 编排；2026-12-23 追加 msgCode===2，见下方"身份/权限类"分支）。
+ *
+ * 刻意收窄到"身份/路由层面不可用"这一类，不包括任何普通业务拒绝（如 msgCode=6026
+ * "该游戏已有活动"），否则业务拒绝会被误判成需要换域名重试，有重复提交风险。
+ *
+ * 已知三种具体信号（均为实测确认，非猜测）：
+ * - msgCode===5 / msgCode===13208："Account type does not match the admin site"，
+ *   商户 token 打到了集团域名（方向相反的错配）。
+ * - 响应体文本含 "Tenant id not match with domain url"：域名和 token/tenantId 头
+ *   不对应的更通用信号。
+ * - msgCode===2："No operation permission"——集团默认账号(GROUP_ADMIN_TEST/
+ *   carey_jd_11_12)对部分模块(实测如 Champion 锦标赛)没有操作权限，这不是具体业务
+ *   规则拒绝，是"这个集团身份在这个模块下不可用"，语义上和租户/域名不匹配同类，
+ *   2026-12-23 实跑验证暴露此前遗漏会导致无兜底的真实回归后，经用户确认纳入。
+ *
+ * 注意：阶段0实跑验证发现 UploadFile/UploadToOss 对集团身份是"静默空结果"失败
+ * （msgCode=0、data=[]，既不报错也不是这里认识的任何一种信号），这种失败模式本函数
+ * 无法识别，也不该靠扩充这个函数去识别——UploadToOss 已经在调用方层面被排除在集团
+ * 优先机制之外（uploadFactory.js/uploadUtils.js 恒定走商户域名+商户token）。
+ *
+ * @param {object} response - k6 原生 response（http.request 的返回值）
+ * @param {object|null} parsedBody - JSON.parse(response.body) 的结果，解析失败传 null
+ * @returns {boolean}
+ */
+export function isTenantDomainMismatch(response, parsedBody) {
+    if (response && response.error) return true; // 网络层错误，域名本身不通
+    const msgCode = parsedBody ? (parsedBody.msgCode !== undefined ? parsedBody.msgCode : parsedBody.code) : null;
+    if (msgCode === 5 || msgCode === 13208) return true;
+    if (msgCode === 2) return true; // "No operation permission"：集团身份对该模块不可用
+    const msgText = (parsedBody && parsedBody.msg) || (response && String(response.body || '')) || '';
+    return /Tenant id not match with domain url/i.test(msgText);
+}
+
 export function resolveQueryRoute(isDesk, tenantId, forceTenant = false) {
     const tenant = resolveTenant(tenantId);
 

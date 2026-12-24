@@ -1,4 +1,4 @@
-import { sleep } from 'k6';
+import { sleep, check } from 'k6';
 import { logger } from '../../../../libs/utils/logger.js';
 import { sendRequest } from '../../common/request.js';
 import { createImageUploader, handleImageUpload, getErrorMessage } from '../../uploadFile/uploadFactory.js';
@@ -251,6 +251,13 @@ function createChampionActivity(data, imagePath) {
 
     try {
         const result = sendRequest(payload, api, createChampionTag, false, token, true);
+
+        // 基础健康检查：只确认请求本身走完了完整链路(非网络异常/响应解析失败)，
+        // 不评判具体业务结果——msgCode=6026(已有活动)是预期内的正常跳过分支，
+        // 不算失败，这里不做"必须=0才通过"这种会产生假阳性噪音的判定。
+        check(result, {
+            '[createChampion] /api/Champion/Add 请求收到有效响应(非网络异常)': (r) => !!r && r.msgCode !== undefined,
+        });
 
         // 检查返回结果 - sendRequest 返回的是完整响应体，使用 msgCode
         if (result && result.msgCode === 0) {

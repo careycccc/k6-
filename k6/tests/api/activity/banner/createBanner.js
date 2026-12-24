@@ -1,4 +1,4 @@
-import { sleep } from 'k6';
+import { check, sleep } from 'k6';
 import { logger } from '../../../../libs/utils/logger.js';
 import { sendRequest, sendQueryRequest } from '../../common/request.js';
 import { createImageUploader, handleImageUpload, getErrorMessage } from '../../uploadFile/uploadFactory.js';
@@ -183,8 +183,12 @@ function createBanners(data) {
 
             try {
                 const result = sendRequest(payload, api, createBannerTag, false, token, true);
+                const ok = !!(result && result.msgCode === 0);
+                // 单个语言/sort位置创建失败会被下面的continue跳过继续下一个(多语言×多sort
+                // 组合本身容许部分失败)，但每一次请求仍应是"预期成功"，补基础健康检查
+                check(result, { [`[${createBannerTag}] 创建轮播图应成功`]: () => ok });
 
-                if (result && result.msgCode === 0) {
+                if (ok) {
                     logger.info(`[${createBannerTag}] 创建轮播图成功: sort=${config.sort} (${lang})`);
                     successCount++;
                     // 缓存图片路径
@@ -284,8 +288,10 @@ function startBanners(data, ids) {
 
         try {
             const result = sendRequest(payload, api, createBannerTag, false, token, true);
+            const ok = !!(result && result.msgCode === 0);
+            check(result, { [`[${createBannerTag}] 启动轮播图应成功`]: () => ok });
 
-            if (result && result.msgCode === 0) {
+            if (ok) {
                 logger.info(`[${createBannerTag}] 启动轮播图成功 ID: ${id}`);
                 successCount++;
                 sleep(0.5);

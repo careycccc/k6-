@@ -16,7 +16,7 @@
  *      ⚠️ --wait-midnight 1 时必须把 --max-duration 调到能覆盖「从启动到下一个印度 00:00 + 循环耗时」。
  */
 
-import { sleep } from 'k6';
+import { sleep, check } from 'k6';
 import { getEnvByTenantId, ENV_CONFIG } from '../../../../config/envconfig.js';
 import { sendRequest } from '../../common/request.js';
 import { loginWithPassword } from '../../recharge/rechargeLevel.service.js';
@@ -53,6 +53,7 @@ function indiaTimeStr(ts) {
     return `${indiaDateStr(ts)} ${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}:${pad2(d.getUTCSeconds())}`;
 }
 function R(caseName, phone, expect, actual, pass, detail) {
+    check({ caseName, phone, expect, actual, pass }, { [`[${TAG}] 每日00点免费次数发放结果应符合预期`]: () => pass === true });
     console.log(`##R##${caseName}|${phone}|${expect}|${actual}|${pass ? 'PASS' : 'FAIL'}|${detail || ''}`);
 }
 

@@ -11,7 +11,7 @@
  *   closeHandler(order, adminToken, tenantId, env);
  */
 
-import { sleep } from 'k6';
+import { check, sleep } from 'k6';
 import { logger } from '../../../../../libs/utils/logger.js';
 import { signAndPost } from '../lib/submitHelper.js';
 import { maybeUpload } from '../lib/upload.js';
@@ -56,7 +56,9 @@ export function closeHandler(order, adminToken, tenantId, env, isMainAdmin = tru
 
     const res = signAndPost(payload, '/api/WorkOrder/Submit', false, adminToken, TAG);
 
-    if (res && (res.code === 0 || res.msgCode === 0)) {
+    const ok = res && (res.code === 0 || res.msgCode === 0);
+    check(res, { [`[${TAG}] 工单关闭应成功`]: () => ok });
+    if (ok) {
         logger.info(`[${TAG}] ✅ 工单 ${workOrderId} 关闭成功${attachmentName ? ' [含图]' : ''}`);
     } else {
         logger.error(`[${TAG}] ❌ 工单 ${workOrderId} 关闭失败: ${JSON.stringify(res)}`);

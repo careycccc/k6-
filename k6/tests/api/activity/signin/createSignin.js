@@ -1,9 +1,10 @@
-import { sleep } from 'k6';
+import { sleep, check } from 'k6';
 import { logger } from '../../../../libs/utils/logger.js';
 import { sendRequest, sendQueryRequest } from '../../common/request.js';
 import { queryCouponIds } from '../coupon/createCoupon.js';
 import { getActiveLangs } from '../../../../config/languageConfig.js';
 import { createImageUploader, handleImageUpload, getErrorMessage } from '../../uploadFile/uploadFactory.js';
+import { markTitle } from '../../../../libs/testDataMarker.js';
 
 export const createSigninTag = 'createSignin';
 
@@ -155,7 +156,7 @@ function createSigninActivity1(data) {
 
         // 生成时间戳
         const timestamp = Date.now();
-        const activityName = `vip0不连续签到_${timestamp}`;
+        const activityName = markTitle(`vip0不连续签到_${timestamp}`);
 
         // 签到活动翻译
         const signinTranslations = {
@@ -193,7 +194,7 @@ function createSigninActivity1(data) {
                 { "dayIndex": 3, "rechargeAmount": 1000, "rewardType": 1, "rewardAmount": 500 }
             ],
             "translations": getActiveLangs().map(lang => {
-                const translatedName = `${signinTranslations['vip0不连续签到'][lang] || signinTranslations['vip0不连续签到'].en}_${timestamp}`;
+                const translatedName = markTitle(`${signinTranslations['vip0不连续签到'][lang] || signinTranslations['vip0不连续签到'].en}_${timestamp}`);
                 return {
                     "language": lang,
                     "name": translatedName,
@@ -209,7 +210,9 @@ function createSigninActivity1(data) {
         //logger.info(`[${createSigninTag}] 活动类型1创建响应: ${JSON.stringify(result)}`);
 
         // 检查返回结果
-        if (result && result.msgCode === 0) {
+        const activity1Ok = !!(result && result.msgCode === 0);
+        check(result, { [`[${createSigninTag}] 签到活动1(vip0不连续签到)应能创建成功`]: () => activity1Ok });
+        if (activity1Ok) {
             logger.info(`[${createSigninTag}] 活动类型1创建成功`);
             return { success: true };
         } else {
@@ -310,7 +313,7 @@ function createSigninActivity2(data) {
 
         // 生成时间戳
         const timestamp = Date.now();
-        const activityName = `vip每日签到（常驻）_${timestamp}`;
+        const activityName = markTitle(`vip每日签到（常驻）_${timestamp}`);
 
         // 签到活动翻译
         const signinTranslations = {
@@ -376,7 +379,7 @@ function createSigninActivity2(data) {
                 { "dayIndex": 31, "rechargeAmount": 2000, "rewardType": 1, "rewardAmount": 5000 }
             ],
             "translations": getActiveLangs().map(lang => {
-                const translatedName = `${signinTranslations['vip每日签到（常驻）'][lang] || signinTranslations['vip每日签到（常驻）'].en}_${timestamp}`;
+                const translatedName = markTitle(`${signinTranslations['vip每日签到（常驻）'][lang] || signinTranslations['vip每日签到（常驻）'].en}_${timestamp}`);
                 return {
                     "language": lang,
                     "name": translatedName,
@@ -392,7 +395,9 @@ function createSigninActivity2(data) {
         //logger.info(`[${createSigninTag}] 活动类型2创建响应: ${JSON.stringify(result)}`);
 
         // 检查返回结果
-        if (result && result.msgCode === 0) {
+        const activity2Ok = !!(result && result.msgCode === 0);
+        check(result, { [`[${createSigninTag}] 签到活动2(vip每日签到常驻)应能创建成功`]: () => activity2Ok });
+        if (activity2Ok) {
             logger.info(`[${createSigninTag}] 活动类型2创建成功`);
             return { success: true };
         } else {
@@ -530,7 +535,9 @@ function enableSigninActivities(data, activityIds) {
 
             logger.info(`[${createSigninTag}] 启用响应: ${JSON.stringify(result)}`);
 
-            // 检查返回结果
+            // 检查返回结果（msgCode=6103为启动条件冲突，视为可接受的业务态，不算失败）
+            const enableOk = !!(result && (result.msgCode === 0 || result.msgCode === 6103));
+            check(result, { [`[${createSigninTag}] 签到活动应能启用成功(或遇启动条件冲突)`]: () => enableOk });
             if (result && result.msgCode === 0) {
                 successCount++;
                 logger.info(`[${createSigninTag}] 活动 ID=${activityId} 启用成功`);

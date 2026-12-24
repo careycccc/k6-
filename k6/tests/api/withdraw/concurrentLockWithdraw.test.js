@@ -36,6 +36,14 @@ import { tenantAdminLogin, tenantRequest, backendLogin } from '../../../libs/htt
 import { getEnvByTenantId } from '../../../config/envconfig.js';
 import { lockWithdrawOrder } from './backendWithdrawApi.js';
 import { getUserIdByAccount } from '../user/userManagement.js';
+import { Counter } from 'k6/metrics';
+import { reportTestCase } from '../../../libs/testcaseMarker.js';
+
+// 两个 VU 分开计数，跨 VU 聚合判定靠这个（k6 metric 是唯一能在 handleSummary 阶段
+// 安全读到的跨 VU 聚合值；check() 在 handleSummary 阶段调用不会被计入统计，这里不用）。
+// 没有独立的"查询当前锁持有者"接口，两个 VU 各自的锁单结果就是唯一数据源。
+const adminLockSuccess = new Counter('admin_lock_success');
+const limitedLockSuccess = new Counter('limited_lock_success');
 
 // ============================================================
 // ==================== 参数 ==================================
@@ -253,6 +261,7 @@ export default function (data) {
     // ── 结果断言 ──────────────────────────────────────────────
     if (lockSuccess) {
         console.log(`[${TAG}][VU${__VU}] ✅ 锁单成功 → 账号: ${accountName}`);
+        if (isAdminVu) adminLockSuccess.add(1); else limitedLockSuccess.add(1);
     } else {
         console.log(`[${TAG}][VU${__VU}] 🔒 锁单被拒 → 账号: ${accountName}（符合预期：互斥保护生效）`);
     }
@@ -264,7 +273,36 @@ export default function (data) {
 // ==================== 汇总报告 ==============================
 // ============================================================
 
-export function handleSummary(_data) {
+export function handleSummary(data) {
+    // 跨 VU 聚合：两个独立 Counter 各自计数，这里才第一次真正把两个 VU 的结果
+    // 汇总到一起做判定（VU 执行期间彼此看不到对方结果，没法在 default() 里下结论）。
+    const adminCount = (data.metrics.admin_lock_success && data.metrics.admin_lock_success.values.count) || 0;
+    const limitedCount = (data.metrics.limited_lock_success && data.metrics.limited_lock_success.values.count) || 0;
+    const totalSuccess = adminCount + limitedCount;
+
+    let passed, conclusion;
+    if (totalSuccess === 1) {
+        passed = true;
+        conclusion = `✅ 符合预期：有且仅有一个锁单成功（ADMIN成功${adminCount}次 / LIMITED成功${limitedCount}次），互斥保护生效`;
+    } else if (totalSuccess === 2) {
+        passed = false;
+        conclusion = `❌❌❌ 发现并发漏洞！两个账号都锁单成功，互斥保护在并发场景下失效`;
+    } else {
+        // 两个都失败：多半是订单状态异常(已被别的流程锁定/已不在待审核)，不是互斥
+        // 保护本身没生效，不计入通过率，需要人工核对订单状态
+        passed = null;
+        conclusion = `⚠️ 两个账号都锁单失败，订单状态可能异常(已被锁定/已不在待审核)，需要人工核对订单 ${TARGET_PHONE} 的当前状态`;
+    }
+
+    reportTestCase({
+        caseName: '并发锁单竞争-互斥保护',
+        scenario: `租户${TENANT_ID} 目标用户${TARGET_PHONE} 两个不同权限后台账号同时锁单(匹配金额${AMOUNT > 0 ? AMOUNT : '不限'})`,
+        expected: '两个VU中有且仅有一个锁单成功',
+        actual: `ADMIN成功${adminCount}次 / LIMITED成功${limitedCount}次 / 合计${totalSuccess}次`,
+        memberId: TARGET_PHONE,
+        passed,
+    });
+
     const lines = [
         '='.repeat(60),
         '  并发锁单竞争测试 - 结果汇总',
@@ -273,12 +311,10 @@ export function handleSummary(_data) {
         `  目标用户:   ${TARGET_PHONE}`,
         `  匹配金额:   ${AMOUNT > 0 ? AMOUNT : '不限'}`,
         '',
-        '  预期结果：',
-        '    - 两个 VU 中，有且仅有一个锁单成功',
-        '    - 若两个都成功 → 系统并发互斥存在漏洞 ⚠️',
-        '    - 若两个都失败 → 订单状态异常，请检查订单是否已被锁定',
-        '='.repeat(60),
-        '  请查阅上方 VU1 / VU2 的日志确认各自结果',
+        `  ADMIN(主账号)成功次数:   ${adminCount}`,
+        `  LIMITED(受限账号)成功次数: ${limitedCount}`,
+        '',
+        `  结论：${conclusion}`,
         '='.repeat(60)
     ];
 

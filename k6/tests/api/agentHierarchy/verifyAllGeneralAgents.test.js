@@ -12,12 +12,15 @@
  *
  * k6 check 绿 = 全部总代通过且无野生总代；红 = 有总代验证不过或存在野生总代。
  */
-import { check } from 'k6';
 import { AdminLogin } from '../login/adminlogin.test.js';
 import { getEnvByTenantId, ENV_CONFIG } from '../../../config/envconfig.js';
 import { fetchAgentLine, fetchDayTransfers } from './agentHierarchyApi.js';
 import { verifyHierarchy, verifyTransfers, buildMaps, deriveStrayGeneralAgents } from './agentVerifyCore.js';
-import { reportTestCase } from '../../../libs/testcaseMarker.js';
+import { assertCase } from '../../../libs/testAssert.js';
+
+// 2026-12-23 命名/质量改造：原本 reportTestCase() 直接替换为 assertCase()（字段不变，
+// 新增k6原生check()统计维度）；末尾的汇总 check() 同样升级为 assertCase()，让"全部
+// 总代一致"/"无野生总代"这两条全局结论也落结构化记录，判定条件本身均未改动。
 
 export const options = {
     scenarios: {
@@ -100,7 +103,7 @@ export default function (data) {
         if (!agentLine || agentLine.list.length === 0) {
             console.log(`  ❌ 拉取代理线为空，无法验证（该总代可能无成员或 userId 有误）`);
             failCount++; failed.push(gaId);
-            reportTestCase({
+            assertCase({
                 caseName: `代理层级验证-总代${gaId}`,
                 scenario: `${tagWho} Step1层级一致性校验 + Step2当天转线校验`,
                 expected: '应能拉取到该总代的代理线数据',
@@ -142,7 +145,7 @@ export default function (data) {
             : 'Step1: 根节点缺失');
         actualParts.push(`Step2: 转入本团队${s2.intoTeamCount}人${s2.errors.length ? `，${s2.errors.length}处问题: ${s2.errors.join('; ')}` : '，无问题'}`);
         if (isStray) actualParts.push('⚠️该总代是野生总代(当天转线未闭合)');
-        reportTestCase({
+        assertCase({
             caseName: `代理层级验证-总代${gaId}`,
             scenario: `${tagWho} Step1层级一致性校验 + Step2当天转线校验`,
             expected: 'Step1/Step2均无问题，且不是野生总代',
@@ -159,8 +162,19 @@ export default function (data) {
         (strays.length ? `；野生总代 ${strays.length} 个(${strays.map((s) => s.userId).join(',')})` : '；无野生总代') +
         (failed.length ? `\n  ❌ 需关注：${failed.join(', ')}` : '') + `\n${line}\n`);
 
-    check(null, {
-        '所有总代层级/转线一致': () => failCount === 0,
-        '无野生总代(转线全部闭合)': () => strays.length === 0,
+    assertCase({
+        caseName: `代理层级验证-全局汇总-${tenantId}`,
+        scenario: '所有总代(队根∪野生总代)的层级/转线校验汇总',
+        expected: '全部总代均通过，无失败',
+        actual: `共${allGA.length}个总代，通过${passCount}/失败${failCount}${failed.length ? `（失败: ${failed.join(',')}）` : ''}`,
+        passed: failCount === 0,
+    });
+
+    assertCase({
+        caseName: `代理层级验证-野生总代检查-${tenantId}`,
+        scenario: '当天转线是否存在解绑后未重新绑回任何团队的"野生总代"',
+        expected: '不应存在野生总代（转线应全部闭合）',
+        actual: strays.length === 0 ? '无野生总代' : `发现${strays.length}个野生总代: ${strays.map((s) => s.userId).join(',')}`,
+        passed: strays.length === 0,
     });
 }

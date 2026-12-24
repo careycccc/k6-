@@ -20,6 +20,10 @@
  *   k6p -e TENANT_ID=3004 -e USER_ID=168603 autoWithdrawFullVerify.js
  *   可选：-e WITHDRAW_AMOUNT=500   本次要提现的金额，用于核对"提款金额"这一项；不传则该项跳过
  *   可选：-e DAYS=15               注单比例检测的统计天数，默认 15
+ *
+ * 命名规约/断言覆盖说明（2026-12-23）：和 autoWithdrawBetRatioVerify.js 同理，这是
+ * "全项核对+计算展示"工具，没有预设期望值，综合结论(failed.length===0)就是要呈现给
+ * 使用者看的业务事实，不是对错判定，不接入 assertCase()。
  */
 
 import { sleep } from 'k6';

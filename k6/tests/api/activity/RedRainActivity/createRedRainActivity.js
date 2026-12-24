@@ -1,3 +1,4 @@
+import { check } from 'k6';
 import { logger } from '../../../../libs/utils/logger.js';
 import { sendRequest } from '../../common/request.js';
 import { getErrorMessage } from '../../uploadFile/uploadFactory.js';
@@ -153,6 +154,9 @@ export function createRedRainActivity(data) {
 
             if (isSuccess) {
                 logger.info(`[${createRedRainActivityTag}] 红包雨活动创建成功（第${attempt + 1}次尝试）`);
+                // 成功/失败分支用同一个check名字，让k6正确统计通过率(只在失败分支
+                // 加check会让这条check的pass rate永远显示0%，具有误导性)
+                check(result, { [`[${createRedRainActivityTag}] 红包雨活动应能成功创建`]: () => true });
                 return {
                     success: true,
                     tag: createRedRainActivityTag,
@@ -173,8 +177,11 @@ export function createRedRainActivity(data) {
                     };
                 }
             } else {
-                // 其他错误，直接返回失败
+                // 其他错误，直接返回失败——注意"时间重叠(msgCode 6056)重试/跳过"
+                // 是上面isMsgCode6056分支处理的正常业务态，不在这里，这里补check()
+                // 不会误伤那种场景
                 logger.error(`[${createRedRainActivityTag}] 红包雨活动创建失败（第${attempt + 1}次尝试）: ${result?.msg || '未知错误'}`);
+                check(null, { [`[${createRedRainActivityTag}] 红包雨活动应能成功创建`]: () => false });
                 return {
                     success: false,
                     tag: createRedRainActivityTag,

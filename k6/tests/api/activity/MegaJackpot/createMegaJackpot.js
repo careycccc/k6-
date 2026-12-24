@@ -1,9 +1,17 @@
-import { sleep } from 'k6';
+import { check, sleep } from 'k6';
 import { logger } from '../../../../libs/utils/logger.js';
 import { sendRequest, sendQueryRequest } from '../../common/request.js';
 import { getErrorMessage } from '../../uploadFile/uploadFactory.js';
 import { handleMultipleConfigs, ConfigType } from '../common/activityConfigHandler.js';
 
+/**
+ * ⚠️⚠️⚠️ 风险提示：checkAndConfigureMegaJackpotSettings 涉及覆盖生产已有配置 ⚠️⚠️⚠️
+ * 调用 /api/BigJackpot/UpdateJackpotConfig 覆盖全局"超级大奖"系统设置
+ * （开关/每日限制次数/打码量倍数/超时时间），影响全站超级大奖规则。
+ * createMegaJackpotActivity (/api/BigJackpot/Add) 本身是新建，但 payload 只有
+ * rangeType/minMultiple/maxMultiple/minBetAmount/maxBetAmount/effectiveRangeList/
+ * awardAmount/everyDayRewardLimitNum 这类强类型字段，没有自由文本字段，不适用测试数据出厂标记。
+ */
 export const createMegaJackpotTag = 'createMegaJackpot';
 
 // 配置值对象 - 方便每次运行设置不同的值
@@ -181,8 +189,10 @@ function getActivityId(data) {
 
     try {
         const result = sendQueryRequest(payload, api, createMegaJackpotTag, false, token, true);
+        const ok = !!(result && result.list && result.list.length > 0);
+        check(result, { [`[${createMegaJackpotTag}] 应能查到刚创建的超级大奖活动`]: () => ok });
 
-        if (result && result.list && result.list.length > 0) {
+        if (ok) {
             const activityId = result.list[0].id;
             return {
                 success: true,
@@ -221,8 +231,10 @@ function enableActivity(data, activityId) {
 
     try {
         const result = sendRequest(payload, api, createMegaJackpotTag, false, token, true);
+        const ok = !!(result && result.msgCode === 0);
+        check(result, { [`[${createMegaJackpotTag}] 启用活动应成功(覆盖式写操作)`]: () => ok });
 
-        if (result && result.msgCode === 0) {
+        if (ok) {
             logger.info(`[${createMegaJackpotTag}] 活动启用成功 - ID: ${activityId}`);
             return { success: true };
         } else {
@@ -256,19 +268,22 @@ function getJackpotConfig(data) {
         const result = sendQueryRequest(payload, api, createMegaJackpotTag, false, token, true);
 
         // result 直接就是配置对象，不需要 result.data
+        let hasValidConfig = false;
         if (result && typeof result === 'object') {
             // 检查是否已经是正确的配置格式
-            const hasValidConfig = Object.values(result).some(item =>
+            hasValidConfig = Object.values(result).some(item =>
                 item && item.settingKey && item.settingName
             );
+        }
 
-            if (hasValidConfig) {
-                logger.info(`[${createMegaJackpotTag}] 配置查询成功，共 ${Object.keys(result).length} 项配置`);
-                return {
-                    success: true,
-                    config: result
-                };
-            }
+        check(result, { [`[${createMegaJackpotTag}] 应能查到有效的超级大奖配置`]: () => hasValidConfig });
+
+        if (hasValidConfig) {
+            logger.info(`[${createMegaJackpotTag}] 配置查询成功，共 ${Object.keys(result).length} 项配置`);
+            return {
+                success: true,
+                config: result
+            };
         }
 
         return {
@@ -347,8 +362,10 @@ function createMegaJackpotActivity(data) {
 
     try {
         const result = sendRequest(payload, api, createMegaJackpotTag, false, token, true);
+        const ok = !!(result && result.msgCode === 0);
+        check(result, { [`[${createMegaJackpotTag}] 创建超级大奖活动应成功`]: () => ok });
 
-        if (result && result.msgCode === 0) {
+        if (ok) {
             logger.info(`[${createMegaJackpotTag}] 超级大奖创建成功 - 奖金: ${payload.awardAmount}`);
             return { success: true };
         } else {

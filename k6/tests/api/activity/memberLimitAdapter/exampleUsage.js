@@ -1,3 +1,4 @@
+import { check } from 'k6';
 import { logger } from '../../../../libs/utils/logger.js';
 import { runMemberLimitAdapter } from './adapter.js';
 import { AdminLogin } from '../../login/adminlogin.test.js';
@@ -60,9 +61,12 @@ export default function(data) {
         // 触发领取
         const res = receiveDailyCheckInReward(userToken, ACTIVITY_ID, 0);
         const actualSuccess = res && res.success === true;
-        
-        // 断言
-        if (actualSuccess === expectedSuccess) {
+
+        // 断言：接入 k6 原生 check()，固定文案（不拼 testName），让7个测试用例的结果自动聚合统计
+        const assertOk = actualSuccess === expectedSuccess;
+        check(res, { '会员准入场景触发结果应符合预期': () => assertOk });
+
+        if (assertOk) {
             logger.info(`[Test: ${testName}] ✅ 验证通过 (期望=${expectedSuccess}, 实际=${actualSuccess})`);
             return true;
         } else {

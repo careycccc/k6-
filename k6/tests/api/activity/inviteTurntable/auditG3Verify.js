@@ -23,7 +23,7 @@
  *       k6p -e BATCH=OR -e CASES=OR_sub_eq auditG3Verify.js
  */
 
-import { sleep } from 'k6';
+import { sleep, check } from 'k6';
 import exec from 'k6/execution';
 import encoding from 'k6/encoding';
 import { tenantAdminLogin } from '../../../../libs/http/tenantRequest.js';
@@ -537,7 +537,10 @@ export const options = {
 };
 
 // ================= 输出 =================
-function emit(kind, obj) { console.log(`##${kind}##${encoding.b64encode(JSON.stringify(obj))}##`); }
+function emit(kind, obj) {
+    if (kind === 'A') check(obj, { [`[${TAG}] 出款自动审核(条件组三)结果应符合预期`]: () => obj.ok === true });
+    console.log(`##${kind}##${encoding.b64encode(JSON.stringify(obj))}##`);
+}
 function pad2(n) { return String(n).padStart(2, '0'); }
 function dateStr(off) { const d = new Date(Date.now() + off * 86400000); return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`; }
 function monthStart() { const d = new Date(); return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-01`; }

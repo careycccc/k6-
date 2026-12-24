@@ -3,6 +3,7 @@
  * 验证用户登录后获取 userId 和 inviteCode
  */
 
+import { check } from 'k6';
 import { getFrontUserInfo } from './userManagement.js';
 import { MobileAutoLogin } from '../login/MobileAutoLogin.test.js';
 
@@ -48,6 +49,8 @@ export default function (data) {
     try {
         // 调用前台接口获取用户信息
         const userInfo = getFrontUserInfo(data.token);
+
+        check(userInfo, { 'GetUserInfo应能成功获取用户信息': () => userInfo !== null });
 
         if (!userInfo) {
             console.error('❌ 获取用户信息失败');

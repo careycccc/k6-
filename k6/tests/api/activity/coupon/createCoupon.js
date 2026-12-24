@@ -1,7 +1,8 @@
 import { logger } from '../../../../libs/utils/logger.js';
 import { sendRequest, sendQueryRequest } from '../../common/request.js';
-import { sleep } from 'k6';
+import { check, sleep } from 'k6';
 import { getActiveLangs } from '../../../../config/languageConfig.js';
+import { markTitle } from '../../../../libs/testDataMarker.js';
 
 
 export const createCouponTag = 'createCoupon';
@@ -117,10 +118,10 @@ function createCoupons(data) {
         const translations = couponTranslations[couponName];
 
         const payload = {
-            backstageDisplayName: couponName,
+            backstageDisplayName: markTitle(couponName),
             translations: getActiveLangs().map(lang => ({
                 language: lang,
-                name: translations[lang] || translations.en || couponName,
+                name: markTitle(translations[lang] || translations.en || couponName),
                 description: translations[lang] || translations.en || couponName
             })),
             couponType,
@@ -144,7 +145,9 @@ function createCoupons(data) {
 
         try {
             const result = sendRequest(payload, api, createCouponTag, false, token, true);
-            if (!result) {
+            const ok = !!result;
+            check(result, { [`[${createCouponTag}] 创建优惠券应成功`]: () => ok });
+            if (!ok) {
                 logger.error(`[${createCouponTag}] 创建优惠券失败: ${couponName}`);
                 allSuccess = false;
             } else {
@@ -252,7 +255,9 @@ function startCouponsById(id, token) {
 
     try {
         const result = sendRequest(payload, api, createCouponTag, false, token, true);
-        if (result) {
+        const ok = !!result;
+        check(result, { [`[${createCouponTag}] 启用优惠券应成功`]: () => ok });
+        if (ok) {
             logger.info(`[${createCouponTag}] 启用优惠券成功 ID: ${id}`);
             return true;
         } else {

@@ -47,7 +47,7 @@ module.exports = [
         kind: 'verify',
         title: 'Tab1·广告归因记录核对',
         description: '只读。校验"造数时指定的归因，后端是否原样记录"：对每个本地造数账号(state/accounts_<tenantId>.ndjson)，按userId在/api/RptFbAd/GetAttributionPageList里逐项比对归因6字段(campaignId/Name、adsetId/Name、adId/Name)、渠道来源packageName、注册时间、首充时间是否落在本地注册/首充日。依赖本地state文件，需先跑过fbAd.seed才有数据可比对；全程只读。',
-        scriptPath: `${DIR}/verifyAttribution.js`,
+        scriptPath: `${DIR}/verifyAttribution.test.js`,
         params: [
             { key: 'TENANT_ID', label: '租户ID', type: 'select', required: true, default: '3004', options: TENANT_OPTS },
             { key: 'START_DATE', label: '起点(留空=脚本内FBAD_DATA_START_DATE常量，YYYY-MM-DD)', type: 'date' },

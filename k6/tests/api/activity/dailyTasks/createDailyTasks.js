@@ -1,9 +1,10 @@
-import { sleep } from 'k6';
+import { check, sleep } from 'k6';
 import { logger } from '../../../../libs/utils/logger.js';
 import { sendRequest, sendQueryRequest } from '../../common/request.js';
 import { getActiveLangs } from '../../../../config/languageConfig.js';
 import { createImageUploader, handleImageUpload, getErrorMessage } from '../../uploadFile/uploadFactory.js';
 import { handleMultipleConfigs, ConfigType } from '../common/activityConfigHandler.js';
+import { markTitle } from '../../../../libs/testDataMarker.js';
 
 export const createDailyTasksTag = 'createDailyTasks';
 
@@ -70,7 +71,7 @@ export function createDailyTasks(data) {
         // 创建两个任务：每日充值+投注任务、每周邀请任务
         const tasks = [
             {
-                name: `每日+充值投注任务_${timestamp}`,
+                name: markTitle(`每日+充值投注任务_${timestamp}`),
                 sort: 1,
                 taskType: 0, // 每日任务
                 taskDetailType: 3, // 3 = 充值+投注组合类型
@@ -86,7 +87,7 @@ export function createDailyTasks(data) {
                 imagePath: imagePaths[0] // 使用第1张图片
             },
             {
-                name: `每周+邀请任务_${timestamp}`,
+                name: markTitle(`每周+邀请任务_${timestamp}`),
                 sort: 2,
                 taskType: 1, // 每周任务
                 taskDetailType: 2, // 2 = 邀请任务
@@ -198,6 +199,7 @@ function checkAndConfigureDailyTasksSettings(data) {
         // 检查响应是否有效
         if (!settingsResult) {
             logger.error(`[${createDailyTasksTag}] 获取配置失败: 响应为空`);
+            check(null, { [`[${createDailyTasksTag}] 应能获取到有效的每日每周任务配置`]: () => false });
             return {
                 success: false,
                 message: '获取配置失败: 响应为空'
@@ -210,6 +212,7 @@ function checkAndConfigureDailyTasksSettings(data) {
             // 标准响应格式（有 msgCode 和 data）
             if (settingsResult.msgCode !== 0) {
                 logger.error(`[${createDailyTasksTag}] 获取配置失败: msgCode=${settingsResult.msgCode}, msg=${settingsResult.msg}`);
+                check(null, { [`[${createDailyTasksTag}] 应能获取到有效的每日每周任务配置`]: () => false });
                 return {
                     success: false,
                     message: `获取配置失败: ${settingsResult.msg || '未知错误'}`
@@ -237,6 +240,7 @@ function checkAndConfigureDailyTasksSettings(data) {
         } else {
             logger.error(`[${createDailyTasksTag}] 无法识别的响应格式`);
             logger.error(`[${createDailyTasksTag}] settingKey: ${settingsResult.settingKey}, value1: ${settingsResult.value1}`);
+            check(null, { [`[${createDailyTasksTag}] 应能获取到有效的每日每周任务配置`]: () => false });
             return {
                 success: false,
                 message: '无法识别的响应格式'
@@ -245,11 +249,14 @@ function checkAndConfigureDailyTasksSettings(data) {
 
         if (!settings) {
             logger.error(`[${createDailyTasksTag}] 配置数据为空`);
+            check(null, { [`[${createDailyTasksTag}] 应能获取到有效的每日每周任务配置`]: () => false });
             return {
                 success: false,
                 message: '配置数据为空'
             };
         }
+
+        check(null, { [`[${createDailyTasksTag}] 应能获取到有效的每日每周任务配置`]: () => true });
 
         // 2. 使用统一配置处理器处理所有配置
         const configRules = [
@@ -382,8 +389,10 @@ function addOrUpdateAccumulateConfig(data, taskId, task, isWeekly) {
 
     try {
         const result = sendRequest(payload, api, createDailyTasksTag, false, token, true);
+        const ok = !!(result && result.msgCode === 0);
+        check(result, { [`[${createDailyTasksTag}] 任务奖励配置应成功`]: () => ok });
 
-        if (result && result.msgCode === 0) {
+        if (ok) {
             return { success: true };
         } else {
             return {
@@ -588,8 +597,10 @@ function createDailyTasksActivity(data, taskConfig) {
 
     try {
         const result = sendRequest(payload, api, createDailyTasksTag, false, token, true);
+        const ok = !!(result && result.msgCode === 0);
+        check(result, { [`[${createDailyTasksTag}] 每日/每周任务应能成功创建`]: () => ok });
 
-        if (result && result.msgCode === 0) {
+        if (ok) {
             // API 返回成功但不包含任务ID，只返回 {code: 0, msg: "Succeed", msgCode: 0}
             logger.info(`[${createDailyTasksTag}] 任务创建成功 - 任务名: ${taskConfig.name}, 时间: ${startDate} ~ ${endDate}`);
             return {

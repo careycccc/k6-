@@ -35,6 +35,11 @@
  *   k6p -e TENANT_ID=3004 -e USER_ID=137479 autoWithdrawNewRulesVerify.js
  *   k6p -e TENANT_ID=3101 -e ACCOUNT=919028199762 autoWithdrawNewRulesVerify.js
  *   可选：-e DAYS=15  -e PASSWORD=xxx
+ *
+ * 命名规约/断言覆盖说明（2026-12-23）：和 autoWithdrawBetRatioVerify.js/
+ * autoWithdrawFullVerify.js 同理，这是"规则核对+计算展示"工具，没有预设期望值，
+ * 综合结论(anyBlocked)就是要呈现给使用者看的业务事实，不是对错判定，不接入
+ * assertCase()。
  */
 
 import { sleep } from 'k6';

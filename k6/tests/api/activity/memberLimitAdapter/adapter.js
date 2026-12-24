@@ -1,4 +1,4 @@
-import { sleep } from 'k6';
+import { check, sleep } from 'k6';
 import { logger } from '../../../../libs/utils/logger.js';
 import * as api from './api.js';
 import * as supplier from './supplier.js';
@@ -41,7 +41,10 @@ export function runMemberLimitAdapter(adminToken, options) {
         logger.info(`[${TAG}] 注入配置: ${JSON.stringify(data.config)}`);
         
         const updateRes = api.updateActivityConfig(adminToken, activityUpdateApi, payload, true);
-        if (!updateRes || updateRes.code !== 0 && updateRes.msgCode !== 0) {
+        const updateOk = !!(updateRes && (updateRes.code === 0 || updateRes.msgCode === 0));
+        check(updateRes, { [`[${TAG}] 会员准入测试-活动配置应能更新成功`]: () => updateOk });
+
+        if (!updateOk) {
             logger.error(`[${TAG}] ❌ 更新活动配置失败: ${JSON.stringify(updateRes)}`);
             return;
         }
@@ -105,7 +108,9 @@ export function runMemberLimitAdapter(adminToken, options) {
     logger.info(`[${TAG}] `);
     logger.info(`[${TAG}] >>>>> 准备执行: 恢复为全平台准入`);
     const finalPayload = patchPayload(basePayload, { type: 'platform' });
-    api.updateActivityConfig(adminToken, activityUpdateApi, finalPayload, true);
+    const restoreRes = api.updateActivityConfig(adminToken, activityUpdateApi, finalPayload, true);
+    const restoreOk = !!(restoreRes && (restoreRes.code === 0 || restoreRes.msgCode === 0));
+    check(restoreRes, { [`[${TAG}] 会员准入测试-应能恢复为全平台准入`]: () => restoreOk });
     sleep(CACHE_FLUSH_DELAY);
 
     logger.info(`[${TAG}] ========== 会员准入测试框架执行完毕 ==========`);

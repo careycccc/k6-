@@ -23,6 +23,10 @@
  * 运行方式：
  *   k6p -e TENANT_ID=3004 walletUniquenessVerify.js                     # 三种类型全跑
  *   k6p -e TENANT_ID=3004 -e TYPES=usdt,ewallet walletUniquenessVerify.js # 只跑指定类型
+ *
+ * 命名规约/断言覆盖说明（2026-12-23）：TC1/TC3/TC4 这3个真判定点（已有明确预设
+ * expected的 check()）升级接入 assertCase()，补上结构化记录；TC2"不预设对错"的
+ * 探索性记录（注释里已写明）维持现状，不接入。
  */
 import { sleep, check } from 'k6';
 import { tenantAdminLogin } from '../../../libs/http/tenantRequest.js';
@@ -36,6 +40,7 @@ import { submitDeleteBankCardOrder, approveAndExecuteDeleteBankCard } from './de
 import { submitDeleteUsdtOrder, approveAndExecuteDeleteUsdt } from './deleteUsdtOrder.js';
 import { submitDeleteEWalletOrder, approveAndExecuteDeleteEWallet } from './deleteEWalletOrder.js';
 import { setBankUniqueness, setUsdtUniqueness, setEWalletUniqueness } from './rechargeWithdrawSetting.js';
+import { assertCase } from '../../../libs/testAssert.js';
 
 export const options = { vus: 1, iterations: 1 };
 
@@ -157,8 +162,17 @@ function runUniquenessMatrix(adminToken, adminData, cfg, forceTenant = false) {
             const pass = check(null, {
                 [`${typeLabel} TC1: 开关开启时，原用户重新绑定已删除的记录应该失败`]: () => retryResult === false
             });
-            results.push({ case: `${typeLabel}-TC1`, pass, detail: `重新绑定结果=${retryResult}` });
+            const tc1Detail = `重新绑定结果=${retryResult}`;
+            results.push({ case: `${typeLabel}-TC1`, pass, detail: tc1Detail });
             console.log(`${typeLabel} TC1结果: ${pass ? '✅通过' : '❌不符合预期'} (重新绑定返回${retryResult})`);
+            assertCase({
+                caseName: `钱包唯一性-${typeLabel}-TC1`,
+                scenario: '开关开启：原用户重新绑定已删除的记录',
+                expected: '应该失败(拉黑的是值本身，不区分重绑用户是不是原用户)',
+                actual: tc1Detail,
+                memberId: memberA1.phone,
+                passed: pass,
+            });
         }
     }
 
@@ -191,8 +205,17 @@ function runUniquenessMatrix(adminToken, adminData, cfg, forceTenant = false) {
             const pass = check(null, {
                 [`${typeLabel} TC3: 开关关闭时，原用户重新绑定已删除的记录应该成功`]: () => retryResult3 === true
             });
-            results.push({ case: `${typeLabel}-TC3`, pass, detail: `重新绑定结果=${retryResult3}` });
+            const tc3Detail = `重新绑定结果=${retryResult3}`;
+            results.push({ case: `${typeLabel}-TC3`, pass, detail: tc3Detail });
             console.log(`${typeLabel} TC3结果: ${pass ? '✅通过' : '❌不符合预期'} (重新绑定返回${retryResult3})`);
+            assertCase({
+                caseName: `钱包唯一性-${typeLabel}-TC3`,
+                scenario: '对照组-开关关闭：原用户重新绑定已删除的记录',
+                expected: '应该成功',
+                actual: tc3Detail,
+                memberId: memberA3.phone,
+                passed: pass,
+            });
         }
     }
 
@@ -216,8 +239,17 @@ function runUniquenessMatrix(adminToken, adminData, cfg, forceTenant = false) {
             const pass = check(null, {
                 [`${typeLabel} TC4: 开关切到关闭后，之前被限制的记录应该可以重新绑定`]: () => afterSwitchResult === true
             });
-            results.push({ case: `${typeLabel}-TC4`, pass, detail: `切换前=${beforeSwitchResult} 切换后=${afterSwitchResult}` });
+            const tc4Detail = `切换前=${beforeSwitchResult} 切换后=${afterSwitchResult}`;
+            results.push({ case: `${typeLabel}-TC4`, pass, detail: tc4Detail });
             console.log(`${typeLabel} TC4结果: ${pass ? '✅通过' : '❌不符合预期'} (切换前=${beforeSwitchResult}, 切换后=${afterSwitchResult})`);
+            assertCase({
+                caseName: `钱包唯一性-${typeLabel}-TC4`,
+                scenario: '开启时删除→切到关闭→等待1分钟→重新绑定',
+                expected: '开关实时生效：切到关闭后应该可以重新绑定(不是删除那一刻写死的静态限制)',
+                actual: tc4Detail,
+                memberId: memberA4.phone,
+                passed: pass,
+            });
         }
     }
 

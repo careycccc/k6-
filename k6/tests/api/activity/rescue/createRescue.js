@@ -2,7 +2,8 @@ import { logger } from '../../../../libs/utils/logger.js';
 import { sendRequest, sendQueryRequest } from '../../common/request.js';
 import { createImageUploader, handleImageUpload, getErrorMessage } from '../../uploadFile/uploadFactory.js';
 import { getActiveLangs } from '../../../../config/languageConfig.js';
-import { sleep } from 'k6';
+import { markTitle } from '../../../../libs/testDataMarker.js';
+import { check, sleep } from 'k6';
 import {
     formatDateTime,
     calculateStartTime,
@@ -172,7 +173,7 @@ function createRescueActivity1(data) {
 
         // 生成带时间戳的活动名称
         const timestamp = Date.now();
-        const activityName = `亏损救援金-按比例返还-jili限制_${timestamp}`;
+        const activityName = markTitle(`亏损救援金-按比例返还-jili限制_${timestamp}`);
 
         logger.info(`[${tag}] 活动名称: ${activityName}`);
         logger.info(`[${tag}] 开始时间: ${startTimeStr}`);
@@ -283,6 +284,7 @@ function createRescueActivity1(data) {
 
         // 检查返回结果
         const isSuccess = result === true || (result && result.msgCode === 0);
+        check(result, { [`[${createRescueTag}] 活动1(按比例返还)应能创建成功`]: () => isSuccess });
 
         if (isSuccess) {
             logger.info(`[${tag}] 活动1创建成功`);
@@ -384,7 +386,7 @@ export function createRescue2(data) {
 
         // 生成带时间戳的活动名称
         const timestamp = Date.now();
-        const activityName = `亏损救援金-按金额返还-限制AR彩票_${timestamp}`;
+        const activityName = markTitle(`亏损救援金-按金额返还-限制AR彩票_${timestamp}`);
 
         logger.info(`[${createRescue2Tag}] 活动名称: ${activityName}`);
         logger.info(`[${createRescue2Tag}] 开始时间: ${startTimeStr}`);
@@ -482,6 +484,7 @@ export function createRescue2(data) {
 
         // 检查返回结果
         const isSuccess = result === true || (result && result.msgCode === 0);
+        check(result, { [`[${createRescueTag}] 活动2(按金额返还)应能创建成功`]: () => isSuccess });
 
         if (isSuccess) {
             logger.info(`[${createRescue2Tag}] 亏损救援金活动2创建成功`);
@@ -534,9 +537,11 @@ function queryRescueActivity(data, activityName) {
         };
 
         const result = sendQueryRequest(payload, api, tag, false, token, true);
+        const queryCheckName = `[${createRescueTag}] 应能查到刚创建的亏损救援金活动`;
 
         if (!result) {
             logger.error(`[${tag}] 查询活动失败: 响应为空`);
+            check(result, { [queryCheckName]: () => false });
             return {
                 success: false,
                 message: '查询活动失败: 响应为空'
@@ -550,6 +555,7 @@ function queryRescueActivity(data, activityName) {
         if (result.msgCode !== undefined) {
             if (result.msgCode !== 0) {
                 logger.error(`[${tag}] 查询活动失败: ${result.msg}`);
+                check(result, { [queryCheckName]: () => false });
                 return {
                     success: false,
                     message: `查询活动失败: ${result.msg || '未知错误'}`
@@ -562,6 +568,7 @@ function queryRescueActivity(data, activityName) {
 
         if (!activityList || !Array.isArray(activityList) || activityList.length === 0) {
             logger.error(`[${tag}] 活动列表为空，无法继续操作`);
+            check(result, { [queryCheckName]: () => false });
             return {
                 success: false,
                 message: '活动列表为空'
@@ -575,6 +582,7 @@ function queryRescueActivity(data, activityName) {
         const activityId = targetActivity.id;
 
         logger.info(`[${tag}] 获取到活动ID: ${activityId}`);
+        check(result, { [queryCheckName]: () => true });
 
         return {
             success: true,
@@ -617,6 +625,7 @@ function enableRescueActivity(data, activityId) {
 
         // 检查返回结果
         const isSuccess = result === true || (result && result.msgCode === 0);
+        check(result, { [`[${createRescueTag}] 亏损救援金活动应能启用成功`]: () => isSuccess });
 
         if (isSuccess) {
             logger.info(`[${tag}] 活动启用成功`);

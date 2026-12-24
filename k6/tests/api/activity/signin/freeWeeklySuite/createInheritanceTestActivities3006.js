@@ -13,6 +13,7 @@
  *
  * k6 run -e TENANT_ID=3006 createInheritanceTestActivities3006.js
  */
+import { check } from 'k6';
 import { groupAdminLogin } from '../../../../../libs/http/groupRouting.js';
 import { GROUP_ADMIN_TEST_WITHDRAW_SUPERVISOR } from '../../../../../config/groupAdminConfig.js';
 import { tenantRequest } from '../../../../../libs/http/tenantRequest.js';
@@ -65,6 +66,7 @@ function buildAndEnable(adminToken, name, vip) {
         }
     });
 
+    check(createResult, { [`[${TAG}] 继承验证专属活动造数应能成功`]: () => createResult.success === true });
     if (!createResult.success) {
         logger.error(`[${TAG}] ${name} 创建失败: ${createResult.msg}`);
         console.log(`[CreateResult] name=${name} success=false msg=${createResult.msg} raw=${JSON.stringify(createResult.raw)}`);

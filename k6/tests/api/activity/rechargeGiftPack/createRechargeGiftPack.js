@@ -1,8 +1,9 @@
-import { sleep } from 'k6';
+import { check, sleep } from 'k6';
 import { logger } from '../../../../libs/utils/logger.js';
 import { sendRequest, sendQueryRequest } from '../../common/request.js';
 import { createImageUploader, handleImageUpload, getErrorMessage } from '../../uploadFile/uploadFactory.js';
 import { getActiveLangs } from '../../../../config/languageConfig.js';
+import { markTitle } from '../../../../libs/testDataMarker.js';
 
 export const createRechargeGiftPackTag = 'createRechargeGiftPack';
 
@@ -144,7 +145,7 @@ function createRechargeGiftPackActivity(data, imagePath) {
     try {
         // 生成时间戳
         const timestamp = Date.now();
-        const title = `充值1000送222_${timestamp}`;
+        const title = markTitle(`充值1000送222_${timestamp}`);
 
         // 构建充值礼包的payload
         const payload = {
@@ -167,7 +168,10 @@ function createRechargeGiftPackActivity(data, imagePath) {
         logger.info(`[${createRechargeGiftPackTag}] 创建响应: ${JSON.stringify(result)}`);
 
         // 检查返回结果
-        if (result && result.msgCode === 0) {
+        const ok = !!(result && result.msgCode === 0);
+        check(result, { [`[${createRechargeGiftPackTag}] 创建充值礼包应成功`]: () => ok });
+
+        if (ok) {
             logger.info(`[${createRechargeGiftPackTag}] 充值礼包创建成功`);
             return {
                 success: true,
@@ -210,6 +214,7 @@ function queryRechargeGiftPackList(data, notificationText) {
 
         if (!result) {
             logger.error(`[${createRechargeGiftPackTag}] 查询充值礼包列表失败: 响应为空`);
+            check(null, { [`[${createRechargeGiftPackTag}] 应能查到刚创建的充值礼包`]: () => false });
             return {
                 success: false,
                 message: '查询充值礼包列表失败: 响应为空'
@@ -223,6 +228,7 @@ function queryRechargeGiftPackList(data, notificationText) {
         if (result.msgCode !== undefined) {
             if (result.msgCode !== 0) {
                 logger.error(`[${createRechargeGiftPackTag}] 查询充值礼包列表失败: ${result.msg}`);
+                check(null, { [`[${createRechargeGiftPackTag}] 应能查到刚创建的充值礼包`]: () => false });
                 return {
                     success: false,
                     message: `查询充值礼包列表失败: ${result.msg || '未知错误'}`
@@ -236,6 +242,7 @@ function queryRechargeGiftPackList(data, notificationText) {
 
         if (!giftPackList || !Array.isArray(giftPackList) || giftPackList.length === 0) {
             logger.error(`[${createRechargeGiftPackTag}] 充值礼包列表为空，无法继续操作`);
+            check(null, { [`[${createRechargeGiftPackTag}] 应能查到刚创建的充值礼包`]: () => false });
             return {
                 success: false,
                 message: '充值礼包列表为空'
@@ -260,6 +267,7 @@ function queryRechargeGiftPackList(data, notificationText) {
             logger.info(`[${createRechargeGiftPackTag}] 未找到匹配的充值礼包，使用第一项: title="${targetGiftPack.title}", id=${targetGiftPack.id}`);
         }
 
+        check(null, { [`[${createRechargeGiftPackTag}] 应能查到刚创建的充值礼包`]: () => true });
         return {
             success: true,
             id: targetGiftPack.id,
@@ -299,7 +307,10 @@ function updateRechargeGiftPackState(data, giftPackId) {
 
         logger.info(`[${createRechargeGiftPackTag}] 关闭响应: ${JSON.stringify(closeResult)}`);
 
-        if (!closeResult || closeResult.msgCode !== 0) {
+        const closeOk = !!(closeResult && closeResult.msgCode === 0);
+        check(closeResult, { [`[${createRechargeGiftPackTag}] 充值礼包应能先关闭(覆盖式写操作)`]: () => closeOk });
+
+        if (!closeOk) {
             logger.error(`[${createRechargeGiftPackTag}] 关闭充值礼包失败: ${closeResult?.msg || '未知错误'}`);
             return {
                 success: false,
@@ -322,7 +333,10 @@ function updateRechargeGiftPackState(data, giftPackId) {
 
         logger.info(`[${createRechargeGiftPackTag}] 开启响应: ${JSON.stringify(openResult)}`);
 
-        if (!openResult || openResult.msgCode !== 0) {
+        const openOk = !!(openResult && openResult.msgCode === 0);
+        check(openResult, { [`[${createRechargeGiftPackTag}] 充值礼包应能成功开启(覆盖式写操作)`]: () => openOk });
+
+        if (!openOk) {
             logger.error(`[${createRechargeGiftPackTag}] 开启充值礼包失败: ${openResult?.msg || '未知错误'}`);
             return {
                 success: false,
@@ -386,7 +400,7 @@ function createActivityRecharge(data, imagePath, giftPackId) {
 
         // 生成时间戳
         const timestamp = Date.now();
-        const activityName = `惊喜礼包${timestamp}`;
+        const activityName = markTitle(`惊喜礼包${timestamp}`);
 
         logger.info(`[${createRechargeGiftPackTag}] 创建惊喜礼包活动: ${activityName}`);
 
@@ -429,7 +443,10 @@ function createActivityRecharge(data, imagePath, giftPackId) {
         //logger.info(`[${createRechargeGiftPackTag}] 惊喜礼包活动创建响应: ${JSON.stringify(result)}`);
 
         // 检查返回结果
-        if (result && result.msgCode === 0) {
+        const activityOk = !!(result && result.msgCode === 0);
+        check(result, { [`[${createRechargeGiftPackTag}] 创建惊喜礼包活动应成功`]: () => activityOk });
+
+        if (activityOk) {
             logger.info(`[${createRechargeGiftPackTag}] 惊喜礼包活动创建成功`);
             return { success: true };
         } else {

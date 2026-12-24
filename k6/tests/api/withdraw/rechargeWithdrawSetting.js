@@ -5,9 +5,15 @@
  * value1 传 "1"/"0" 控制开启/关闭（2026-11-03 实测确认，银行卡唯一性开启已验证成功）。
  */
 
+import { check } from 'k6';
 import { sendRequest } from '../common/request.js';
 
 const TAG = 'RechargeWithdrawSetting';
+
+// 2026-12-23 命名/质量改造：本文件是后台配置开关的API封装（库函数，非独立脚本），被
+// usdtWithdrawLimitVerify.js/walletUniquenessVerify.js/bindCountLimitVerify.js 等多个
+// 验证脚本依赖。这里补的是"配置写入接口调用成功"基础健康检查，不是业务判定——配置是否
+// 真正生效由调用方自己的验证脚本去查询确认。
 
 /** 四种绑定唯一性开关对应的 settingKey */
 export const UNIQUE_SETTING_KEY = {
@@ -30,7 +36,9 @@ export const UNIQUE_SETTING_KEY = {
 export function updateRechargeWithdrawSetting(adminToken, settingKey, enabled, forceTenant = false) {
     const payload = { settingKey, value1: enabled ? '1' : '0' };
     const res = sendRequest(payload, '/api/RechargeWithdrawSetting/UpdateSetting', TAG, false, adminToken, forceTenant);
-    if (!res || res.msgCode !== 0) {
+    const ok = res && res.msgCode === 0;
+    check(res, { [`[${TAG}] 更新${settingKey}应成功`]: () => ok });
+    if (!ok) {
         console.error(`[${TAG}] ❌ 更新失败 settingKey=${settingKey} enabled=${enabled}: ${JSON.stringify(res)}`);
         return false;
     }
@@ -89,7 +97,9 @@ export function setUsdtWithdrawLimitBySuccessCount(adminToken, enabled, n, force
     const payload = { settingKey: USDT_WITHDRAW_LIMIT_KEY, value1: enabled ? '1' : '0' };
     if (enabled) payload.value2 = String(n);
     const res = sendRequest(payload, '/api/RechargeWithdrawSetting/UpdateSetting', tag, false, adminToken, forceTenant);
-    if (!res || res.msgCode !== 0) {
+    const ok = res && res.msgCode === 0;
+    check(res, { [`[${tag}] 设置USDT提现限制应成功`]: () => ok });
+    if (!ok) {
         console.error(`[${tag}] ❌ 设置USDT提现限制失败 enabled=${enabled} n=${n}: ${JSON.stringify(res)}`);
         return false;
     }

@@ -1,4 +1,4 @@
-import { sleep } from 'k6';
+import { sleep, check } from 'k6';
 import { logger } from '../../../../libs/utils/logger.js';
 import { sendRequest } from '../../common/request.js';
 import { createImageUploader, getErrorMessage } from '../../uploadFile/uploadFactory.js';
@@ -182,6 +182,9 @@ function updateRechargeWheelSwitch(data) {
 
         logger.info(`[${createRechargeWheelTag}] 关闭响应: ${JSON.stringify(closeResult)}`);
 
+        const closeSwitchOk = !!(closeResult && closeResult.msgCode === 0);
+        check(closeResult, { [`[${createRechargeWheelTag}] 充值转盘开关应能先关闭`]: () => closeSwitchOk });
+
         if (!closeResult || closeResult.msgCode !== 0) {
             logger.error(`[${createRechargeWheelTag}] 关闭充值转盘开关失败: ${closeResult?.msg || '未知错误'}`);
             return {
@@ -204,6 +207,9 @@ function updateRechargeWheelSwitch(data) {
         const openResult = sendRequest(openPayload, api, createRechargeWheelTag, false, token, true);
 
         logger.info(`[${createRechargeWheelTag}] 开启响应: ${JSON.stringify(openResult)}`);
+
+        const openSwitchOk = !!(openResult && openResult.msgCode === 0);
+        check(openResult, { [`[${createRechargeWheelTag}] 充值转盘开关应能成功开启`]: () => openSwitchOk });
 
         if (!openResult || openResult.msgCode !== 0) {
             logger.error(`[${createRechargeWheelTag}] 开启充值转盘开关失败: ${openResult?.msg || '未知错误'}`);
@@ -249,6 +255,9 @@ function updateFirstRechargeSwitch(data) {
         const result = sendRequest(payload, api, createRechargeWheelTag, false, token, true);
 
         logger.info(`[${createRechargeWheelTag}] 首充配置响应: ${JSON.stringify(result)}`);
+
+        const firstRechargeOk = !!(result && result.msgCode === 0);
+        check(result, { [`[${createRechargeWheelTag}] 首充配置应能设置成功`]: () => firstRechargeOk });
 
         if (!result || result.msgCode !== 0) {
             logger.error(`[${createRechargeWheelTag}] 设置首充配置失败: ${result?.msg || '未知错误'}`);
@@ -403,6 +412,7 @@ function configureNormalWheel(data, imageMap) {
 
         // 检查返回结果 - 响应可能是布尔值 true 或对象 {msgCode: 0}
         const isSuccess = result === true || (result && result.msgCode === 0);
+        check(result, { [`[${createRechargeWheelTag}] 普通转盘应能配置成功`]: () => isSuccess });
 
         if (!isSuccess) {
             logger.error(`[${createRechargeWheelTag}] 配置普通转盘失败: ${result?.msg || '未知错误'}`);
@@ -466,6 +476,7 @@ function configureGoldWheel(data, imageMap) {
 
         // 检查返回结果 - 响应可能是布尔值 true 或对象 {msgCode: 0}
         const isSuccess = result === true || (result && result.msgCode === 0);
+        check(result, { [`[${createRechargeWheelTag}] 黄金转盘应能配置成功`]: () => isSuccess });
 
         if (!isSuccess) {
             logger.error(`[${createRechargeWheelTag}] 配置黄金转盘失败: ${result?.msg || '未知错误'}`);
@@ -530,6 +541,7 @@ function configureDiamondWheel(data, imageMap) {
 
         // 检查返回结果 - 响应可能是布尔值 true 或对象 {msgCode: 0}
         const isSuccess = result === true || (result && result.msgCode === 0);
+        check(result, { [`[${createRechargeWheelTag}] 钻石转盘应能配置成功`]: () => isSuccess });
 
         if (!isSuccess) {
             logger.error(`[${createRechargeWheelTag}] 配置钻石转盘失败: ${result?.msg || '未知错误'}`);
@@ -595,6 +607,7 @@ function configureSpecialWheel(data, imageMap) {
 
         // 检查返回结果 - 响应可能是布尔值 true 或对象 {msgCode: 0}
         const isSuccess = result === true || (result && result.msgCode === 0);
+        check(result, { [`[${createRechargeWheelTag}] 特殊转盘应能配置成功`]: () => isSuccess });
 
         if (!isSuccess) {
             logger.error(`[${createRechargeWheelTag}] 配置特殊转盘失败: ${result?.msg || '未知错误'}`);

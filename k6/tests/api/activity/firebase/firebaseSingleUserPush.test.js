@@ -15,8 +15,10 @@
  *   REMARK   后台备注（可选，不传自动生成"指定推送自动化测试备注<时间戳>"）
  */
 
+import { check } from 'k6';
 import { tenantAdminLogin, tenantRequest } from '../../../../libs/http/tenantRequest.js';
 import { createImageUploader } from '../../uploadFile/uploadFactory.js';
+import { markTitle } from '../../../../libs/testDataMarker.js';
 
 // ============================================================
 // 参数
@@ -97,8 +99,8 @@ export default function (data) {
     const { adminToken, imageUrl } = data;
 
     const ts = Date.now();
-    const title = `指定推送${ts}`;
-    const content = `指定推送${ts}`;
+    const title = markTitle(`指定推送${ts}`);
+    const content = markTitle(`指定推送${ts}`);
     const remark = __ENV.REMARK || `指定推送自动化测试备注${ts}`;
 
     console.log(`[${TAG}] ===== 发送指定会员推送 =====`);
@@ -123,7 +125,10 @@ export default function (data) {
         remark: remark
     }, { token: adminToken, isDesk: false, forceTenant: true });
 
-    if (!res || res.msgCode !== 0) {
+    const ok = !!(res && res.msgCode === 0);
+    check(res, { [`[${TAG}] Firebase指定会员推送应能成功`]: () => ok });
+
+    if (!ok) {
         console.error(`[${TAG}] ❌ AddUserMsg 失败: msgCode=${res ? res.msgCode : 'null'} msg=${res ? res.msg : ''}`);
         return;
     }

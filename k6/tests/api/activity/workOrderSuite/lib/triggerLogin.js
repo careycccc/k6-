@@ -14,7 +14,7 @@
  *   3. 在分发 switch 里加 else if 分支
  */
 
-import { sleep } from 'k6';
+import { check, sleep } from 'k6';
 import { sendRequest } from '../../../common/request.js';
 import { signAndPost } from './submitHelper.js';
 import { uploadWorkOrderFile, UPLOAD_PROBABILITY } from './upload.js';
@@ -677,4 +677,8 @@ export function triggerLoginForAccount(adminToken, tenantId, account, userId, en
         `[${TAG}] 已登录触发完成 账号=${account} ` +
         `成功=${successCount} 跳过=${skipCount} 失败=${failCount}`
     );
+
+    // 跳过（14013同类型进行中/无可引用订单/脚本不支持的字段如图形验证码）是允许的正常业务态，
+    // 不计入判定；真正的提交失败（网络异常/签名错误/后台报错）不该被静默吞掉
+    check(null, { [`[${TAG}] 触发工单无意外失败`]: () => failCount === 0 });
 }

@@ -3,9 +3,20 @@
  * 支持：银行卡、电子钱包、PIX、USDT、UPI
  */
 
-import { sleep } from 'k6';
+import { check, sleep } from 'k6';
 import { tenantRequest } from '../../../libs/http/tenantRequest.js';
 import { randomString as generateRandomString, randomDigits as generateNumberString } from '../../../libs/common/random.js';
+
+// 2026-12-23 命名/质量改造：本文件是绑卡/绑钱包的API封装（库函数，非独立脚本）。
+// addUserBank/addUserWallet/addUserPix/addUserUsdt/addUserUpi（走后台
+// /api/Users/AddUserWallet）是已知"假成功"接口（msgCode=0但data=13001不落库，
+// 见下方373行起的注释和 memory admin-add-wallet-silent-fail）——其中 addUserBank/
+// addUserWallet/addUserUsdt 现在已无任何调用方(纯遗留死代码)，addUserPix/addUserUpi
+// 仍被 withdraw.test.js 按用户明确要求继续走后台方式调用(见该文件332-334行注释)。
+// 这5个函数故意不补 check()：加上 msgCode===0 的健康检查只会制造一个掩盖"不落库"
+// 真相的虚假绿色通过，与"覆盖要真实"的要求相悖。真正需要校验"是否真的生效"的地方
+// 是 addFrontWithdrawWalletRaw（前台真实落库接口）和 addAllWallets/addAllWalletsByFront
+// 里已有的"后台实查确认"逻辑，这两处补了 check()。
 
 /**
  * 获取银行字典列表
@@ -26,7 +37,9 @@ export function getBankCode(adminToken, type = '1', forceTenant = false) {
 
     const response = tenantRequest(api, payload, { token: adminToken, isDesk: false, forceTenant });
 
-    if (!response || response.msgCode !== 0 || !response.data) {
+    const reqOk = response && response.msgCode === 0 && !!response.data;
+    check(response, { [`[${tag}] 请求应成功`]: () => reqOk });
+    if (!reqOk) {
         console.error(`[${tag}] 获取银行字典失败:`, response);
         return null;
     }
@@ -405,10 +418,13 @@ function addFrontWithdrawWalletRaw(userToken, payload, tag) {
     // please contact customer service to modify"（2026-11-06 UAT 实测确认，不是
     // 和前三者同模式的 10033——这里原先按命名规律瞎猜的 10033 在UAT上从未出现过）
     if ([10030, 10031, 10032, 10039].includes(msgCode)) {
+        check(response, { [`[${tag}] 前台绑定应成功(或已绑满)`]: () => true });
         console.log(`[${tag}] ⚠️ 已绑满(msgCode=${msgCode} msg=${msg})，本次未新增`);
         return { ok: true, alreadyFull: true, msgCode, msg };
     }
-    if (!response || msgCode !== 0) {
+    const reqOk = response && msgCode === 0;
+    check(response, { [`[${tag}] 前台绑定应成功(或已绑满)`]: () => reqOk });
+    if (!reqOk) {
         console.error(`[${tag}] ❌ 添加失败: msgCode=${msgCode} msg=${msg}`);
         return { ok: false, alreadyFull: false, msgCode, msg };
     }
@@ -579,7 +595,9 @@ export function addAllWallets(adminToken, userId, userToken = null, forceTenant 
     // AddUserWallet 可能返回 msgCode=0 却没落库（如 data=13001），以后台 GetWallet 实查为准
     const actual = getUserWalletCount(adminToken, userId, forceTenant);
     console.log(`[${tag}] 后台实查已绑钱包: ${JSON.stringify(actual)}`);
-    if (actual && actual.total === 0) {
+    const reallyAdded = !(actual && actual.total === 0);
+    check(actual, { [`[${tag}] 后台实查应有至少一条钱包落库`]: () => reallyAdded });
+    if (!reallyAdded) {
         console.error(`[${tag}] ❌ 接口返回成功但后台查不到任何钱包，添加实际未生效`);
         return false;
     }
@@ -610,7 +628,9 @@ function addAllWalletsByFront(adminToken, userId, userToken, forceTenant = false
     if (adminToken) {
         const actual = getUserWalletCount(adminToken, userId, forceTenant);
         console.log(`[${tag}] 后台实查已绑钱包: ${JSON.stringify(actual)}`);
-        if (actual && actual.total === 0) {
+        const reallyAdded = !(actual && actual.total === 0);
+        check(actual, { [`[${tag}] 后台实查应有至少一条钱包落库`]: () => reallyAdded });
+        if (!reallyAdded) {
             console.error(`[${tag}] ❌ 接口返回成功但后台查不到任何钱包，添加实际未生效`);
             return false;
         }
@@ -625,7 +645,9 @@ function addAllWalletsByFront(adminToken, userId, userToken, forceTenant = false
  */
 export function getUserWalletCount(adminToken, userId, forceTenant = false) {
     const response = tenantRequest('/api/Users/GetWallet', { userId: userId }, { token: adminToken, isDesk: false, forceTenant });
-    if (!response || response.msgCode !== 0 || !response.data) return null;
+    const reqOk = response && response.msgCode === 0 && !!response.data;
+    check(response, { '[GetUserWalletCount] 请求应成功': () => reqOk });
+    if (!reqOk) return null;
     const d = response.data;
     const len = a => (Array.isArray(a) ? a.length : 0);
     const c = {

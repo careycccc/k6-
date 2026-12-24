@@ -24,7 +24,7 @@
  * (TEST→carey_jt_000，UAT→对应WITHDRAW_SUPERVISOR账号)；不属于任何集团实例的
  * 租户（纯商户级）才回退到原来的tenantAdminLogin(tenantId)逻辑。
  */
-import { sleep } from 'k6';
+import { check, sleep } from 'k6';
 import { tenantAdminLogin, tenantRequest } from '../../../../../libs/http/tenantRequest.js';
 import { groupAdminLogin } from '../../../../../libs/http/groupRouting.js';
 import {
@@ -103,6 +103,9 @@ export function registerFreshMemberWithDevice(adminData, tag, deviceOverride = '
             if (!userId) {
                 console.error(`[${tag}] ⚠️ 注册成功但查不到userId: ${phone}（关联拉黑类用例无法继续）`);
             }
+            // 成功/失败分支用同一个check名字，让k6正确统计通过率(只在失败分支加
+            // check会让这条check的pass rate永远显示0%，具有误导性)
+            check(res, { [`[${tag}] 现场注册会员应成功`]: () => true });
             return { phone, token, userId, deviceId: deviceOverride, browserId: browserOverride };
         }
         // 2026-11-28新增：限流(msgCode:13)和黑名单业务结果无关，纯粹是和其它用例的注册请求
@@ -115,6 +118,9 @@ export function registerFreshMemberWithDevice(adminData, tag, deviceOverride = '
             continue;
         }
         console.error(`[${tag}] ❌ 注册会员失败: ${phone} err=${JSON.stringify(err)}`);
+        // 这个函数没有"预期注册失败"的调用场景(区别于下面的registerAndClassify)，
+        // 所以注册失败是明确的异常，补一条健康检查，避免只有日志文字容易被忽略
+        check(null, { [`[${tag}] 现场注册会员应成功`]: () => false });
         return null;
     }
     return null;

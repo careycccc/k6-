@@ -37,7 +37,7 @@
  *   STEP_INTERVAL             主要步骤之间的间隔秒数(默认 3,便于在线观看)
  */
 
-import { sleep } from 'k6';
+import { sleep, check } from 'k6';
 import { tenantAdminLogin } from '../../../../libs/http/tenantRequest.js';
 import { getEnvByTenantId, ENV_CONFIG } from '../../../../config/envconfig.js';
 import { generateRandomPhone } from '../../../utils/accountGeneratorFaker.js';
@@ -231,6 +231,7 @@ export default function (data) {
     console.log(`\n[${TAG}] ===== 3. 总代本轮充值 ${SELF_RECHARGE}(${SELF_RECHARGE_METHOD}) =====`);
     if (SELF_RECHARGE > 0) {
         summary.selfRecharge = doRecharge(SELF_RECHARGE_METHOD, agent.token, adminToken, agent.userId, SELF_RECHARGE, `${TAG}-self`);
+        check(summary, { [`[${TAG}] 总代本轮充值应能成功`]: () => summary.selfRecharge === true });
         console.log(`[${TAG}] 总代充值 ${summary.selfRecharge ? '✅ 成功' : '❌ 失败'}`);
     }
     sleep(STEP);

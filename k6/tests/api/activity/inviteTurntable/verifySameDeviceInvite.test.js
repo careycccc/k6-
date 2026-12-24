@@ -37,7 +37,7 @@
  *   MAX_MONEY           最大充值金额（默认 3000）
  */
 
-import { sleep } from 'k6';
+import { sleep, check } from 'k6';
 import { AdminLogin } from '../../login/adminlogin.test.js';
 import { phoneRegister, emailRegister, phoneRegisterByInvite, emailRegisterByInvite } from '../../login/register.test.js';
 import { getFrontUserInfo } from '../../user/userManagement.js';
@@ -436,6 +436,7 @@ export default function (data) {
 
     // 注册总代
     const agentReg = registerGeneralAgent(data, config);
+    check(agentReg, { [`[${tag}] 总代注册应能成功`]: () => agentReg.success === true });
     if (!agentReg.success) {
         console.error(`[${tag}] ❌ 总代注册失败，测试终止`);
         return;
@@ -443,7 +444,9 @@ export default function (data) {
     console.log(`[${tag}] ✅ 总代注册成功: ${agentReg.account}`);
 
     // 确保配置开关正确
-    if (!ensureWheelConfig(adminToken)) {
+    const wheelConfigOk = ensureWheelConfig(adminToken);
+    check(null, { [`[${tag}] 邀请转盘活动配置应能确保正确`]: () => wheelConfigOk });
+    if (!wheelConfigOk) {
         console.error(`[${tag}] ❌ 配置检查失败，测试终止`);
         return;
     }

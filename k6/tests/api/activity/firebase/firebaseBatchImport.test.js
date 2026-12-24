@@ -12,8 +12,10 @@
  *   REMARK   后台备注（可选，不传自动生成"批量导入自动化测试备注<时间戳>"）
  */
 
+import { check } from 'k6';
 import { tenantAdminLogin, tenantRequest } from '../../../../libs/http/tenantRequest.js';
 import { createImageUploader } from '../../uploadFile/uploadFactory.js';
+import { markTitle } from '../../../../libs/testDataMarker.js';
 
 // ============================================================
 // 参数
@@ -108,10 +110,10 @@ export function setup() {
 export default function (data) {
     const { adminToken, imageUrl, userIds } = data;
 
-    // title / content = 批量导入 + 时间戳
+    // title / content = 批量导入 + 时间戳（推送到真实会员设备的展示内容，需加出厂标记）
     const ts = Date.now();
-    const title = `批量导入${ts}`;
-    const content = `批量导入${ts}`;
+    const title = markTitle(`批量导入${ts}`);
+    const content = markTitle(`批量导入${ts}`);
     // 2026-10-30：接口新增 remark(后台备注)字段，可选，不传给默认值；-e REMARK=xxx 可覆盖
     const remark = __ENV.REMARK || `批量导入自动化测试备注${ts}`;
 
@@ -140,7 +142,10 @@ export default function (data) {
         remark: remark
     }, { token: adminToken, isDesk: false, forceTenant: true });
 
-    if (!res || res.msgCode !== 0) {
+    const ok = !!(res && res.msgCode === 0);
+    check(res, { [`[${TAG}] Firebase批量导入推送应能成功`]: () => ok });
+
+    if (!ok) {
         console.error(`[${TAG}] ❌ AddUserMsg 失败: msgCode=${res ? res.msgCode : 'null'} msg=${res ? res.msg : ''}`);
         return;
     }

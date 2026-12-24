@@ -22,9 +22,9 @@
  * 判定结果用 k6 check + threshold 表达：有任何不一致则 k6 退出码非 0。全程只读。
  *
  * 用法（在本目录内运行）：
- *   k6p -e TENANT_ID=3004 verifyAttribution.js
- *   k6p -e TENANT_ID=3004 -e START_DATE=2026-11-03 verifyAttribution.js -q          # 11-03起到今天
- *   k6p -e TENANT_ID=3004 -e START_DATE=2026-11-04 -e END_DATE=2026-11-04 verifyAttribution.js -q  # 只看11-03一天
+ *   k6p -e TENANT_ID=3004 verifyAttribution.test.js
+ *   k6p -e TENANT_ID=3004 -e START_DATE=2026-11-03 verifyAttribution.test.js -q          # 11-03起到今天
+ *   k6p -e TENANT_ID=3004 -e START_DATE=2026-11-04 -e END_DATE=2026-11-04 verifyAttribution.test.js -q  # 只看11-03一天
  */
 
 /* global open */
@@ -108,9 +108,10 @@ export default function (data) {
         chStat[wantChannel] = chStat[wantChannel] || { n: 0, ok: 0 };
         chStat[wantChannel].n++;
 
+        check(null, { '本地造数账号在后端归因表里都能找到': () => !!row });
+
         if (!row) {
             stat.missing++;
-            check(null, { '本地造数账号在后端归因表里都能找到': () => false });
             console.log(`  ❌ userId=${acc.userId} 账号=${acc.account} 注册日=${acc.registerDate}  后端归因表里没有这个人`);
             continue;
         }

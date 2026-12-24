@@ -35,6 +35,13 @@
  *   k6p -e TENANT_ID=3004 -e USER_ID=137479 autoWithdrawBetRatioVerify.js
  *   k6p -e TENANT_ID=3101 -e ACCOUNT=919028199762 autoWithdrawBetRatioVerify.js   （账号前台登录取 userId，密码默认 qwer1234）
  *   可选：-e DAYS=15  -e PASSWORD=xxx
+ *
+ * 命名规约/断言覆盖说明（2026-12-23）：此脚本是"只读查询+计算展示"工具——
+ * threshold(阈值) 来自后台配置、ratio 来自注单流水，两者确是独立数据源，不是假验证；
+ * 但脚本本身没有预设"这次应该判定为能/不能自动出款"的期望值，anyBlocked 就是要
+ * 呈现给使用者看的业务事实，不是对错判定，所以不接入 assertCase()。如果要验证某个
+ * 具体场景(如2142指纹拒绝规则)，应该在调用它的外层脚本里拿已知期望去比对这里算出的
+ * anyBlocked，而不是在这个通用查询工具内部硬编码期望值。
  */
 
 import { sleep } from 'k6';

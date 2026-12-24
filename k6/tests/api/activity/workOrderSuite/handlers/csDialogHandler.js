@@ -16,7 +16,7 @@
  *   2. 锁定 → 交叉回复 2~4 轮（客服回1条→会员回1条）→ 关闭
  */
 
-import { sleep } from 'k6';
+import { check, sleep } from 'k6';
 import { logger } from '../../../../../libs/utils/logger.js';
 import { signAndPost } from '../lib/submitHelper.js';
 import { maybeUpload } from '../lib/upload.js';
@@ -66,7 +66,9 @@ function adminReply(workOrderId, remark, token, env, tag, forceTenant = false) {
             errorCounter: ERROR_COUNTERS.WORK_ORDER_PROCESS_FAIL,
         }, forceTenant);
     }
-    if (res && (res.code === 0 || res.msgCode === 0)) {
+    const ok = res && (res.code === 0 || res.msgCode === 0);
+    check(res, { [`[${tag}] 客服回复应成功`]: () => ok });
+    if (ok) {
         logger.info(`[${tag}] ✅ 客服回复: ${remark}${attachmentName ? ' [含图]' : ''}`);
     } else {
         logger.error(`[${tag}] ❌ 客服回复失败: ${remark} → ${JSON.stringify(res)}`);
@@ -89,7 +91,9 @@ function memberReply(workOrderId, longUserId, content, env, tag) {
         sleep(2);
         res = signAndPost(payload, '/api/WorkOrder/SubmitComment', true, '', tag);
     }
-    if (res && (res.code === 0 || res.msgCode === 0)) {
+    const ok = res && (res.code === 0 || res.msgCode === 0);
+    check(res, { [`[${tag}] 会员回复应成功`]: () => ok });
+    if (ok) {
         logger.info(`[${tag}] ✅ 会员回复: ${content}${attachmentName ? ' [含图]' : ''}`);
     } else {
         logger.error(`[${tag}] ❌ 会员回复失败: ${content} → ${JSON.stringify(res)}`);
@@ -111,7 +115,9 @@ function adminCloseOrder(workOrderId, kefuPrefix, token, env, tag, forceTenant =
         trendObj: PERF_METRICS.WORK_ORDER_APPROVE,
         errorCounter: ERROR_COUNTERS.WORK_ORDER_APPROVE_FAIL,
     }, forceTenant);
-    if (res && (res.code === 0 || res.msgCode === 0)) {
+    const ok = res && (res.code === 0 || res.msgCode === 0);
+    check(res, { [`[${tag}] 工单关闭应成功`]: () => ok });
+    if (ok) {
         logger.info(`[${tag}] ✅ 工单关闭成功 (${kefuPrefix})${attachmentName ? ' [含图]' : ''}`);
     } else {
         logger.error(`[${tag}] ❌ 工单关闭失败 → ${JSON.stringify(res)}`);

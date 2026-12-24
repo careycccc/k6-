@@ -19,10 +19,16 @@
  *   成功删除，推测是因为电子钱包绑定数量上限为1（同一用户同时只会有0或1条记录），
  *   接口不需要靠 fieldValue 做区分。但本模块依然统一按规范格式传递，不依赖这个"容错"。
  */
-import { sleep } from 'k6';
+import { check, sleep } from 'k6';
 import { sendRequest, sendQueryRequest } from '../common/request.js';
 import { signAndPost } from '../activity/workOrderSuite/lib/submitHelper.js';
 import { getPendingOrders, lockOrder } from '../activity/workOrderSuite/lib/pendingHelper.js';
+
+// 2026-12-23 命名/质量改造：本文件是删除类工单的通用骨架（库函数，非独立脚本），
+// 被 deleteBankCardOrder.js/deleteEWalletOrder.js/deleteUsdtOrder.js 三个薄封装调用。
+// 这里补充的是"基础健康检查"（提交成功/删除接口成功），不是业务判定——因为此文件本身
+// 不知道调用方的业务期望，只能确认"该发生的HTTP动作确实成功了"。好处是一次改动让三个
+// 调用文件都自动获得这层校验，无需逐个补，也不会和既有逻辑冲突（之前完全没有check()）。
 
 function fetchActiveForm(adminToken, workOrderTypeId, tag, forceTenant = false) {
     const res = sendQueryRequest(
@@ -69,7 +75,9 @@ export function submitDeleteWalletOrder(userToken, adminToken, workOrderTypeId, 
         '/api/WorkOrder/Submit', true, userToken, `${tag}_Submit`
     );
 
-    if (res && res.code === 0) {
+    const submitOk = res && res.code === 0;
+    check(res, { [`[${tag}] 删除工单提交应成功`]: () => submitOk });
+    if (submitOk) {
         console.log(`[${tag}] ✅ 删除工单提交成功: ${fieldValue}`);
         return true;
     }
@@ -98,14 +106,18 @@ export function approveAndExecuteDeleteWalletOrder(adminToken, userId, deleteApi
     }
     const order = pending[0];
 
-    if (!lockOrder(order.id, adminToken, forceTenant)) {
+    const lockOk = lockOrder(order.id, adminToken, forceTenant);
+    check(null, { [`[${tag}] 锁定工单应成功`]: () => lockOk });
+    if (!lockOk) {
         console.error(`[${tag}] 锁定工单失败`);
         return false;
     }
     sleep(2);
 
     const deleteRes = signAndPost({ workOrderId: order.id }, deleteApi, false, adminToken, `${tag}_Delete`, {}, forceTenant);
-    if (!deleteRes || deleteRes.code !== 0) {
+    const deleteOk = deleteRes && deleteRes.code === 0;
+    check(deleteRes, { [`[${tag}] ${deleteApi} 应成功`]: () => deleteOk });
+    if (!deleteOk) {
         console.error(`[${tag}] ❌ ${deleteApi} 失败: ${JSON.stringify(deleteRes)}`);
         return false;
     }

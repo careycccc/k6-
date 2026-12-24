@@ -1,4 +1,4 @@
-import { sleep } from 'k6';
+import { sleep, check } from 'k6';
 import { logger } from '../../../../libs/utils/logger.js';
 import { sendRequest, sendQueryRequest } from '../../common/request.js';
 import { createImageUploader, handleImageUpload, getErrorMessage } from '../../uploadFile/uploadFactory.js';
@@ -165,7 +165,9 @@ function checkAndConfigureAgentSettings(data) {
                     value1: "100"
                 };
                 const result = sendRequest(payload, updateSettingApi, createNewagentTag, false, token, true);
-                if (!result || (result.msgCode !== undefined && result.msgCode !== 0)) {
+                const specialConfigOk = !!(result && (result.msgCode === undefined || result.msgCode === 0));
+                check(result, { [`[${createNewagentTag}] 特殊配置项(充值/投注金额兜底)应能设置成功`]: () => specialConfigOk });
+                if (!specialConfigOk) {
                     logger.error(`[${createNewagentTag}] 设置 ${config.name} 失败: ${result?.msg || '未知错误'}`);
                 } else {
                     logger.info(`[${createNewagentTag}] ${config.name} 已设置为 100`);
@@ -417,8 +419,10 @@ function submitExternalLink(data, linkConfig) {
 
     try {
         const result = sendRequest(payload, api, createNewagentTag, false, token, true);
+        const submitOk = !!(result && result.msgCode === 0);
+        check(result, { [`[${createNewagentTag}] 外链应能提交成功`]: () => submitOk });
 
-        if (result && result.msgCode === 0) {
+        if (submitOk) {
             logger.info(`[${createNewagentTag}] 外链提交成功 - linkIndex: ${linkConfig.linkIndex}`);
             return { success: true };
         } else {
@@ -576,6 +580,9 @@ function updateInviteReward(data, rewardConfig) {
         const result = sendRequest(payload, api, createNewagentTag, false, token, true);
 
         logger.info(`[${createNewagentTag}] 奖励配置更新响应 - Result: ${JSON.stringify(result)}, Type: ${typeof result}`);
+
+        const updateRewardOk = !!(result === true || (result && result.msgCode === 0));
+        check(result, { [`[${createNewagentTag}] 邀请奖励配置应能更新成功`]: () => updateRewardOk });
 
         // 处理不同的响应格式
         // 1. 如果 sendRequest 返回的是 data 部分（布尔值 true）
@@ -800,6 +807,8 @@ function updateTeamRebateLevel(data, levelConfig) {
 
     try {
         const result = sendRequest(payload, api, createNewagentTag, false, token, true);
+        const updateLevelOk = !!(result === true || (result && result.msgCode === 0));
+        check(result, { [`[${createNewagentTag}] 团队返佣等级配置应能更新成功`]: () => updateLevelOk });
 
         // 处理不同的响应格式
         // 1. 如果 sendRequest 返回的是 data 部分（布尔值 true）

@@ -1,8 +1,17 @@
-import { sleep } from 'k6';
+import { check, sleep } from 'k6';
 import { logger } from '../../../../libs/utils/logger.js';
 import { sendRequest, sendQueryRequest } from '../../common/request.js';
 import { getErrorMessage } from '../../uploadFile/uploadFactory.js';
 
+/**
+ * ⚠️⚠️⚠️ 风险提示：此文件涉及覆盖生产已有配置，不是新建 ⚠️⚠️⚠️
+ * - 日/周/月三档排行榜是系统预置的已有记录，本脚本只查出其 id
+ *   （GetUserRankConfigList）后覆盖参数（UpdateUserRankConfig）、
+ *   奖金分配（UpdateUserBonusConfig）、开关状态（UpdateUserRankState），
+ *   没有任何 Add 新建接口。
+ * - updateRankSetting 覆盖全局设置（自动审核开关/打码量倍数）。
+ * 本文件无自由文本字段，不适用测试数据出厂标记。
+ */
 export const createRankingTag = 'createRanking';
 
 // 公共奖金配置数组（bonusConfig格式）
@@ -245,6 +254,7 @@ function queryRankConfigList(data) {
 
         if (!rankConfigResult) {
             logger.error(`[${createRankingTag}] 查询排行榜配置失败: 响应为空`);
+            check(null, { [`[${createRankingTag}] 应能查到日/周/月排行榜配置`]: () => false });
             return {
                 success: false,
                 message: '查询排行榜配置失败: 响应为空',
@@ -259,6 +269,7 @@ function queryRankConfigList(data) {
         if (rankConfigResult.msgCode !== undefined) {
             if (rankConfigResult.msgCode !== 0) {
                 logger.error(`[${createRankingTag}] 查询排行榜配置失败: ${rankConfigResult.msg}`);
+                check(null, { [`[${createRankingTag}] 应能查到日/周/月排行榜配置`]: () => false });
                 return {
                     success: false,
                     message: `查询排行榜配置失败: ${rankConfigResult.msg || '未知错误'}`,
@@ -273,12 +284,15 @@ function queryRankConfigList(data) {
 
         if (!userRankConfigList || !Array.isArray(userRankConfigList) || userRankConfigList.length === 0) {
             logger.error(`[${createRankingTag}] userRankConfigList 为空或不是数组`);
+            check(null, { [`[${createRankingTag}] 应能查到日/周/月排行榜配置`]: () => false });
             return {
                 success: false,
                 message: 'userRankConfigList 为空或不是数组',
                 idList: []
             };
         }
+
+        check(null, { [`[${createRankingTag}] 应能查到日/周/月排行榜配置`]: () => true });
 
         // 提取所有对象的 id 值
         const idList = userRankConfigList.map(config => config.id).filter(id => id !== undefined && id !== null);
@@ -326,7 +340,10 @@ function updateRankSetting(data, settingKey, value) {
         logger.info(`[${createRankingTag}] 更新设置响应: ${JSON.stringify(result)}`);
 
         // 处理响应 - 响应格式: {code: 0, data: false, msg: "Succeed", msgCode: 0}
-        if (result && result.msgCode === 0) {
+        const ok = !!(result && result.msgCode === 0);
+        check(result, { [`[${createRankingTag}] 排行榜设置应能覆盖成功`]: () => ok });
+
+        if (ok) {
             logger.info(`[${createRankingTag}] 设置 ${settingKey} 更新成功`);
             return { success: true, message: '设置更新成功' };
         } else {
@@ -473,7 +490,10 @@ function editUserRankConfig(data, id, configTemplate) {
 
         logger.info(`[${createRankingTag}] 编辑配置响应: ${JSON.stringify(result)}`);
 
-        if (result === true || (result && result.msgCode === 0)) {
+        const ok = result === true || (result && result.msgCode === 0);
+        check(result, { [`[${createRankingTag}] 排行榜配置应能覆盖成功`]: () => ok });
+
+        if (ok) {
             logger.info(`[${createRankingTag}] 配置编辑成功 - ID: ${id}`);
             return { success: true, message: '配置编辑成功' };
         } else {
@@ -515,7 +535,10 @@ function updateUserBonusConfig(data, rankType) {
 
         logger.info(`[${createRankingTag}] 奖金分配响应: ${JSON.stringify(result)}`);
 
-        if (result === true || (result && result.msgCode === 0)) {
+        const ok = result === true || (result && result.msgCode === 0);
+        check(result, { [`[${createRankingTag}] 排行榜奖金分配应能覆盖成功`]: () => ok });
+
+        if (ok) {
             logger.info(`[${createRankingTag}] 奖金分配成功 - rankType: ${rankType}`);
             return { success: true, message: '奖金分配成功' };
         } else {
@@ -556,7 +579,10 @@ function toggleUserRankState(data, rankType) {
         const closeResult = sendRequest(closePayload, updateStateApi, createRankingTag, false, token, true);
         logger.info(`[${createRankingTag}] 关闭排行榜响应: ${JSON.stringify(closeResult)}`);
 
-        if (closeResult && closeResult.msgCode === 0) {
+        const closeOk = !!(closeResult && closeResult.msgCode === 0);
+        check(closeResult, { [`[${createRankingTag}] 排行榜应能先关闭`]: () => closeOk });
+
+        if (closeOk) {
             logger.info(`[${createRankingTag}] 排行榜关闭成功`);
         } else {
             logger.warn(`[${createRankingTag}] 排行榜关闭失败: ${closeResult?.msg || '未知错误'}`);
@@ -579,7 +605,10 @@ function toggleUserRankState(data, rankType) {
         const openResult = sendRequest(openPayload, updateStateApi, createRankingTag, false, token, true);
         logger.info(`[${createRankingTag}] 开启排行榜响应: ${JSON.stringify(openResult)}`);
 
-        if (openResult && openResult.msgCode === 0) {
+        const openOk = !!(openResult && openResult.msgCode === 0);
+        check(openResult, { [`[${createRankingTag}] 排行榜应能成功开启`]: () => openOk });
+
+        if (openOk) {
             logger.info(`[${createRankingTag}] 排行榜开启成功`);
             return { success: true, message: '排行榜开关切换成功（已开启）' };
         } else {

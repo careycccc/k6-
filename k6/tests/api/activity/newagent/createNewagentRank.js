@@ -1,4 +1,4 @@
-import { sleep } from 'k6';
+import { sleep, check } from 'k6';
 import { logger } from '../../../../libs/utils/logger.js';
 import { sendRequest, sendQueryRequest } from '../../common/request.js';
 import { getErrorMessage } from '../../uploadFile/uploadFactory.js';
@@ -247,6 +247,9 @@ function configureAgentRank(data) {
 
         logger.info(`[${createNewagentRankTag}] 排行榜配置更新响应: ${JSON.stringify(updateResult)}`);
 
+        const rankConfigOk = !!(updateResult === true || (updateResult && updateResult.msgCode === 0));
+        check(updateResult, { [`[${createNewagentRankTag}] 代理排行榜配置应能更新成功`]: () => rankConfigOk });
+
         // 5. 处理响应
         // 处理不同的响应格式
         if (updateResult === true) {
@@ -297,6 +300,9 @@ function configureBonusDistribution(data) {
 
         logger.info(`[${createNewagentRankTag}] 奖金分配配置更新响应: ${JSON.stringify(updateResult)}`);
 
+        const bonusConfigOk = !!(updateResult === true || (updateResult && updateResult.msgCode === 0));
+        check(updateResult, { [`[${createNewagentRankTag}] 奖金分配配置应能更新成功`]: () => bonusConfigOk });
+
         // 处理响应
         if (updateResult === true) {
             logger.info(`[${createNewagentRankTag}] 奖金分配配置更新成功`);
@@ -341,6 +347,9 @@ function toggleAgentRankState(data) {
         const closeResult = sendRequest(closePayload, updateStateApi, createNewagentRankTag, false, token, true);
         logger.info(`[${createNewagentRankTag}] 关闭排行榜响应: ${JSON.stringify(closeResult)}`);
 
+        const closeRankOk = !!(closeResult && closeResult.msgCode === 0);
+        check(closeResult, { [`[${createNewagentRankTag}] 代理排行榜开关应能先关闭`]: () => closeRankOk });
+
         // 检查关闭结果
         if (closeResult && closeResult.msgCode === 0) {
             logger.info(`[${createNewagentRankTag}] 排行榜关闭成功`);
@@ -364,6 +373,9 @@ function toggleAgentRankState(data) {
 
         const openResult = sendRequest(openPayload, updateStateApi, createNewagentRankTag, false, token, true);
         logger.info(`[${createNewagentRankTag}] 开启排行榜响应: ${JSON.stringify(openResult)}`);
+
+        const openRankOk = !!(openResult && openResult.msgCode === 0);
+        check(openResult, { [`[${createNewagentRankTag}] 代理排行榜开关应能成功开启`]: () => openRankOk });
 
         // 检查开启结果
         if (openResult && openResult.msgCode === 0) {

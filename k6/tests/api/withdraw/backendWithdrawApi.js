@@ -11,7 +11,15 @@
  * 很容易误判成"没有待审核订单"而不是路由错误(2026-11-13实测踩坑)。
  */
 
+import { check } from 'k6';
 import { tenantRequest } from '../../../libs/http/tenantRequest.js';
+
+// 2026-12-23 命名/质量改造：本文件是后台提现审核流程的API封装（库函数，非独立脚本），
+// 被 withdraw.test.js/usdtWithdrawLimitVerify.js/concurrentLockWithdraw.test.js 等多个
+// 文件依赖。各底层函数补"HTTP请求应成功"的基础健康检查；"没有待审核订单"/"没有可用
+// 三方通道"这类业务结果判断本身不加check()——这是已知的正常业务态（环境未配置通道、
+// 订单恰好不在待审核状态），不是请求失败。顶层编排函数 runBackendWithdrawApproval
+// 完全不改——它只是依次调用已经补好check()的底层函数，再加一层会对同一件事重复判定。
 
 /**
  * 查询待审核的提现订单
@@ -40,7 +48,9 @@ export function getWithdrawLockPageList(adminToken, userId, withdrawType, minAmo
 
     const response = tenantRequest(api, payload, { token: adminToken, isDesk: false, forceTenant });
 
-    if (!response || response.msgCode !== 0) {
+    const reqOk = response && response.msgCode === 0;
+    check(response, { [`[${tag}] 请求应成功`]: () => reqOk });
+    if (!reqOk) {
         console.error(`[${tag}] 查询提现订单失败:`, response);
         return null;
     }
@@ -80,7 +90,9 @@ export function lockWithdrawOrder(adminToken, userId, orderInfo, forceTenant = f
 
     const response = tenantRequest(api, payload, { token: adminToken, isDesk: false, forceTenant });
 
-    if (!response || response.msgCode !== 0) {
+    const ok = response && response.msgCode === 0;
+    check(response, { [`[${tag}] 锁定订单应成功`]: () => ok });
+    if (!ok) {
         console.error(`[${tag}] 锁定订单失败:`, response);
         return false;
     }
@@ -110,7 +122,9 @@ export function getCanWithdrawChannelByOrder(adminToken, userId, orderInfo, forc
 
     const response = tenantRequest(api, payload, { token: adminToken, isDesk: false, forceTenant });
 
-    if (!response || response.msgCode !== 0) {
+    const reqOk = response && response.msgCode === 0;
+    check(response, { [`[${tag}] 请求应成功`]: () => reqOk });
+    if (!reqOk) {
         console.error(`[${tag}] 获取提现通道失败:`, response);
         return null;
     }
@@ -149,7 +163,9 @@ export function thirdWithdraw(adminToken, userId, orderInfo, channelId, forceTen
 
     const response = tenantRequest(api, payload, { token: adminToken, isDesk: false, forceTenant });
 
-    if (!response || response.msgCode !== 0) {
+    const ok = response && response.msgCode === 0;
+    check(response, { [`[${tag}] 三方提现应成功`]: () => ok });
+    if (!ok) {
         console.error(`[${tag}] 三方提现失败:`, response);
         return false;
     }
@@ -179,7 +195,9 @@ export function confirmWithdrawOrder(adminToken, userId, orderInfo, forceTenant 
 
     const response = tenantRequest(api, payload, { token: adminToken, isDesk: false, forceTenant });
 
-    if (!response || response.msgCode !== 0) {
+    const ok = response && response.msgCode === 0;
+    check(response, { [`[${tag}] 确认出款应成功`]: () => ok });
+    if (!ok) {
         console.error(`[${tag}] 确认出款失败:`, response);
         return false;
     }
@@ -211,7 +229,9 @@ export function cancelWithdrawOrder(adminToken, userId, orderInfo, remark = 'Aut
 
     const response = tenantRequest(api, payload, { token: adminToken, isDesk: false, forceTenant });
 
-    if (!response || response.msgCode !== 0) {
+    const ok = response && response.msgCode === 0;
+    check(response, { [`[${tag}] 取消提现应成功`]: () => ok });
+    if (!ok) {
         console.error(`[${tag}] 取消提现失败:`, response);
         return false;
     }
@@ -250,11 +270,14 @@ export function artificialConfirmWithdrawOrder(adminToken, userId, orderInfo, re
     // 上报会让runBackendWithdrawApproval的调用方以为提现没出款，但实际钱已经到账了
     // (2026-11-13实测：多次复现，每次ThirdWithdraw报错后紧跟着就是msgCode=8)。
     if (response && response.msgCode === 8) {
+        check(response, { [`[${tag}] 人工确认出款应成功(或订单已处理)`]: () => true });
         console.log(`[${tag}] ℹ️ 订单已处理(视为成功，三方提现那一步实际已完成出款): ${orderInfo.orderNo}`);
         return true;
     }
 
-    if (!response || response.msgCode !== 0) {
+    const ok = response && response.msgCode === 0;
+    check(response, { [`[${tag}] 人工确认出款应成功(或订单已处理)`]: () => ok });
+    if (!ok) {
         console.error(`[${tag}] 人工确认出款失败:`, response);
         return false;
     }

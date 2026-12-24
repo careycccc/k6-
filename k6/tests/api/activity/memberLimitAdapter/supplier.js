@@ -1,3 +1,4 @@
+import { check } from 'k6';
 import { logger } from '../../../../libs/utils/logger.js';
 import * as api from './api.js';
 import { phoneRegister } from '../../login/register.test.js';
@@ -18,7 +19,10 @@ export function createNewCleanUser(adminToken) {
     
     logger.info(`[${TAG}] 正在注册全新测试账号: ${phone}`);
     const regRes = phoneRegister(phone, adminData);
-    if (regRes && regRes.code === 0 && regRes.data?.userId) {
+    const ok = !!(regRes && regRes.code === 0 && regRes.data?.userId);
+    check(regRes, { [`[${TAG}] 寻号用的全新测试账号应能注册成功`]: () => ok });
+
+    if (ok) {
         return { userId: regRes.data.userId, isNew: true };
     }
     logger.error(`[${TAG}] 注册全新测试账号失败`);

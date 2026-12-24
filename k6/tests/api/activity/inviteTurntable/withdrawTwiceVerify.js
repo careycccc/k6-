@@ -15,7 +15,7 @@
  * 可选 -e：SUBS(默认3) SUB_RECHARGE(默认1000) GAP(两次提现间隔秒,默认3)
  */
 
-import { sleep } from 'k6';
+import { sleep, check } from 'k6';
 import { tenantAdminLogin } from '../../../../libs/http/tenantRequest.js';
 import { getEnvByTenantId, ENV_CONFIG } from '../../../../config/envconfig.js';
 import { sendRequest } from '../../common/request.js';
@@ -198,6 +198,7 @@ export default function (data) {
     // 9) 结论
     const d1 = after1.count - before.count;
     const d2 = after2.count - after1.count;
+    check({ d2 }, { [`[${TAG}] 相同payload重放提现不应产生新订单(无重复提现漏洞)`]: () => d2 === 0 });
     W(`—— 结论 ——`);
     W(`第一次提现 ${d1 >= 1 ? '产生了订单 ✅' : '未产生订单 ⚠️(第一次就没提成功，需先调参数造出可提金额)'}（增量=${d1}）`);
     if (d2 > 0) {

@@ -15,7 +15,7 @@
  * 可选 -e：ROUNDS(轮数,默认2) SUBS(每轮下级数,默认3) SUB_RECHARGE(默认1000) GAP(每轮两次提现间隔秒,默认3)
  */
 
-import { sleep } from 'k6';
+import { sleep, check } from 'k6';
 import { tenantAdminLogin } from '../../../../libs/http/tenantRequest.js';
 import { getEnvByTenantId, ENV_CONFIG } from '../../../../config/envconfig.js';
 import { sendRequest } from '../../common/request.js';
@@ -197,6 +197,7 @@ export default function (data) {
 
         // 8) 本轮结论
         const d2 = after2 - after1;
+        check({ d2 }, { [`[${TAG}] 相同payload重放提现不应产生新订单(无重复提现漏洞)`]: () => d2 === 0 });
         if (d2 > 0) { W(`第${round}轮 🔴 第2次(相同payload)又产生 ${d2} 个订单 → 疑似重复提现`); roundBugs++; }
         else { W(`第${round}轮 ✅ 第2次未产生新订单(防重正常) msg=${w2.msg || '-'}`); }
 

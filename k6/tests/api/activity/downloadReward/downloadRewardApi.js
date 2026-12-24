@@ -144,6 +144,32 @@ export function loginAsDownloadRewardClient(userName, clientType, overrides = {}
 }
 
 /**
+ * 内部helper：拉取下载奖励领取记录全量列表，统一做解析异常/空data兜底。
+ * resp.body 非法JSON，或 data/data.list 缺失(后台查询接口高并发时偶发软
+ * 降级返空，详见 memory [[k6-query-no-http-batch]])时都返回空数组，不抛异常，
+ * 避免调用方(downloadRewardVerify.js里30多处调用点)在验证流程跑到一半时
+ * 因为一次查询异常直接整体崩溃。
+ * @param {string} adminToken
+ * @returns {Array}
+ */
+function fetchRewardRecordList(adminToken) {
+    httpClient.setAuthToken(adminToken);
+    const timeData = getTimeRandom();
+    const resp = httpClient.post('/api/DownloadPage/GetRewardRecordPageList', {
+        pageNo: 1, pageSize: 200,
+        random: timeData.random, language: timeData.language, signature: '', timestamp: timeData.timestamp
+    }, { forceTenant: true }, false);
+    let body;
+    try {
+        body = JSON.parse(resp.body);
+    } catch (e) {
+        console.error(`[DownloadRewardApi] GetRewardRecordPageList 响应解析失败: ${e.message} body=${String(resp.body).slice(0, 200)}`);
+        return [];
+    }
+    return (body.data && body.data.list) || [];
+}
+
+/**
  * 查询某个会员的下载奖励领取记录(没有就返回undefined，调用方按"被拦截/无
  * 记录"处理——限流超额后台是静默拦截、不生成任何记录，不是生成一条带remark
  * 的拒绝记录，这是2026-11-11实测确认的行为)。
@@ -151,14 +177,7 @@ export function loginAsDownloadRewardClient(userName, clientType, overrides = {}
  * @param {number} userId
  */
 export function getDownloadRewardRecordByUserId(adminToken, userId) {
-    httpClient.setAuthToken(adminToken);
-    const timeData = getTimeRandom();
-    const resp = httpClient.post('/api/DownloadPage/GetRewardRecordPageList', {
-        pageNo: 1, pageSize: 200,
-        random: timeData.random, language: timeData.language, signature: '', timestamp: timeData.timestamp
-    }, { forceTenant: true }, false);
-    const list = JSON.parse(resp.body).data.list;
-    return list.find(r => r.userId === userId);
+    return fetchRewardRecordList(adminToken).find(r => r.userId === userId);
 }
 
 /**
@@ -169,14 +188,7 @@ export function getDownloadRewardRecordByUserId(adminToken, userId) {
  * @returns {Array} 可能是空数组
  */
 export function getAllDownloadRewardRecordsByUserId(adminToken, userId) {
-    httpClient.setAuthToken(adminToken);
-    const timeData = getTimeRandom();
-    const resp = httpClient.post('/api/DownloadPage/GetRewardRecordPageList', {
-        pageNo: 1, pageSize: 200,
-        random: timeData.random, language: timeData.language, signature: '', timestamp: timeData.timestamp
-    }, { forceTenant: true }, false);
-    const list = JSON.parse(resp.body).data.list;
-    return list.filter(r => r.userId === userId);
+    return fetchRewardRecordList(adminToken).filter(r => r.userId === userId);
 }
 
 /**

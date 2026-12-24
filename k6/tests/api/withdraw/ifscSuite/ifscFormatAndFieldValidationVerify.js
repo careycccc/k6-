@@ -25,10 +25,17 @@
  *
  * 运行方式：
  *   k6p -e TENANT_ID=3004 ifscFormatAndFieldValidationVerify.js
+ *
+ * 命名规约/断言覆盖说明（2026-12-23）：对照组/C02a/C02b/C03/C04/D02a 这6条有明确
+ * 预设期望值（如实"应被拒绝"/"应绑定成功"），补了 reportTestCase() 结构化记录；
+ * C05/C06/C07/D01a/D01b/D02b/D05 这7条是"如实记录现象，不预设对错"的探索性用例
+ * （注释里都写明了原因，如C07底层封装对空字符串会自动兜底生成随机IFSC，没法真正
+ * 测"传空值"），不接入 reportTestCase()，保持现状的 rec() 记录即可。
  */
 import { sleep, check } from 'k6';
 import { addFrontBankCardRaw } from '../addWalletApi.js';
 import { randomDigits } from '../../../../libs/common/random.js';
+import { reportTestCase } from '../../../../libs/testcaseMarker.js';
 import { NEUTRAL_BANK_CODE, setupAdminAndEnv, registerFreshMember, createResultRecorder } from './lib/ifscCommon.js';
 
 export const options = { vus: 1, iterations: 1 };
@@ -50,30 +57,80 @@ export default function (data) {
     if (!memberBaseline) { console.error(`[${TAG}] 对照组账号注册失败，中止`); return; }
     const baselineCard = randomDigits(18, true);
     const r_baseline = addFrontBankCardRaw(memberBaseline.token, NEUTRAL_BANK_CODE, '', baselineCard, VALID_NEUTRAL_IFSC);
-    rec('对照组', check(null, { '对照组：合法格式应绑定成功': () => r_baseline.ok === true }), `IFSC="${VALID_NEUTRAL_IFSC}" → ${JSON.stringify(r_baseline)}`, memberBaseline.phone);
+    const passBaseline = check(null, { '对照组：合法格式应绑定成功': () => r_baseline.ok === true });
+    const baselineDetail = `IFSC="${VALID_NEUTRAL_IFSC}" → ${JSON.stringify(r_baseline)}`;
+    rec('对照组', passBaseline, baselineDetail, memberBaseline.phone);
+    reportTestCase({
+        caseName: 'IFSC格式校验-对照组',
+        scenario: '提交合法格式(前缀确定无命中)的IFSC绑卡',
+        expected: '应绑定成功',
+        actual: baselineDetail,
+        memberId: memberBaseline.phone,
+        passed: passBaseline
+    });
     sleep(2);
 
     // ---------- C02 长度不足/超长 ----------
     const memberC02a = registerFreshMember(adminData, TAG);
     const r_tooShort = memberC02a ? addFrontBankCardRaw(memberC02a.token, NEUTRAL_BANK_CODE, '', randomDigits(18, true), 'IIII012345') : null; // 10位
-    rec('C02a', check(null, { 'C02a IFSC10位(不足)应被拒绝': () => !r_tooShort || r_tooShort.ok === false }), `10位IFSC → ${JSON.stringify(r_tooShort)}`, memberC02a && memberC02a.phone);
+    const passC02a = check(null, { 'C02a IFSC10位(不足)应被拒绝': () => !r_tooShort || r_tooShort.ok === false });
+    const c02aDetail = `10位IFSC → ${JSON.stringify(r_tooShort)}`;
+    rec('C02a', passC02a, c02aDetail, memberC02a && memberC02a.phone);
+    reportTestCase({
+        caseName: 'IFSC格式校验-C02a',
+        scenario: '提交10位IFSC(长度不足11位)',
+        expected: '应被拒绝绑定',
+        actual: c02aDetail,
+        memberId: memberC02a && memberC02a.phone,
+        passed: passC02a
+    });
     sleep(2);
 
     const memberC02b = registerFreshMember(adminData, TAG);
     const r_tooLong = memberC02b ? addFrontBankCardRaw(memberC02b.token, NEUTRAL_BANK_CODE, '', randomDigits(18, true), 'IIII0ABCDEFG') : null; // 12位
-    rec('C02b', check(null, { 'C02b IFSC12位(超长)应被拒绝': () => !r_tooLong || r_tooLong.ok === false }), `12位IFSC → ${JSON.stringify(r_tooLong)}`, memberC02b && memberC02b.phone);
+    const passC02b = check(null, { 'C02b IFSC12位(超长)应被拒绝': () => !r_tooLong || r_tooLong.ok === false });
+    const c02bDetail = `12位IFSC → ${JSON.stringify(r_tooLong)}`;
+    rec('C02b', passC02b, c02bDetail, memberC02b && memberC02b.phone);
+    reportTestCase({
+        caseName: 'IFSC格式校验-C02b',
+        scenario: '提交12位IFSC(长度超长)',
+        expected: '应被拒绝绑定',
+        actual: c02bDetail,
+        memberId: memberC02b && memberC02b.phone,
+        passed: passC02b
+    });
     sleep(2);
 
     // ---------- C03 第5位不是固定"0" ----------
     const memberC03 = registerFreshMember(adminData, TAG);
     const r_badFifth = memberC03 ? addFrontBankCardRaw(memberC03.token, NEUTRAL_BANK_CODE, '', randomDigits(18, true), 'IIII1ABCDEF') : null;
-    rec('C03', check(null, { 'C03 第5位非0应被拒绝': () => !r_badFifth || r_badFifth.ok === false }), `第5位="1" → ${JSON.stringify(r_badFifth)}`, memberC03 && memberC03.phone);
+    const passC03 = check(null, { 'C03 第5位非0应被拒绝': () => !r_badFifth || r_badFifth.ok === false });
+    const c03Detail = `第5位="1" → ${JSON.stringify(r_badFifth)}`;
+    rec('C03', passC03, c03Detail, memberC03 && memberC03.phone);
+    reportTestCase({
+        caseName: 'IFSC格式校验-C03',
+        scenario: '提交IFSC第5位不是固定的"0"',
+        expected: '应被拒绝绑定',
+        actual: c03Detail,
+        memberId: memberC03 && memberC03.phone,
+        passed: passC03
+    });
     sleep(2);
 
     // ---------- C04 前4位含数字/特殊符号 ----------
     const memberC04 = registerFreshMember(adminData, TAG);
     const r_badPrefix = memberC04 ? addFrontBankCardRaw(memberC04.token, NEUTRAL_BANK_CODE, '', randomDigits(18, true), 'II1I0ABCDEF') : null;
-    rec('C04', check(null, { 'C04 前4位含数字应被拒绝': () => !r_badPrefix || r_badPrefix.ok === false }), `前4位="II1I" → ${JSON.stringify(r_badPrefix)}`, memberC04 && memberC04.phone);
+    const passC04 = check(null, { 'C04 前4位含数字应被拒绝': () => !r_badPrefix || r_badPrefix.ok === false });
+    const c04Detail = `前4位="II1I" → ${JSON.stringify(r_badPrefix)}`;
+    rec('C04', passC04, c04Detail, memberC04 && memberC04.phone);
+    reportTestCase({
+        caseName: 'IFSC格式校验-C04',
+        scenario: '提交IFSC前4位含数字(不是纯字母)',
+        expected: '应被拒绝绑定',
+        actual: c04Detail,
+        memberId: memberC04 && memberC04.phone,
+        passed: passC04
+    });
     sleep(2);
 
     // ---------- C05 小写IFSC ----------
@@ -112,7 +169,17 @@ export default function (data) {
     // ---------- D02 accountNo ----------
     const memberD02a = registerFreshMember(adminData, TAG);
     const r_shortAcc = memberD02a ? addFrontBankCardRaw(memberD02a.token, NEUTRAL_BANK_CODE, '', '123', VALID_NEUTRAL_IFSC) : null;
-    rec('D02a', check(null, { 'D02a accountNo过短(3位)应被拒绝': () => !r_shortAcc || r_shortAcc.ok === false }), `accountNo="123" → ${JSON.stringify(r_shortAcc)}`, memberD02a && memberD02a.phone);
+    const passD02a = check(null, { 'D02a accountNo过短(3位)应被拒绝': () => !r_shortAcc || r_shortAcc.ok === false });
+    const d02aDetail = `accountNo="123" → ${JSON.stringify(r_shortAcc)}`;
+    rec('D02a', passD02a, d02aDetail, memberD02a && memberD02a.phone);
+    reportTestCase({
+        caseName: 'IFSC格式校验-D02a',
+        scenario: '提交accountNo过短(3位)',
+        expected: '应被拒绝绑定',
+        actual: d02aDetail,
+        memberId: memberD02a && memberD02a.phone,
+        passed: passD02a
+    });
     sleep(2);
 
     const memberD02b = registerFreshMember(adminData, TAG);

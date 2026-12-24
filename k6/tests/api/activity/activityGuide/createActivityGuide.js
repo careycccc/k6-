@@ -1,6 +1,18 @@
 import { logger } from '../../../../libs/utils/logger.js';
 import { sendQueryRequest, sendRequest } from '../../common/request.js';
-import { sleep } from 'k6'
+import { check, sleep } from 'k6'
+
+/**
+ * ⚠️⚠️⚠️ 高风险警告（2026-12-23质量改造批次补充，非新增风险——这是已知事实首次
+ * 写进代码注释）：
+ * 本脚本的 /api/ActivityGuide/UpdateGuideConfig、/UpdateGuideConfigState 都是
+ * "先查出已有的'充值视频观看'引导活动记录id，再覆盖字段"模式，不是新建。
+ * 运行会直接覆盖该租户已有的引导活动配置（description/videoUrl/rewardAmount等
+ * 展示给会员的字段），没有任何备份机制，覆盖后无法回滚（和 systemActive 批次
+ * 的 createSystemActive.js 同类风险，见那边的注释）。
+ * 因为是覆盖已有记录，绝不能对 description/name/videoUrl 等字段加测试数据标记
+ * （见 libs/testDataMarker.js 顶部注释第2类场景）。
+ */
 
 export const createActivityGuideTag = 'createActivityGuide';
 
@@ -49,8 +61,11 @@ export function createActivityGuide(data) {
         };
 
         const result = sendRequest(payload, api, createActivityGuideTag, false, token, true);
+        const ok = !!result;
+        // 覆盖式写操作(查现有id再覆盖字段)，预期应该成功，补基础健康检查
+        check(result, { [`[${createActivityGuideTag}] 更新引导活动配置应成功(覆盖式写操作)`]: () => ok });
 
-        if (result) {
+        if (ok) {
             logger.info(`[${createActivityGuideTag}] 引导活动更新成功`);
             sleep(1);
             // 启用引导活动
@@ -95,8 +110,14 @@ export function queryActivityGuide(data) {
     try {
         const result = sendQueryRequest(payload, api, createActivityGuideTag, false, token, true);
 
+        // 这个脚本的唯一目的就是找到"充值视频观看"这条固定记录再覆盖，不存在
+        // "查不到是正常业务态"的语境(不同于userIdHelper那种查不到账号的正常边界
+        // 情况)，"列表为空"和"列表有数据但没有目标记录"都是同一件事(没查到预期
+        // 配置)的两种表现，统一用一个check名字，让成功/失败分支共享同一条check
+        // 才能让k6正确统计通过率(只在某个分支单独加check会让pass rate失真)
         if (!result || !result.list || result.list.length === 0) {
             logger.error(`[${createActivityGuideTag}] 查询引导活动列表为空`);
+            check(null, { [`[${createActivityGuideTag}] 应能查到"充值视频观看"引导活动`]: () => false });
             return {
                 success: false,
                 tag: createActivityGuideTag,
@@ -108,6 +129,7 @@ export function queryActivityGuide(data) {
         const targetActivity = result.list.find(item =>
             item.name === "充值视频观看" || item.guideActivityTypeName === "视频观看"
         );
+        check(targetActivity || null, { [`[${createActivityGuideTag}] 应能查到"充值视频观看"引导活动`]: () => !!targetActivity });
 
         if (targetActivity) {
             logger.info(`[${createActivityGuideTag}] 找到引导活动，ID: ${targetActivity.id}`);
@@ -148,11 +170,16 @@ export function enableActivityGuide(data, id) {
         "state": 1,
     }
     const result = sendRequest(payload, api, createActivityGuideTag, false, token, true);
-    if (!result) {
+    const ok = !!result;
+    // 同样是覆盖式写操作(UpdateGuideConfigState)，预期应该成功，补基础健康检查
+    check(result, { [`[${createActivityGuideTag}] 启用引导活动应成功(覆盖式写操作)`]: () => ok });
+    if (!ok) {
+        // 注：原代码这里是 `${result.msg}`，result已经是falsy(undefined/null)时
+        // 访问.msg会再抛一次TypeError，顺手修正为不依赖result本身的固定文案
         return {
             success: false,
             tag: createActivityGuideTag,
-            message: `启用引导活动失败: ${result.msg}`
+            message: '启用引导活动失败'
         };
     }
     return {

@@ -10,7 +10,7 @@
  *   signAndPost(payload, endpoint, isDesk, adminToken, tag)
  */
 
-import { sleep } from 'k6';
+import { check, sleep } from 'k6';
 import { httpClient } from '../../../../../libs/http/client.js';
 import { SignatureUtil } from '../../../../../libs/utils/signature.js';
 import { getTimeRandom } from '../../../../utils/utils.js';
@@ -36,6 +36,12 @@ const ARRAY_FIELDS = ['formFields'];
  *   true，否则集团模式下会被自动路由去集团域名，token/域名错配报 "Account type does not
  *   match the admin site"（2026-11-07 实测踩坑，见 libs/http/groupRouting.js 顶部注释）
  * @returns {object|null}     - 解析后的响应体，失败返回 null
+ *
+ * 2026-12-23 命名/质量改造：本函数是全套件最底层的通用POST封装，被几乎所有handler/
+ * verify文件调用，调用语境里业务上"预期成功"和"预期被拒绝"（如防重复提交验证故意要
+ * 看第二次提交被拒）都存在，所以只补"请求本身应有可解析的响应"这层基础健康检查
+ * （result !== null），不对业务code/msgCode是否为0下判断——那属于调用方自己的业务
+ * 期望，不该在这个通用底层函数里预设。
  */
 export function signAndPost(payload, endpoint, isDesk, adminToken, tag, monOpts = {}, forceTenant = false) {
     // 1. 分离数组字段
@@ -80,6 +86,7 @@ export function signAndPost(payload, endpoint, isDesk, adminToken, tag, monOpts 
         result = _post(signedData, endpoint, isDesk, tag, monOpts, forceTenant);
     }
 
+    check(result, { [`[${tag}] ${endpoint} 应有可解析的响应`]: () => result !== null });
     return result;
 }
 

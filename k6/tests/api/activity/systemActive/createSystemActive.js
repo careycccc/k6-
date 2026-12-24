@@ -4,7 +4,24 @@ import { systemJumpType } from '../../common/type.js';
 import { uploadFile } from '../../uploadFile/uploadSystemActive.js';
 import { AdminLogin } from '../../login/adminlogin.test.js';
 import { getActiveLangs } from '../../../../config/languageConfig.js';
-import { sleep } from 'k6';
+import { check, sleep } from 'k6';
+
+/**
+ * ⚠️⚠️⚠️ 高风险警告（2026-12-23质量改造批次补充，非新增风险——这是已知事实首次
+ * 写进代码注释）：
+ * 本脚本的 updateSystemActivity() 调用 /api/ActivityInformation/Update、
+ * enableSystemActive() 调用 /api/ActivityInformation/UpdateState，都是"先查出
+ * 已有记录的 id，再覆盖字段"模式，不是新建。只有找不到对应 pageType 记录时才会
+ * 走 addSystemActivity() 的 /Add 新建分支。
+ * 这意味着：只要当前租户后台已经配置过系统活动（绝大多数测试/生产环境都有），
+ * 运行本脚本会直接覆盖这些已有记录的 imgUrl/title/sort 等字段，没有任何备份机制，
+ * 覆盖后无法回滚。历史上曾因此类"集团优先/请求级降级"改造相关的联动操作，误覆盖
+ * 过约 54 条生产记录且至今未能恢复（见 memory
+ * group-priority-per-request-fallback-progress）。
+ * 运行前务必确认：(1) 当前 TENANT_ID 指向的确实是可以接受被覆盖的测试环境；
+ * (2) 不要在没有必要的情况下反复/批量跑这个脚本——每跑一次就是一次真实覆盖，
+ * 不是幂等的"检查性"操作。
+ */
 
 export const createSystemActiveTag = 'createSystemActive';
 
@@ -321,7 +338,11 @@ function updateSystemActivity(data, activityId, imgUrl, jumpTypeItem, sortIndex)
 
     try {
         const result = sendRequest(payload, api, createSystemActiveTag, false, token, true);
-        return !!result;
+        const ok = !!result;
+        // 这是覆盖式写操作(查现有id再覆盖字段)，所有调用场景都预期应该成功，
+        // 没有"预期失败"的语境，补基础健康检查，避免失败只停留在日志文字里
+        check(result, { [`[${createSystemActiveTag}] 更新系统活动应成功(覆盖式写操作)`]: () => ok });
+        return ok;
     } catch (error) {
         const errorMsg = getErrorMessage(error);
         logger.error(`[${createSystemActiveTag}] 更新系统活动请求异常: ${errorMsg}`);
@@ -364,7 +385,9 @@ function addSystemActivity(data, imgUrl, jumpTypeItem, sortIndex) {
 
     try {
         const result = sendRequest(payload, api, createSystemActiveTag, false, token, true);
-        return !!result;
+        const ok = !!result;
+        check(result, { [`[${createSystemActiveTag}] 新增系统活动应成功`]: () => ok });
+        return ok;
     } catch (error) {
         const errorMsg = getErrorMessage(error);
         logger.error(`[${createSystemActiveTag}] 新增系统活动请求异常: ${errorMsg}`);
@@ -429,7 +452,11 @@ function enableSystemActive(data, id, state, sysLanguage) {
 
     try {
         const result = sendRequest(payload, api, createSystemActiveTag, false, token, true);
-        return !!result;
+        const ok = !!result;
+        // 这一步同样是覆盖式写操作(UpdateState)，且紧跟在createSystemActive主流程
+        // 末尾统一执行，预期应该全部成功，补基础健康检查
+        check(result, { [`[${createSystemActiveTag}] 启用系统活动应成功(覆盖式写操作)`]: () => ok });
+        return ok;
     } catch (error) {
         const errorMsg = getErrorMessage(error);
         logger.error(`[${createSystemActiveTag}] 启用系统活动请求异常: ${errorMsg}`);

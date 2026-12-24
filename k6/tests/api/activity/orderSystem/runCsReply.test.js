@@ -391,7 +391,9 @@ export default function (data) {
             adminToken
         );
 
-        if (!lockRes || lockRes.msgCode !== 0) {
+        const lockOk = !!(lockRes && lockRes.msgCode === 0);
+        check(lockRes, { [`[${TAG}] 工单应能锁定成功`]: () => lockOk });
+        if (!lockOk) {
             logger.error(`[${TAG}] 工单锁定失败，跳过此工单: ${JSON.stringify(lockRes)}`);
             sleep(1);
             continue;
@@ -428,7 +430,9 @@ export default function (data) {
             logger.info(`[${TAG}] 客服提交回复 #${ri}，remark: ${remark}, 附件: ${attachmentName || '无'}`);
             const submitRes = adminSubmitReply(adminToken, workOrderId, remark, env, attachmentName, attachmentPath);
 
-            if (submitRes && (submitRes.code === 0 || submitRes.msgCode === 0)) {
+            const adminSubmitOk = !!(submitRes && (submitRes.code === 0 || submitRes.msgCode === 0));
+            check(submitRes, { [`[${TAG}] 客服回复应能提交成功`]: () => adminSubmitOk });
+            if (adminSubmitOk) {
                 logger.info(`[${TAG}] ✅ 客服回复 #${ri} 成功`);
             } else {
                 logger.error(`[${TAG}] ❌ 客服回复 #${ri} 失败: ${JSON.stringify(submitRes)}`);
@@ -503,7 +507,9 @@ export default function (data) {
                     attachmentPath
                 );
 
-                if (memberSubmitRes && (memberSubmitRes.code === 0 || memberSubmitRes.msgCode === 0)) {
+                const memberSubmitOk = !!(memberSubmitRes && (memberSubmitRes.code === 0 || memberSubmitRes.msgCode === 0));
+                check(memberSubmitRes, { [`[${TAG}] 会员回复应能提交成功`]: () => memberSubmitOk });
+                if (memberSubmitOk) {
                     logger.info(`[${TAG}] ✅ 会员回复 #${mi} 成功`);
                 } else {
                     logger.error(`[${TAG}] ❌ 会员回复 #${mi} 失败: ${JSON.stringify(memberSubmitRes)}`);

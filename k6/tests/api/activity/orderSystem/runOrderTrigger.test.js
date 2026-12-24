@@ -1,4 +1,4 @@
-import { sleep } from 'k6';
+import { sleep, check } from 'k6';
 import { orderSystemConfig } from './oderyconfig.js';
 import { AdminLogin } from '../../login/adminlogin.test.js';
 import { sendRequest, sendQueryRequest } from '../../common/request.js';
@@ -391,7 +391,9 @@ export function setup() {
                 createRes = sendRequest(createPayload, '/api/TenantForm/Create', TAG, false, adminToken, true);
             }
 
-            if (createRes && createRes.code === 0) {
+            const createOk = !!(createRes && createRes.code === 0);
+            check(createRes, { [`[${TAG}] 环境巡检：工单表单应能自动新建成功`]: () => createOk });
+            if (createOk) {
                 logger.info(`[${TAG}] ✅ 自动新建并开启成功: ${config.name}`);
             } else {
                 logger.error(`[${TAG}] ❌ 自动新建失败: ${config.name}`);
@@ -413,7 +415,9 @@ export function setup() {
                 switchRes = sendRequest(switchPayload, '/api/TenantForm/SwitchState', TAG, false, adminToken, true);
             }
 
-            if (switchRes && switchRes.code === 0) {
+            const switchOk = !!(switchRes && switchRes.code === 0);
+            check(switchRes, { [`[${TAG}] 环境巡检：工单表单应能开启成功`]: () => switchOk });
+            if (switchOk) {
                 logger.info(`[${TAG}] ✅ 活动 "${config.name}" 开启成功`);
             } else {
                 logger.error(`[${TAG}] ❌ 活动 "${config.name}" 开启失败`);
@@ -573,7 +577,9 @@ export default function (data) {
             } catch (e) {}
         }
 
-        if (submitRes && submitRes.code === 0) {
+        const submitOk = !!(submitRes && submitRes.code === 0);
+        check(submitRes, { [`[${TAG}] 工单应能成功触发`]: () => submitOk });
+        if (submitOk) {
             logger.info(`[${TAG}] ✅ 工单 [${displayName}] 成功触发！`);
         } else {
             logger.error(`[${TAG}] ❌ 工单 [${displayName}] 触发失败: ${JSON.stringify(submitRes)}`);

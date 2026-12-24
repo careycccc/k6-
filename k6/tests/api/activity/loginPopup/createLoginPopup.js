@@ -1,8 +1,9 @@
-import { sleep } from 'k6';
+import { check, sleep } from 'k6';
 import { logger } from '../../../../libs/utils/logger.js';
 import { sendRequest, sendQueryRequest } from '../../common/request.js';
 import { createImageUploader, handleImageUpload, getErrorMessage } from '../../uploadFile/uploadFactory.js';
 import { getActiveLangs } from '../../../../config/languageConfig.js';
+import { markTitle } from '../../../../libs/testDataMarker.js';
 
 export const createLoginPopupTag = 'createLoginPopup';
 
@@ -138,9 +139,12 @@ function createPopups(data) {
             const imagePath = imageResult.imagePath;
 
             // 构建payload，使用当前语言
+            // title会展示给登录前的真实会员看，是【新建+有用户可见文本字段】场景，
+            // 按计划用markTitle()加出厂标记，便于清理/核对时精确识别；content是富
+            // 文本HTML，不套markTitle()避免破坏HTML结构，只标记title这一个字段
             const payload = {
                 type: 2,
-                title: `${config.title} (${lang})`,
+                title: markTitle(`${config.title} (${lang})`),
                 content: config.content,
                 sort: config.sort,
                 imageUrl: imagePath,
@@ -149,8 +153,10 @@ function createPopups(data) {
 
             try {
                 const result = sendRequest(payload, api, createLoginPopupTag, false, token, true);
+                const ok = !!(result && result.msgCode === 0);
+                check(result, { [`[${createLoginPopupTag}] 创建弹窗应成功`]: () => ok });
 
-                if (result && result.msgCode === 0) {
+                if (ok) {
                     logger.info(`[${createLoginPopupTag}] 创建弹窗成功: ${config.title} (${lang})`);
                     successCount++;
                     // 缓存图片路径
@@ -255,8 +261,10 @@ function startPopups(data, ids) {
 
         try {
             const result = sendRequest(payload, api, createLoginPopupTag, false, token, true);
+            const ok = !!(result && result.msgCode === 0);
+            check(result, { [`[${createLoginPopupTag}] 启动弹窗应成功`]: () => ok });
 
-            if (result && result.msgCode === 0) {
+            if (ok) {
                 logger.info(`[${createLoginPopupTag}] 启动弹窗成功 ID: ${id}`);
                 successCount++;
                 sleep(0.5);

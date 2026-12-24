@@ -1,8 +1,15 @@
 import { logger } from '../../../../libs/utils/logger.js';
 import { sendRequest, sendQueryRequest } from '../../common/request.js';
 import { getErrorMessage } from '../../uploadFile/uploadFactory.js';
-import { sleep } from 'k6';
+import { check, sleep } from 'k6';
 
+/**
+ * ⚠️⚠️⚠️ 风险提示：此文件涉及覆盖生产已有配置，不是单纯新建 ⚠️⚠️⚠️
+ * - queryCardConfigs 先查出系统已有的周卡/月卡配置id（/api/CardPlan/GetConfigs）；
+ * - createCard 调用 /api/CardPlan/Update，用查出来的已有 id 覆盖字段；
+ * - enableCard 调用 /api/CardPlan/UpdateState（先关后开）覆盖已有配置的开关状态。
+ * 本文件无自由文本字段，不适用测试数据出厂标记（无 title/name 可加前缀）。
+ */
 export const createWeekCardTag = 'createWeekCard';
 
 /**
@@ -176,6 +183,7 @@ function queryCardConfigs(data) {
 
         if (!result) {
             logger.error(`[${tag}] 查询配置失败: 响应为空`);
+            check(null, { [`[${createWeekCardTag}] 应能查到周卡月卡配置`]: () => false });
             return {
                 success: false,
                 message: '查询配置失败: 响应为空'
@@ -189,6 +197,7 @@ function queryCardConfigs(data) {
         if (result.msgCode !== undefined) {
             if (result.msgCode !== 0) {
                 logger.error(`[${tag}] 查询配置失败: ${result.msg}`);
+                check(null, { [`[${createWeekCardTag}] 应能查到周卡月卡配置`]: () => false });
                 return {
                     success: false,
                     message: `查询配置失败: ${result.msg || '未知错误'}`
@@ -205,6 +214,7 @@ function queryCardConfigs(data) {
         // 检查是否有数据
         if (!configData || !Array.isArray(configData) || configData.length === 0) {
             logger.error(`[${tag}] 配置数据为空，无法继续操作`);
+            check(null, { [`[${createWeekCardTag}] 应能查到周卡月卡配置`]: () => false });
             return {
                 success: false,
                 message: '配置数据为空，系统未生成周卡月卡配置'
@@ -229,6 +239,7 @@ function queryCardConfigs(data) {
             logger.warn(`[${tag}] ⚠️ 系统只生成了周卡配置，未生成月卡配置`);
         }
 
+        check(null, { [`[${createWeekCardTag}] 应能查到周卡月卡配置`]: () => true });
         return {
             success: true,
             weekCardId: weekCardId,
@@ -289,6 +300,7 @@ function createCard(data, cardId, cardType, cardName) {
 
         // 检查返回结果
         const isSuccess = result === true || (result && result.msgCode === 0);
+        check(result, { [`[${createWeekCardTag}] 周卡/月卡应能成功创建(覆盖式写操作)`]: () => isSuccess });
 
         if (isSuccess) {
             logger.info(`[${tag}] ${cardName === 'weekCard' ? '周卡' : '月卡'}创建成功`);
@@ -342,6 +354,7 @@ function enableCard(data, cardId, cardType) {
         logger.info(`[${tag}] 关闭响应: ${JSON.stringify(closeResult)}`);
 
         const closeSuccess = closeResult === true || (closeResult && closeResult.msgCode === 0);
+        check(closeResult, { [`[${createWeekCardTag}] 周卡/月卡应能先关闭(覆盖式写操作)`]: () => closeSuccess });
 
         if (!closeSuccess) {
             logger.error(`[${tag}] 关闭${cardName}失败: ${closeResult?.msg || '未知错误'}`);
@@ -368,6 +381,7 @@ function enableCard(data, cardId, cardType) {
         //logger.info(`[${tag}] 开启响应: ${JSON.stringify(openResult)}`);
 
         const openSuccess = openResult === true || (openResult && openResult.msgCode === 0);
+        check(openResult, { [`[${createWeekCardTag}] 周卡/月卡应能成功开启(覆盖式写操作)`]: () => openSuccess });
 
         if (!openSuccess) {
             logger.error(`[${tag}] 开启${cardName}失败: ${openResult?.msg || '未知错误'}`);

@@ -6,7 +6,7 @@
  * 新增类型时在此处添加对应的 queryId 即可。
  */
 
-import { sleep } from 'k6';
+import { check, sleep } from 'k6';
 import { orderSystemConfig } from '../../orderSystem/oderyconfig.js';
 import { sendRequest, sendQueryRequest } from '../../../common/request.js';
 import { signAndPost } from './submitHelper.js';
@@ -229,4 +229,8 @@ export function triggerAllForAccount(adminToken, tenantId, account, userId, forc
         `[${TAG}] 账号 ${account} 未登录触发完成 ` +
         `成功=${successCount} 跳过=${skipCount} 失败=${failCount}`
     );
+
+    // 跳过（表单未开启/同类型工单进行中）是允许的正常业务态，不计入判定；
+    // 真正的提交失败（网络异常/签名错误/后台报错）不该被静默吞掉
+    check(null, { [`[${TAG}] 触发工单无意外失败`]: () => failCount === 0 });
 }

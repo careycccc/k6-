@@ -22,6 +22,9 @@
  * 运行方式：
  *   k6p -e TENANT_ID=3101 bindCountLimitVerify.js                     # 四种类型全跑，LIMIT=2
  *   k6p -e TENANT_ID=3101 -e LIMIT=3 -e TYPES=bank,usdt bindCountLimitVerify.js
+ *
+ * 命名规约/断言覆盖说明（2026-12-23）：循环里每一次绑定都是有明确预设期望值的
+ * 真判定点（alreadyFull状态+后台实查数量是否符合LIMIT），接入 assertCase()。
  */
 import { sleep, check } from 'k6';
 import { tenantAdminLogin, tenantRequest } from '../../../libs/http/tenantRequest.js';
@@ -33,6 +36,7 @@ import {
     generateTRONAddress, getUserWalletCount, getBankCode
 } from './addWalletApi.js';
 import { randomDigits } from '../../../libs/common/random.js';
+import { assertCase } from '../../../libs/testAssert.js';
 
 export const options = { vus: 1, iterations: 1 };
 
@@ -100,10 +104,19 @@ function runCountLimitCase(adminToken, adminData, cfg) {
             [`${typeLabel} 第${i}次: alreadyFull应为${expectFull}`]: () => raw.alreadyFull === expectFull,
             [`${typeLabel} 第${i}次: 后台实查数量应${expectFull ? `停在${LIMIT}` : `等于${i}`}`]: () => actualCount === (expectFull ? LIMIT : i)
         });
+        const detail = `ok=${raw.ok} alreadyFull=${raw.alreadyFull}(预期${expectFull}) msgCode=${raw.msgCode} 实查数量=${actualCount}(预期${expectFull ? LIMIT : i})`;
         results.push({
             case: `${typeLabel}-第${i}次`,
             pass,
-            detail: `ok=${raw.ok} alreadyFull=${raw.alreadyFull}(预期${expectFull}) msgCode=${raw.msgCode} 实查数量=${actualCount}(预期${expectFull ? LIMIT : i})`
+            detail
+        });
+        assertCase({
+            caseName: `绑定数量上限-${typeLabel}-第${i}次`,
+            scenario: `连续绑定第${i}次(配置上限LIMIT=${LIMIT})`,
+            expected: expectFull ? `应被拒绝(alreadyFull=true)，后台实查数量停在${LIMIT}` : `应绑定成功(alreadyFull=false)，后台实查数量等于${i}`,
+            actual: detail,
+            memberId: member.phone,
+            passed: pass,
         });
     }
 

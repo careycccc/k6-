@@ -44,6 +44,11 @@
  * 运行：
  *   k6 run -e TENANT_ID=3004 usdtWithdrawLimitVerify.js               # 默认跑N=1和N=3两轮边界扫描+B+C+D
  *   k6 run -e TENANT_ID=3004 -e N_LIST=1 usdtWithdrawLimitVerify.js   # 只测N=1(对应截图确认的真实场景)
+ *
+ * 命名规约/断言覆盖说明（2026-12-23）：原来2处判定点（assertUsdtAttempt内+场景C）
+ * 已经是"手算pass+reportTestCase上报"的成熟写法，只是没调k6原生check()（k6命令行
+ * 自带的checks汇总统计栏一直是空的）。升级为 assertCase()（字段签名完全兼容，纯
+ * 替换），补上这份原生统计维度，判定逻辑本身未改动一行。
  */
 import { sleep } from 'k6';
 import { tenantAdminLogin, tenantRequest } from '../../../libs/http/tenantRequest.js';
@@ -59,7 +64,7 @@ import { addFrontBankCard, addFrontUsdt, getBankCode } from './addWalletApi.js';
 import { runBackendWithdrawApproval, getWithdrawLockPageList, lockWithdrawOrder, cancelWithdrawOrder } from './backendWithdrawApi.js';
 import { setUsdtWithdrawLimitBySuccessCount } from './rechargeWithdrawSetting.js';
 import { fetchAllPages } from '../../../libs/common/paging.js';
-import { reportTestCase } from '../../../libs/testcaseMarker.js';
+import { assertCase } from '../../../libs/testAssert.js';
 
 // 2026-12-17实测确认(3101这个UAT租户)：不显式指定scenarios时，k6对
 // {vus,iterations}这种写法用的是per-vu-iterations executor，默认maxDuration
@@ -344,7 +349,7 @@ function assertUsdtAttempt(adminToken, member, basicInfo, amount, n, expectBlock
         + `code=${rawCode} msgCode=${msgCode} msg="${res && res.msg}" `
         + `文案${toastOk ? '✅' : '❌'} -> ${pass ? '✅ PASS' : '❌ FAIL'}`);
 
-    reportTestCase({
+    assertCase({
         caseName: `USDT提现限制-场景${scenario || '?'}`,
         scenario: `N=${n}，${label}`,
         expected: expectBlocked ? `应被拦截(msgCode=${BLOCKED_MSG_CODE}，文案="${expectedToast}")` : '应正常放行(msgCode=0)',
@@ -460,7 +465,7 @@ function scenarioOtherChannelsUnaffected(adminToken, envConfig) {
     const res = attemptWithdraw(adminToken, member.userId, token, amount, walletId, categoryId, 'BankCard');
     const bankOk = !!(res && res.msgCode === 0);
     console.log(`[${TAG}] 银行卡提现 msgCode=${res && res.msgCode} ${bankOk ? '✅ PASS(正常放行)' : '❌ FAIL(应该放行却被拦截)'}`);
-    reportTestCase({
+    assertCase({
         caseName: 'USDT提现限制-场景C-其它渠道不受影响',
         scenario: 'USDT被拦截期间，同一会员改用BankCard渠道提现',
         expected: '应正常放行(msgCode=0)，不受USDT限制牵连',

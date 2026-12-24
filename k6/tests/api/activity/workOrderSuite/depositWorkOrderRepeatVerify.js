@@ -24,7 +24,7 @@ import { getFrontUserInfo } from '../../user/userManagement.js';
 import { sendRequest } from '../../common/request.js';
 import { signAndPost } from './lib/submitHelper.js';
 import { getEnvByTenantId, ENV_CONFIG } from '../../../../config/envconfig.js';
-import { reportTestCase } from '../../../../libs/testcaseMarker.js';
+import { assertCase } from '../../../../libs/testAssert.js';
 
 const TENANT_ID = __ENV.TENANT_ID || '3004';
 const ACCOUNT = __ENV.ACCOUNT || '';
@@ -181,7 +181,7 @@ export default function (data) {
             W(`${s.t.type} ⚠️ 第2次返回异常 code=${r2 ? r2.code : '?'} msg=${r2 ? r2.msg : '?'}`);
             passed = false;
         }
-        reportTestCase({
+        assertCase({
             caseName: `充值工单重复提交-${s.t.type}`,
             scenario: `会员对有Wait状态${s.t.type}充值记录(订单号${s.t.record.orderNo})的工单，用相同payload间隔${WAIT}s连续提交两次`,
             expected: '第2次提交应被拒绝(msgCode=14013 同类型进行中)，不应产生重复工单',

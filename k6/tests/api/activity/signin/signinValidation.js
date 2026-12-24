@@ -2,7 +2,7 @@
  * 每日签到验证逻辑
  */
 
-import { sleep } from 'k6';
+import { sleep, check } from 'k6';
 import { logger } from '../../../../libs/utils/logger.js';
 import { ENV_CONFIG } from '../../../../config/envconfig.js';
 import {
@@ -510,6 +510,7 @@ export function validateSingleActivity(params) {
     }
 
     logger.info(`[${TAG}] ========== 活动验证完成 ==========`);
+    check(result, { [`[${TAG}] 单个活动的签到验证应能通过（领取动作与后台记录应一致）`]: () => result.verifySuccess });
     return result;
 }
 
@@ -661,7 +662,7 @@ export async function validateDailySignIn(params) {
 
         if (!userResult.success) {
             logger.error(`[${TAG}] 用户注册或登录失败，跳过`);
-            allResults.push({
+            const skippedResult = {
                 activityId: null,
                 activityName: 'N/A',
                 userId: null,
@@ -674,7 +675,9 @@ export async function validateDailySignIn(params) {
                 verifySuccess: false,
                 receiveAmount: 0,
                 errorMessage: '注册或登录失败'
-            });
+            };
+            check(skippedResult, { [`[${TAG}] 每日签到用户验证应通过`]: () => skippedResult.verifySuccess });
+            allResults.push(skippedResult);
             continue;
         }
 
@@ -682,7 +685,7 @@ export async function validateDailySignIn(params) {
         const userInfo = getFrontUserInfo(userResult.userToken);
         if (!userInfo) {
             logger.error(`[${TAG}] 获取用户信息失败，跳过`);
-            allResults.push({
+            const skippedResult = {
                 activityId: null,
                 activityName: 'N/A',
                 userId: userResult.userId,
@@ -695,7 +698,9 @@ export async function validateDailySignIn(params) {
                 verifySuccess: false,
                 receiveAmount: 0,
                 errorMessage: '获取用户信息失败'
-            });
+            };
+            check(skippedResult, { [`[${TAG}] 每日签到用户验证应通过`]: () => skippedResult.verifySuccess });
+            allResults.push(skippedResult);
             continue;
         }
 
@@ -722,7 +727,7 @@ export async function validateDailySignIn(params) {
 
         if (!matchedActivity) {
             logger.warn(`[${TAG}] 未找到匹配用户VIP等级 ${userVipLevel} 的活动`);
-            allResults.push({
+            const skippedResult = {
                 activityId: null,
                 activityName: 'N/A',
                 userId: userResult.userId,
@@ -735,7 +740,9 @@ export async function validateDailySignIn(params) {
                 verifySuccess: true, // 标记为成功，但在错误信息中说明原因
                 receiveAmount: 0,
                 errorMessage: '没有匹配的活动'
-            });
+            };
+            check(skippedResult, { [`[${TAG}] 每日签到用户验证应通过`]: () => skippedResult.verifySuccess });
+            allResults.push(skippedResult);
             continue;
         }
 
@@ -748,6 +755,7 @@ export async function validateDailySignIn(params) {
             manualReceive: userOptions.manualReceive
         });
 
+        check(result, { [`[${TAG}] 每日签到用户验证应通过`]: () => result.verifySuccess });
         allResults.push(result);
 
         // 每个用户之间等待2秒

@@ -3,7 +3,7 @@
  * 职责: 控制不同条件下的前置充值逻辑，然后委托给执行层处理后续的旋转和验证
  */
 
-import { sleep } from "k6";
+import { sleep, check } from "k6";
 import { logger } from "../../../../libs/utils/logger.js";
 import {
     rechargeWheelExecTag,
@@ -75,6 +75,7 @@ function validateNoFirstRecharge(data) {
 
     // 3. 执行旋转与验证
     const execResult = executeSpinAndVerify(user.userToken);
+    check(execResult, { "[RechargeWheelValidation] 转盘旋转结果应能在历史记录中全部验证通过": () => execResult.success });
     return {
         success: execResult.success,
         message: execResult.message,
@@ -105,7 +106,9 @@ function validateNeedFirstRecharge(data) {
 
     // 验证状态: 不该有剩余次数
     const wheelData = getUserWheelInfo(user.userToken);
-    if (wheelData && wheelData.silverWheelInfo && wheelData.silverWheelInfo.remainSpinCount > 0) {
+    const noSpinCountOk = !(wheelData && wheelData.silverWheelInfo && wheelData.silverWheelInfo.remainSpinCount > 0);
+    check(wheelData, { "[RechargeWheelValidation] 需首充场景：只充值一次时不应该有旋转次数": () => noSpinCountOk });
+    if (!noSpinCountOk) {
         const msg = "需首充验证失败: 只进行了第一次充值却有了旋转次数";
         logger.error("[" + rechargeWheelValidationTag + "] " + msg);
         return { success: false, message: msg, userId: user.userId };
@@ -122,6 +125,7 @@ function validateNeedFirstRecharge(data) {
 
     // 4. 执行旋转与验证
     const execResult = executeSpinAndVerify(user.userToken);
+    check(execResult, { "[RechargeWheelValidation] 转盘旋转结果应能在历史记录中全部验证通过": () => execResult.success });
     return {
         success: execResult.success,
         message: execResult.message,
@@ -153,7 +157,9 @@ function validateSecondRecharge(data) {
 
     // 验证状态: 转盘不应开启
     let wheelData = getUserWheelInfo(user.userToken);
-    if (wheelData && wheelData.isOpen) {
+    const notOpenAfterFirstOk = !(wheelData && wheelData.isOpen);
+    check(wheelData, { "[RechargeWheelValidation] 二充场景：第一次充值后转盘不应开启": () => notOpenAfterFirstOk });
+    if (!notOpenAfterFirstOk) {
         const msg = "二充验证失败: 第一次充值就开启了转盘";
         logger.error("[" + rechargeWheelValidationTag + "] " + msg);
         return { success: false, message: msg, userId: user.userId };
@@ -167,7 +173,9 @@ function validateSecondRecharge(data) {
 
     // 验证状态: 转盘应已开启
     wheelData = getUserWheelInfo(user.userToken);
-    if (!wheelData || !wheelData.isOpen) {
+    const openAfterSecondOk = !!(wheelData && wheelData.isOpen);
+    check(wheelData, { "[RechargeWheelValidation] 二充场景：第二次充值后转盘应已开启": () => openAfterSecondOk });
+    if (!openAfterSecondOk) {
         const msg = "二充验证失败: 第二次充值后转盘未开启";
         logger.error("[" + rechargeWheelValidationTag + "] " + msg);
         return { success: false, message: msg, userId: user.userId };
@@ -184,6 +192,7 @@ function validateSecondRecharge(data) {
 
     // 5. 执行旋转与验证
     const execResult = executeSpinAndVerify(user.userToken);
+    check(execResult, { "[RechargeWheelValidation] 转盘旋转结果应能在历史记录中全部验证通过": () => execResult.success });
     return {
         success: execResult.success,
         message: execResult.message,
@@ -215,7 +224,9 @@ function validateThirdRecharge(data) {
     sleep(3);
 
     let wheelData = getUserWheelInfo(user.userToken);
-    if (wheelData && wheelData.isOpen) {
+    const notOpenAfterFirstOk = !(wheelData && wheelData.isOpen);
+    check(wheelData, { "[RechargeWheelValidation] 三充场景：第一次充值后转盘不应开启": () => notOpenAfterFirstOk });
+    if (!notOpenAfterFirstOk) {
         const msg = "三充验证失败: 第一次充值就开启了转盘";
         logger.error("[" + rechargeWheelValidationTag + "] " + msg);
         return { success: false, message: msg, userId: user.userId };
@@ -228,7 +239,9 @@ function validateThirdRecharge(data) {
     sleep(3);
 
     wheelData = getUserWheelInfo(user.userToken);
-    if (wheelData && wheelData.isOpen) {
+    const notOpenAfterSecondOk = !(wheelData && wheelData.isOpen);
+    check(wheelData, { "[RechargeWheelValidation] 三充场景：第二次充值后转盘不应开启": () => notOpenAfterSecondOk });
+    if (!notOpenAfterSecondOk) {
         const msg = "三充验证失败: 第二次充值就开启了转盘";
         logger.error("[" + rechargeWheelValidationTag + "] " + msg);
         return { success: false, message: msg, userId: user.userId };
@@ -241,7 +254,9 @@ function validateThirdRecharge(data) {
     sleep(3);
 
     wheelData = getUserWheelInfo(user.userToken);
-    if (!wheelData || !wheelData.isOpen) {
+    const openAfterThirdOk = !!(wheelData && wheelData.isOpen);
+    check(wheelData, { "[RechargeWheelValidation] 三充场景：第三次充值后转盘应已开启": () => openAfterThirdOk });
+    if (!openAfterThirdOk) {
         const msg = "三充验证失败: 第三次充值后转盘仍未开启";
         logger.error("[" + rechargeWheelValidationTag + "] " + msg);
         return { success: false, message: msg, userId: user.userId };
@@ -258,6 +273,7 @@ function validateThirdRecharge(data) {
 
     // 6. 执行旋转与验证
     const execResult = executeSpinAndVerify(user.userToken);
+    check(execResult, { "[RechargeWheelValidation] 转盘旋转结果应能在历史记录中全部验证通过": () => execResult.success });
     return {
         success: execResult.success,
         message: execResult.message,

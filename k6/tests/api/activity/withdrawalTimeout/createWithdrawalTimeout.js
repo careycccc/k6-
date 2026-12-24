@@ -1,7 +1,18 @@
+import { check } from 'k6';
 import { logger } from '../../../../libs/utils/logger.js';
 import { sendRequest, sendQueryRequest } from '../../common/request.js';
 import { getErrorMessage } from '../../uploadFile/uploadFactory.js';
 
+/**
+ * ⚠️⚠️⚠️ 风险提示：此文件涉及覆盖生产已有配置，不是单纯新建 ⚠️⚠️⚠️
+ * - updateWithdrawalTimeout 调用 /api/ActivityCompensation/UpdateSettingConfig
+ *   覆盖全局"提现预计到账时间"系统设置（settingKey: EstimatedWithdrawalArrivalTime），
+ *   影响全站提现页面的文案展示。
+ * - createCompensationConfig 调用 /api/ActivityCompensation/UpdateCompensationConfig
+ *   第一个配置对象用 queryDefaultConfig 查出来的已有 id 覆盖（receiveType=1档位），
+ *   第二个配置对象用 id:0 新建（receiveType=2档位）——是覆盖+新建的混合写操作。
+ * 本文件无自由文本字段，不适用测试数据出厂标记（无 title/name 可加前缀）。
+ */
 export const createWithdrawalTimeoutTag = 'createWithdrawalTimeout';
 
 /**
@@ -98,6 +109,7 @@ function updateWithdrawalTimeout(data) {
 
         // 检查返回结果
         const isSuccess = result === true || (result && result.msgCode === 0);
+        check(result, { [`[${createWithdrawalTimeoutTag}] 设置提现超时时间应成功(覆盖式写操作)`]: () => isSuccess });
 
         if (isSuccess) {
             logger.info(`[${tag}] 提现超时时间设置成功`);
@@ -142,6 +154,7 @@ function queryDefaultConfig(data) {
 
         if (!result) {
             logger.error(`[${tag}] 查询默认配置失败: 响应为空`);
+            check(null, { [`[${createWithdrawalTimeoutTag}] 应能查到默认赔付配置`]: () => false });
             return {
                 success: false,
                 message: '查询默认配置失败: 响应为空'
@@ -155,6 +168,7 @@ function queryDefaultConfig(data) {
         if (result.msgCode !== undefined) {
             if (result.msgCode !== 0) {
                 logger.error(`[${tag}] 查询默认配置失败: ${result.msg}`);
+                check(null, { [`[${createWithdrawalTimeoutTag}] 应能查到默认赔付配置`]: () => false });
                 return {
                     success: false,
                     message: `查询默认配置失败: ${result.msg || '未知错误'}`
@@ -170,6 +184,7 @@ function queryDefaultConfig(data) {
         // 检查是否有数据
         if (!configList || !Array.isArray(configList) || configList.length === 0) {
             logger.error(`[${tag}] 默认配置为空，无法继续操作`);
+            check(null, { [`[${createWithdrawalTimeoutTag}] 应能查到默认赔付配置`]: () => false });
             return {
                 success: false,
                 message: '默认配置为空，系统未生成默认配置'
@@ -182,6 +197,7 @@ function queryDefaultConfig(data) {
         const defaultConfigId = configList[0].id;
         logger.info(`[${tag}] 默认配置ID: ${defaultConfigId}`);
 
+        check(null, { [`[${createWithdrawalTimeoutTag}] 应能查到默认赔付配置`]: () => true });
         return {
             success: true,
             id: defaultConfigId,
@@ -305,6 +321,7 @@ function createCompensationConfig(data, defaultConfigId) {
 
         // 检查返回结果
         const isSuccess = result === true || (result && result.msgCode === 0);
+        check(result, { [`[${createWithdrawalTimeoutTag}] 新增赔付活动配置应成功(覆盖式写操作)`]: () => isSuccess });
 
         if (isSuccess) {
             logger.info(`[${tag}] 赔付活动配置新增成功`);

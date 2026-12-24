@@ -39,7 +39,7 @@
  * 不会被提交；不要手动改名绕开这条排除规则。
  */
 
-import { sleep } from 'k6';
+import { sleep, check } from 'k6';
 import { groupAdminLogin } from '../../../../../libs/http/groupRouting.js';
 import { GROUP_ADMIN_TEST_WITHDRAW_SUPERVISOR } from '../../../../../config/groupAdminConfig.js';
 import { registerPhoneAccount } from '../../../../../services/registerService.js';
@@ -237,6 +237,8 @@ export default function () {
             createdAt: new Date().toISOString()
         };
         results.push(record);
+
+        check(record, { '[SeedAccounts] 角色账号造数(取号+VIP达标)应能成功': () => record.success === true });
 
         // ##ACCT##标记，方便Node Runner(seedAllMerchantsRunner.js)从k6 stdout里提取；
         // 每创建完一个就打印，中途某个账号失败也不会丢掉前面已经成功的记录。

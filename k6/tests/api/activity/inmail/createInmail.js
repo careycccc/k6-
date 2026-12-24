@@ -3,8 +3,9 @@ import { sendRequest, sendQueryRequest } from '../../common/request.js';
 import { jumpType } from '../../common/type.js';
 import { queryCouponIds } from '../coupon/createCoupon.js';
 import { getUploadFileName } from '../../uploadFile/uploadInmail.js';
-import { sleep } from 'k6';
+import { sleep, check } from 'k6';
 import { getActiveLangs } from '../../../../config/languageConfig.js';
+import { markTitle } from '../../../../libs/testDataMarker.js';
 
 export const createInmailTag = 'createInmail';
 
@@ -133,7 +134,7 @@ function createInmailMessages(data) {
     // 根据 jumpType 生成站内信列表
     jumpType.forEach(({ id, name }) => {
         inmailList.push([
-            name + '站内信',
+            markTitle(name + '站内信'),
             data.uploadedSrc[0],
             data.uploadedUrls[0],
             { id, name }
@@ -174,7 +175,7 @@ function createInmailMessages(data) {
             "translations": getActiveLangs().map((lang, idx) => {
                 // 获取翻译文本
                 const inmailSuffix = inmailTranslations['站内信'][lang] || inmailTranslations['站内信'].en || '站内信';
-                const translatedName = `${name} ${inmailSuffix}`;
+                const translatedName = markTitle(`${name} ${inmailSuffix}`);
 
                 return {
                     "language": lang,
@@ -205,6 +206,11 @@ function createInmailMessages(data) {
 
         try {
             const result = sendRequest(payload, api, createInmailTag, false, token, true);
+            // 基础健康检查：只确认请求本身走完了完整链路(非网络异常/响应解析失败)，
+            // 不评判具体业务字段——这里只是造数脚本，判定逻辑不在这一层。
+            check(result, {
+                '[createInmail] /api/Inmail/Add 请求收到有效响应(非网络异常)': (r) => !!r,
+            });
             if (result) {
                 successCount++;
                 logger.info(`[${createInmailTag}] 创建站内信成功: ${inmailName}`);
@@ -242,6 +248,10 @@ function startInmail(data, countToEnable) {
 
     try {
         let result = sendQueryRequest(payload, api, createInmailTag, false, token, true);
+
+        check(result, {
+            '[createInmail] /api/Inmail/GetPageList 请求收到有效响应(非网络异常)': (r) => !!r,
+        });
 
         // 判断 result 的 typeof 是不是对象
         if (typeof result !== 'object') {
@@ -307,6 +317,9 @@ function startInmailById(id, token) {
 
     try {
         const result = sendRequest(payload, api, createInmailTag, false, token, true);
+        check(result, {
+            '[createInmail] /api/Inmail/UpdateState 请求收到有效响应(非网络异常)': (r) => !!r,
+        });
         if (result) {
             logger.info(`[${createInmailTag}] 启用站内信成功 ID: ${id}`);
             return true;

@@ -1,4 +1,4 @@
-import { createTag } from './createTag.js';
+import { createTagfunc } from './createTag.js';
 import { logger } from '../../../../libs/utils/logger.js';
 import { AdminLogin } from '../../login/adminlogin.test.js';
 
@@ -12,7 +12,7 @@ export default function () {
 
     logger.info(`[createTag_dispatch] Executing createTag flow for platform: ${__ENV.TENANT_ID || 'default'}`);
 
-    const result = createTag({ token: token });
+    const result = createTagfunc({ token: token });
 
     logger.info(`[createTag_dispatch] Result: ${JSON.stringify(result)}`);
 }

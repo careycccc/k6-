@@ -16,7 +16,7 @@
  * 可选 -e：CONC(并发数,默认5) SAME(1=相同payload,0=各自签名,默认0) SUBS(默认3) SUB_RECHARGE(默认1000)
  */
 
-import { sleep } from 'k6';
+import { sleep, check } from 'k6';
 import { tenantAdminLogin } from '../../../../libs/http/tenantRequest.js';
 import { getEnvByTenantId, ENV_CONFIG } from '../../../../config/envconfig.js';
 import { sendRequest } from '../../common/request.js';
@@ -178,6 +178,7 @@ export function teardown(data) {
     sleep(5); // 等订单落库
     const after = fetchWithdrawRecords(data.adminToken, data.agentUserId, true);
     const delta = after.count - data.before;
+    check({ delta }, { [`[${TAG}] 并发提现不应产生超过1个订单(无重复提现漏洞)`]: () => delta <= 1 });
     C(`—— 结论 ——`);
     C(`提现前订单=${data.before}  并发${CONC}发提现后订单=${after.count}  (增量=${delta})`);
     if (delta > 1) {

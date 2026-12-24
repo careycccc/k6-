@@ -10,6 +10,7 @@
  *
  * 运行：k6 run -e TENANT_ID=3003 createFreeWeekly3003.js
  */
+import { check } from 'k6';
 import { groupAdminLogin } from '../../../../../libs/http/groupRouting.js';
 import { GROUP_ADMIN_TEST_WITHDRAW_SUPERVISOR } from '../../../../../config/groupAdminConfig.js';
 import { tenantRequest } from '../../../../../libs/http/tenantRequest.js';
@@ -70,6 +71,7 @@ export default function () {
         }
     });
     console.log(`[Step1-create] success=${primary.success} msg=${primary.msg}`);
+    check(primary, { [`[${TAG}] 主活动造数应能成功`]: () => primary.success === true });
     if (!primary.success) {
         logger.error(`[${TAG}] 主活动创建失败，终止: ${primary.msg}`);
         return;
@@ -113,6 +115,7 @@ export default function () {
         }
     });
     console.log(`[Step2-overlap] success=${overlap.success} msg=${overlap.msg} raw=${JSON.stringify(overlap.raw)}`);
+    check(overlap, { [`[${TAG}] I04 重叠VIP段创建第二个活动应该被拒绝`]: () => overlap.success === false });
     if (overlap.success) {
         logger.warn(`[${TAG}] ⚠️ 重叠VIP段竟然保存成功了！I04这条"应被拒绝"的预期落空，需要人工核实，并记得把这个多余的测试活动清理掉`);
     } else {

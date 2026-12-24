@@ -1,4 +1,4 @@
-import { sleep } from 'k6';
+import { check, sleep } from 'k6';
 import { logger } from '../../../../libs/utils/logger.js';
 import { sendRequest } from '../../common/request.js';
 import { getErrorMessage } from '../../uploadFile/uploadFactory.js';
@@ -189,8 +189,10 @@ function createGiftCodeActivity(data, giftCode, expiredTime) {
 
     try {
         const result = sendRequest(payload, api, createGiftCodesTag, false, token, true);
+        const ok = !!(result && result.msgCode === 0);
+        check(result, { [`[${createGiftCodesTag}] 创建礼品码应成功`]: () => ok });
 
-        if (result && result.msgCode === 0) {
+        if (ok) {
             const codeInfo = isUnique
                 ? `唯一码: ${giftCode.config.onlyCode}`
                 : `前缀: ${giftCode.config.codePrefix}, 数量: ${giftCode.config.quantity}`;

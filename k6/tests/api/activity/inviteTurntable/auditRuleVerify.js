@@ -17,7 +17,7 @@
  * 用法：node auditRuleRunner.js --tenant 3004
  */
 
-import { sleep } from 'k6';
+import { sleep, check } from 'k6';
 import exec from 'k6/execution';
 import { tenantAdminLogin } from '../../../../libs/http/tenantRequest.js';
 import { getEnvByTenantId, ENV_CONFIG } from '../../../../config/envconfig.js';
@@ -105,7 +105,10 @@ export const options = {
 };
 
 // ================= 工具 =================
-function A(name, userId, msg, pass) { console.log(`##A##${name}|${userId}|${msg}|${pass ? 'PASS' : 'FAIL'}`); }
+function A(name, userId, msg, pass) {
+    check({ name, userId, msg, pass }, { [`[${TAG}] 出款自动审核(通过规则含累计)结果应符合预期`]: () => pass === true });
+    console.log(`##A##${name}|${userId}|${msg}|${pass ? 'PASS' : 'FAIL'}`);
+}
 function pad2(n) { return String(n).padStart(2, '0'); }
 function dateStr(off) { const d = new Date(Date.now() + off * 86400000); return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`; }
 

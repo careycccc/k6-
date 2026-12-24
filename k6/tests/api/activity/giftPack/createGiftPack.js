@@ -1,9 +1,10 @@
-import { sleep } from 'k6';
+import { check, sleep } from 'k6';
 import { logger } from '../../../../libs/utils/logger.js';
 import { sendRequest, sendQueryRequest } from '../../common/request.js';
 import { createImageUploader, getErrorMessage } from '../../uploadFile/uploadFactory.js';
 import { getActiveLangs } from '../../../../config/languageConfig.js';
 import { queryCouponIds } from '../coupon/createCoupon.js';
+import { markTitle } from '../../../../libs/testDataMarker.js';
 
 export const createGiftPackTag = 'createGiftPack';
 
@@ -75,7 +76,7 @@ export function createGiftPack(data) {
         // 循环创建每种礼包
         for (const pack of giftPacks) {
             sleep(1);
-            const giftPackName = `${pack.name}_${timestamp}`;
+            const giftPackName = markTitle(`${pack.name}_${timestamp}`);
             logger.info(`[${createGiftPackTag}] 创建礼包: ${giftPackName}`);
 
             const result = createGiftPackActivity(data, giftPackName, timestamp, couponId, pack);
@@ -341,8 +342,10 @@ function createGiftPackActivity(data, giftPackName, timestamp, couponId, pack) {
 
     try {
         const result = sendRequest(payload, api, createGiftPackTag, false, token, true);
+        const ok = !!(result && result.msgCode === 0);
+        check(result, { [`[${createGiftPackTag}] 创建活动礼包应成功`]: () => ok });
 
-        if (result && result.msgCode === 0) {
+        if (ok) {
             logger.info(`[${createGiftPackTag}] 礼包创建成功 - 名称: ${giftPackName}, 模式: ${pack.rewardMode}`);
             return { success: true };
         } else {

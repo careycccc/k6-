@@ -90,7 +90,7 @@
  */
 import http from 'k6/http';
 import { sleep } from 'k6';
-import { reportTestCase } from '../../../../libs/testcaseMarker.js';
+import { assertCase } from '../../../../libs/testAssert.js';
 import { httpClient } from '../../../../libs/http/client.js';
 import { tenantAdminLogin } from '../../../../libs/http/tenantRequest.js';
 import { resolveApiRoute } from '../../../../config/environment.js';
@@ -139,7 +139,7 @@ function reportCase(caseId, userId, account, expected, record, passed) {
     // 只有极少数确实依赖外部环境、这次运行的数据没法判定对错的场景(比如E组没配
     // 代理时"额度内应放行"那部分)才显式传null，代表"这条用例没法用这次运行的
     // 数据判定"，不是偷懒不判——其余应该都有明确结论。
-    reportTestCase({ caseName: caseId, scenario: `账号=${account}`, expected, actual, memberId: userId, passed: typeof passed === 'boolean' ? passed : null });
+    assertCase({ caseName: caseId, scenario: `账号=${account}`, expected, actual, memberId: userId, passed: typeof passed === 'boolean' ? passed : null });
 }
 
 /** 注册一个新账号并以 clientType 身份登录，返回 {phone, userId, token} 供后续充值/查询使用 */
@@ -219,7 +219,7 @@ function runGroupI_ConcurrentLogin(adminToken) {
     const line = `caseId=I1-并发登录竞态测试 | 会员ID=${userId} | 账号=${phone} | 预期=${expected} | 实际=${actual}`;
     results.push(line);
     console.log(`[用例报告] ${line}`);
-    reportTestCase({
+    assertCase({
         caseName: 'I1-并发登录竞态测试', scenario: `账号=${phone}`, expected, actual, memberId: userId,
         passed: allRecords.length <= 1,
     });

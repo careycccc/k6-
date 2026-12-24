@@ -1,4 +1,4 @@
-import { sleep } from 'k6';
+import { sleep, check } from 'k6';
 import { logger } from '../../../../libs/utils/logger.js';
 import { sendRequest } from '../../common/request.js';
 import { getErrorMessage } from '../../uploadFile/uploadFactory.js';
@@ -171,6 +171,9 @@ function createInviteTurntableConfig(data, config) {
 
     try {
         const result = sendRequest(payload, api, createInviteTurntableTag, false, token, true);
+
+        const configOk = !!(result && (result.msgCode === 0 || result.msgCode === 6040));
+        check(result, { [`[${createInviteTurntableTag}] 邀请转盘配置应能创建成功（或已存在）`]: () => configOk });
 
         if (result && result.msgCode === 0) {
             logger.info(`[${createInviteTurntableTag}] ${config.name}配置成功 - ${payload.configName}`);

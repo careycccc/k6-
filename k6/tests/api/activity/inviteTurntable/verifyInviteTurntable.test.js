@@ -36,7 +36,7 @@
  */
 
 import http from 'k6/http';
-import { sleep } from 'k6';
+import { sleep, check } from 'k6';
 import { AdminLogin } from '../../login/adminlogin.test.js';
 import { phoneRegister, emailRegister, phoneRegisterByInvite, emailRegisterByInvite, getLastRegisterError, isRateLimitError } from '../../login/register.test.js';
 import { getFrontUserInfo } from '../../user/userManagement.js';
@@ -875,6 +875,7 @@ export default function (data) {
     console.log(`${'='.repeat(100)}\n`);
 
     const result = runGeneralAgentFlow(data, config, agentIndex);
+    check(result, { [`[${tag}] 总代邀请转盘完整流程应能跑通`]: () => result.success === true });
 
     console.log(`\n${'='.repeat(100)}`);
     console.log(`[${tag}] 总代#${agentIndex} 验证测试完成（VU${__VU}）`);

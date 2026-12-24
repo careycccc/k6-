@@ -15,7 +15,7 @@
  *    捞不到/登录失败时用 -e OLD_USER=<account> 手动指定(密码默认 qwer1234)。
  */
 
-import { sleep } from 'k6';
+import { sleep, check } from 'k6';
 import encoding from 'k6/encoding';
 import { tenantAdminLogin } from '../../../../libs/http/tenantRequest.js';
 import { getEnvByTenantId, ENV_CONFIG } from '../../../../config/envconfig.js';
@@ -274,6 +274,7 @@ function emitResult(cfg, userId, selfRecharge, subRechargeSum, subCount, errNote
         reason: latest ? latest.reason : '',
         errNote: errNote || '', orderNo: latest ? latest.orderNo : '', withdrawAmount: latest ? latest.withdrawAmount : ''
     };
+    check(result, { [`[${TAG}] 出款自动审核结果应符合预期(pass/reject)`]: () => match });
     console.log(`##AUDIT## ${encoding.b64encode(JSON.stringify(result))}`);
     console.log(`[${TAG}] 结果: 预期=${cfg.expect} 实际=${actual} ${match ? '✅符合' : '❌不符'} ${errNote ? '(' + errNote + ')' : ''}`);
 }

@@ -11,6 +11,7 @@
  * 13.213.58.76 两个不同的值，说明这个值确实会变，不能写死）。调用方只需要用这一个
  * 函数，不要单独拆开调 singleAddUser() 再忘记调 deleteSingleBlackIP()。
  */
+import { check } from 'k6';
 import { tenantRequest } from '../../../../../libs/http/tenantRequest.js';
 import { sendRequest } from '../../../common/request.js';
 
@@ -67,12 +68,16 @@ export function linkedBlacklistThenReleaseIp(adminToken, userId, freezeCategoryT
 
     const linkRes = singleAddUser(adminToken, userId, freezeCategoryType, remark);
     const linkedOk = !!(linkRes && linkRes.msgCode === 0);
+    check(linkRes, { [`[${TAG}] 关联拉黑应成功`]: () => linkedOk });
     console.log(`[${TAG}] 关联拉黑(userId=${userId}) → ${linkedOk ? '✅成功' : '❌失败'} ${JSON.stringify(linkRes)}`);
 
     // 不管关联拉黑本身是否成功，都要尝试解除IP——哪怕返回失败，也可能已经部分生效
     // 拉黑了IP，解除这一步不能省、不能因为linkedOk===false就跳过。
     const releaseRes = deleteSingleBlackIP(adminToken, realIp);
     const ipReleased = !!(releaseRes && releaseRes.msgCode === 0);
+    // 安全关键判定：这是共享测试环境，IP解除失败会影响所有人，必须计入k6统计，
+    // 不能只靠下面的console.error日志文字（容易被忽略）
+    check(releaseRes, { [`[${TAG}] 出口IP解除应成功(共享环境安全红线)`]: () => ipReleased });
     if (!ipReleased) {
         console.error(`[${TAG}] 🚨🚨🚨 严重：出口IP(${realIp})解除失败！响应=${JSON.stringify(releaseRes)} —— 这是共享测试环境，请立刻手动去后台检查这个IP是否还被拉黑，不要忽略这条报错！`);
     } else {

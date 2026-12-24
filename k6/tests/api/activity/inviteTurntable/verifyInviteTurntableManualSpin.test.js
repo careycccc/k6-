@@ -30,7 +30,7 @@
  */
 
 import http from 'k6/http';
-import { sleep } from 'k6';
+import { sleep, check } from 'k6';
 import { AdminLogin } from '../../login/adminlogin.test.js';
 import { getFrontUserInfo } from '../../user/userManagement.js';
 import { hybridRecharge } from '../../recharge/rechargeService.js';
@@ -671,6 +671,7 @@ export default function (data) {
     console.log(`${'='.repeat(100)}\n`);
 
     const result = runGeneralAgentFlowManualSpin(data, config);
+    check(result, { [`[${tag}] 总代邀请转盘手动旋转流程应能跑通`]: () => result.success === true });
 
     console.log(`\n${'='.repeat(100)}`);
     console.log(`[${tag}] 邀请转盘手动旋转验证测试完成`);

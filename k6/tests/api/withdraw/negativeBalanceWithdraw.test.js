@@ -36,6 +36,14 @@
 
     # 场景二：合计 > 余额（1100>800，至少一笔应被拒）
     k6p -e TENANT=3004 -e TARGET_USER=918165802117 -e ENABLE_DUAL_CHANNEL_TEST=true -e CHANNEL1_AMOUNT=600 -e CHANNEL2_AMOUNT=600 negativeBalanceWithdraw.test.js
+ *
+ * 命名规约/断言覆盖说明（2026-12-23）：Case1的3个分支 + Case2/Case3各自1个真判定点
+ * + Case5的2个真判定点，升级接入 assertCase()。Case4的"有明确后端响应"check、
+ * Case2/3的"跳过"分支、Case5的"有明确后端响应"check 维持现状不升级——这几处要么
+ * 只是校验"有响应"而非真正比对期望值，要么是无条件跳过时的占位check，升级成
+ * assertCase 没有实质意义。Case4(同通道并发)/Case5合计超余额分支真正需要的跨VU
+ * 对比判定(两个VU是否都成功)人工看日志确认，按memory记录"场景5测完无问题含边界
+ * case、场景4已和用户确认放弃深入追"，不在本次断言补充范围内重新设计。
  */
 
 import { sleep } from 'k6';
@@ -50,6 +58,7 @@ import {
 import { addAllWallets } from './addWalletApi.js';
 import { tenantAdminLogin, tenantRequest } from '../../../libs/http/tenantRequest.js';
 import { getEnvByTenantId } from '../../../config/envconfig.js';
+import { assertCase } from '../../../libs/testAssert.js';
 
 // ============================================================
 // ==================== 参数解析 ==============================
@@ -335,7 +344,7 @@ export function setup() {
  *         余额充足时，验证正常流程不被破坏
  */
 function case1_directGuard(data) {
-    const { userToken, balance, withdrawInfo, testAmount } = data;
+    const { userToken, userName, balance, withdrawInfo, testAmount } = data;
 
     console.log(`\n[${TAG}] ===== Case 1: 直接余额校验 =====`);
     console.log(`[${TAG}] 当前余额: ${balance}, 尝试提现金额: ${testAmount}`);
@@ -361,6 +370,14 @@ function case1_directGuard(data) {
         check(result, {
             '[Case1] 余额<=0时 后端正确拒绝提现（msgCode≠0）': () => rejected
         });
+        assertCase({
+            caseName: '负数余额提现-Case1-余额<=0',
+            scenario: `余额=${balance}(<=0)时直接提现`,
+            expected: '应被后端拒绝(msgCode≠0)',
+            actual: `withdrew=${result.withdrew} msgCode=${result.msgCode} msg="${result.msg}"`,
+            memberId: userName,
+            passed: rejected,
+        });
 
         if (rejected) {
             console.log(`[${TAG}] ✅ [PASS] 余额为零/负，后端拒绝提现，msgCode=${result.msgCode}, msg="${result.msg}" → 修复有效！`);
@@ -374,6 +391,14 @@ function case1_directGuard(data) {
         check(result, {
             '[Case1] 余额不足时 后端正确拒绝提现': () => rejected
         });
+        assertCase({
+            caseName: '负数余额提现-Case1-余额不足提现档位',
+            scenario: `余额(${balance}) < 提现金额(${testAmount})时提现`,
+            expected: '应被后端拒绝',
+            actual: `withdrew=${result.withdrew} msgCode=${result.msgCode}`,
+            memberId: userName,
+            passed: rejected,
+        });
         if (rejected) {
             console.log(`[${TAG}] ✅ [PASS] 余额(${balance}) < 提现金额(${testAmount})，后端拒绝，msgCode=${result.msgCode}`);
         } else {
@@ -384,6 +409,14 @@ function case1_directGuard(data) {
         // 余额充足 → 正常流程，提现应成功（反向验证：修复没有误杀正常场景）
         check(result, {
             '[Case1] 余额充足时 提现正常成功（确认修复未误杀正常功能）': () => result.withdrew
+        });
+        assertCase({
+            caseName: '负数余额提现-Case1-余额充足反向验证',
+            scenario: `余额充足(${balance})时正常提现`,
+            expected: '应正常成功(确认修复未误杀正常功能)',
+            actual: `withdrew=${result.withdrew} msgCode=${result.msgCode} msg="${result.msg}"`,
+            memberId: userName,
+            passed: result.withdrew,
         });
         if (result.withdrew) {
             console.log(`[${TAG}] ✅ [PASS] 余额充足(${balance})，提现成功，正常功能完好`);
@@ -398,7 +431,7 @@ function case1_directGuard(data) {
  *         （余额差距 < 1 才触发）
  */
 function case2_boundary(data) {
-    const { userToken, balance, withdrawInfo, testAmount } = data;
+    const { userToken, userName, balance, withdrawInfo, testAmount } = data;
 
     console.log(`\n[${TAG}] ===== Case 2: 边界余额校验 =====`);
     console.log(`[${TAG}] 余额: ${balance}, 提现金额: ${testAmount}`);
@@ -419,8 +452,17 @@ function case2_boundary(data) {
         return;
     }
 
+    const hasResponse = result.msgCode !== null;
     check(result, {
-        '[Case2] 边界情况有明确后端响应（不因异常中断）': () => result.msgCode !== null
+        '[Case2] 边界情况有明确后端响应（不因异常中断）': () => hasResponse
+    });
+    assertCase({
+        caseName: '负数余额提现-Case2-边界金额',
+        scenario: `余额(${balance})≈提现金额(${testAmount})`,
+        expected: '应有明确后端响应，不因异常中断',
+        actual: `withdrew=${result.withdrew} msgCode=${result.msgCode} msg="${result.msg}"`,
+        memberId: userName,
+        passed: hasResponse,
     });
 
     if (result.withdrew) {
@@ -435,7 +477,7 @@ function case2_boundary(data) {
  * Case 3: 快速重复提现 — 两次都成功则存在双重扣款漏洞
  */
 function case3_duplicate(data) {
-    const { userToken, balance, withdrawInfo, testAmount } = data;
+    const { userToken, userName, balance, withdrawInfo, testAmount } = data;
 
     console.log(`\n[${TAG}] ===== Case 3: 重复提现幂等验证 =====`);
     console.log(`[${TAG}] 余额: ${balance}, 提现金额: ${testAmount}`);
@@ -466,6 +508,14 @@ function case3_duplicate(data) {
 
     check({ bothSucceeded }, {
         '[Case3] 快速重复提现不应两次都成功（防双重扣款）': (r) => !r.bothSucceeded
+    });
+    assertCase({
+        caseName: '负数余额提现-Case3-重复提现幂等性',
+        scenario: `余额(${balance})下快速重复提现${testAmount}两次`,
+        expected: '不应两次都成功(防双重扣款)',
+        actual: `第1次withdrew=${first.withdrew} msgCode=${first.msgCode} / 第2次withdrew=${second.withdrew} msgCode=${second.msgCode}`,
+        memberId: userName,
+        passed: !bothSucceeded,
     });
 
     if (bothSucceeded) {
@@ -525,7 +575,7 @@ function case4_race(data, vuIndex) {
  * @param {number} vuIndex  0=VU1(BankCard), 1=VU2(EWallet)
  */
 function case5_dualChannelRace(data, vuIndex) {
-    const { userToken, balance, withdrawInfo, dualCh1Type, dualCh2Type } = data;
+    const { userToken, userName, balance, withdrawInfo, dualCh1Type, dualCh2Type } = data;
 
     // ── 计算每个VU的通道和金额 ──
     // VU1: dualCh1Type，VU2: dualCh2Type
@@ -556,6 +606,14 @@ function case5_dualChannelRace(data, vuIndex) {
         check(result, {
             [`[Case5-VU${vuIndex + 1}(${myType})] ⚠️ 前置条件满足`]: () => false
         });
+        assertCase({
+            caseName: `负数余额提现-Case5-VU${vuIndex + 1}(${myType})`,
+            scenario: `双通道并发提现，VU${vuIndex + 1}走${myType}通道提${myAmount}`,
+            expected: '前置条件(钱包/通道已就绪)应满足',
+            actual: `前置条件不满足: ${result.skipReason}`,
+            memberId: userName,
+            passed: false,
+        });
         return;
     }
 
@@ -579,6 +637,14 @@ function case5_dualChannelRace(data, vuIndex) {
         // 合计不超余额场景：两笔都应成功
         check(result, {
             [`[Case5-VU${vuIndex + 1}(${myType})] 合计<=余额，本笔应成功`]: () => result.withdrew
+        });
+        assertCase({
+            caseName: `负数余额提现-Case5-VU${vuIndex + 1}(${myType})-合计未超余额`,
+            scenario: `双通道并发，${myType}提${myAmount}(两笔合计${totalAmount}<=余额${balance})`,
+            expected: '本笔应成功',
+            actual: `withdrew=${result.withdrew} msgCode=${result.msgCode} msg="${result.msg}"`,
+            memberId: userName,
+            passed: result.withdrew,
         });
         if (result.withdrew) {
             console.log(`[${TAG}][VU${vuIndex + 1}] ✅ [PASS] 提现成功，符合预期`);

@@ -9,7 +9,7 @@ import { isBet } from '../../runbet/issueNumber.js';
 import { betWingo } from '../../runbet/bet.js';
 import { getTimeRandom } from '../../../utils/utils.js';
 import { getFrontUserInfo } from '../../user/userManagement.js';
-import { sleep } from 'k6';
+import { check, sleep } from 'k6';
 
 export const tag = `rescue-VU${__VU}`;
 
@@ -411,7 +411,13 @@ export function validateRescue(data) {
         logger.error(`[${tag}] ❌ 投注下单执行失败: ${JSON.stringify(betResult)}`);
     }
 
-    if (betResult && betResult.code === 0 && betResult.msgCode === 0) {
+    // 基础健康检查：这是本脚本自己直接发起的最后一步HTTP写操作（构造亏损触发场景用），
+    // 不代表"亏损救援金是否按预期发放"的业务判定（那需要另外查后台发放记录才能确认）；
+    // check名字用固定文案，不拼接带__VU的tag变量，让多VU并发的结果自动聚合统计
+    const betOk = !!(betResult && betResult.code === 0 && betResult.msgCode === 0);
+    check(betResult, { '[rescueValidation] 亏损救援金触发场景构造：投注应能成功提交': () => betOk });
+
+    if (betOk) {
         logger.info(`[${tag}] ✅ 【验证核心步骤成功】 彩票已成功成功投注 ${targetBetAmount * betMultiple} 元作为触发金额，等待开奖如被判定亏损则直接纳入福利金门槛计算，验证结束。`);
     } else {
         logger.error(`[${tag}] ❌ 投注执行失败。`);

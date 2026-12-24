@@ -30,7 +30,7 @@
 /* global open */
 
 import http from 'k6/http';
-import { sleep } from 'k6';
+import { sleep, check } from 'k6';
 import { httpClient } from '../../../../libs/http/client.js';
 import { tenantAdminLogin } from '../../../../libs/http/tenantRequest.js';
 import { getEnvByTenantId, ENV_CONFIG } from '../../../../config/envconfig.js';
@@ -334,6 +334,7 @@ export function runNewAgents(data) {
     if (VU_GAP > 0 && __VU > 1) sleep((__VU - 1) * VU_GAP);
 
     const agent = registerWithRetry('agent', null, ctx);
+    check(agent, { '[InviteWheel] 每日造数新总代应能注册成功': () => !!agent });
     if (!agent) { console.error(`[InviteWheel][NewAgent][VU${__VU}] 总代注册失败`); return; }
     const agentRecord = { account: agent.phone, password: 'qwer1234', userId: agent.userId, tenantId: TENANT_ID, registerDate: today, role: 'agent' };
     emitAcct(agentRecord);

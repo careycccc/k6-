@@ -28,7 +28,7 @@
 
 import { tenantRequest, tenantAdminLogin } from '../../../../libs/http/tenantRequest.js';
 import { fetchAllPages, getDayRange, formatTs, getTzOffsetMs, toNum } from '../../../../libs/common/index.js';
-import { reportTestCase } from '../../../../libs/testcaseMarker.js';
+import { assertCase } from '../../../../libs/testAssert.js';
 
 const TENANT_ID = __ENV.TENANT_ID || __ENV.TENANT || '3004';
 const GRACE_SEC = parseInt(__ENV.GRACE_SEC || '120', 10);
@@ -292,7 +292,7 @@ export default function () {
         const c = {};
         u.items.forEach(it => { c[it.status] = (c[it.status] || 0) + 1; counter[it.status] = (counter[it.status] || 0) + 1; });
         const bad = u.items.filter(it => STATUS_TEXT[it.status].startsWith('❌'));
-        reportTestCase({
+        assertCase({
             caseName: `超级大奖触发核对-会员${u.userId}`,
             scenario: `注单窗口 ${fmt(windowStart)} ~ ${fmt(endTs)}`,
             expected: '按配置生效(state=1且投注时间>lastUpdateTime)+范围+倍率+每日限制规则逐笔核对，不应出现❌异常',

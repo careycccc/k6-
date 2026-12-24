@@ -16,11 +16,15 @@
  *
  * k6 check 绿 = 验证通过；红 = 发现层级/人数/转线不一致。
  */
-import { check } from 'k6';
 import { AdminLogin } from '../login/adminlogin.test.js';
 import { getEnvByTenantId, ENV_CONFIG } from '../../../config/envconfig.js';
 import { fetchAgentLine, fetchDayTransfers } from './agentHierarchyApi.js';
 import { verifyHierarchy, verifyTransfers, buildMaps } from './agentVerifyCore.js';
+import { assertCase } from '../../../libs/testAssert.js';
+
+// 2026-12-23 命名/质量改造：原末尾的汇总 check() 升级为 assertCase()，让"层级/人数
+// 一致"和"转线一致"这两个判定除了进k6 checks统计，也落结构化记录（actual 字段带上
+// 具体的 errors 明细，而不只是console.log里能看到）。判定条件本身未改动。
 
 export const options = {
     scenarios: {
@@ -113,8 +117,23 @@ export default function (data) {
     const ok2 = s2.errors.length === 0;
     console.log(`\n===== 汇总：Step1 ${ok1 ? '✅ 通过' : '❌ 失败'}  |  Step2 ${ok2 ? '✅ 通过' : '❌ 失败'} =====\n`);
 
-    check(null, {
-        'Step1 层级/人数一致': () => ok1,
-        'Step2 转线一致': () => ok2,
+    assertCase({
+        caseName: `代理层级验证-userId${userId}-Step1`,
+        scenario: '以指定userId为根，验证子树的直属人数/层级/全部下级数/总代一致性',
+        expected: '应全部一致，无问题',
+        actual: s1.rootNode
+            ? `根层级=${s1.rootNode.hierarchy}，总代generalAgentId=${s1.expectedGA}，子树成员=${s1.teamSet.size}人${s1.errors.length ? `，${s1.errors.length}处问题: ${s1.errors.join('; ')}` : '，无问题'}`
+            : '根节点不在接口返回的列表里，无法验证',
+        memberId: String(userId),
+        passed: ok1,
+    });
+
+    assertCase({
+        caseName: `代理层级验证-userId${userId}-Step2`,
+        scenario: '验证当天转入本团队的会员：新上级在团队内/新上级层级=newHierarchy-1/本人层级一致',
+        expected: '应全部一致，无问题',
+        actual: `转入本团队${s2.intoTeamCount}人${s2.errors.length ? `，${s2.errors.length}处问题: ${s2.errors.join('; ')}` : '，无问题'}`,
+        memberId: String(userId),
+        passed: ok2,
     });
 }

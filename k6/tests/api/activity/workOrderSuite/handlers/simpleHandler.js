@@ -19,7 +19,7 @@
  *      40% 概率拒绝（state:3, remark: systemkefu{tenantId}:Refuse）
  */
 
-import { sleep } from 'k6';
+import { check, sleep } from 'k6';
 import { logger } from '../../../../../libs/utils/logger.js';
 import { signAndPost } from '../lib/submitHelper.js';
 import { lockOrder, unlockOrder } from '../lib/pendingHelper.js';
@@ -50,7 +50,9 @@ const PRE_SUBMIT_ACTIONS = {
             adminToken,
             forceTenant
         );
-        if (res && (res.code === 0 || res.msgCode === 0)) {
+        const ok = res && (res.code === 0 || res.msgCode === 0);
+        check(res, { [`[${TAG}] UpdateLoginPassword 应成功`]: () => ok });
+        if (ok) {
             logger.info(`[${TAG}] ✅ UpdateLoginPassword 成功`);
             return true;
         }
@@ -163,7 +165,9 @@ export function simpleHandler(order, adminToken, tenantId, env, isMainAdmin = tr
         }, forceTenant);
     }
 
-    if (res && (res.code === 0 || res.msgCode === 0)) {
+    const submitOk = res && (res.code === 0 || res.msgCode === 0);
+    check(res, { [`[${TAG}] 工单${action}应成功`]: () => submitOk });
+    if (submitOk) {
         logger.info(`[${TAG}] ${action} 成功: ${workOrderId}`);
     } else {
         logger.error(`[${TAG}] ${action} 失败: ${workOrderId} → ${JSON.stringify(res)}`);

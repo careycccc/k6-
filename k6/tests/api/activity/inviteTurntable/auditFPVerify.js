@@ -28,7 +28,7 @@
  *   → 查 GetPageListWithdrawRecord 最新一条 → 输出 ##AUDITFP## 供 runner 打印报表。
  */
 
-import { sleep } from 'k6';
+import { sleep, check } from 'k6';
 import encoding from 'k6/encoding';
 import { tenantAdminLogin } from '../../../../libs/http/tenantRequest.js';
 import { getEnvByTenantId, ENV_CONFIG } from '../../../../config/envconfig.js';
@@ -418,6 +418,7 @@ function emitResult(cfg, userId, selfRecharge, subCount, subRechargeSum, errNote
         reason: latest ? latest.reason : '',
         errNote: errNote || '', orderNo: latest ? latest.orderNo : ''
     };
+    check(result, { [`[${TAG}] 出款自动审核(浏览器指纹拒绝规则)结果应符合预期`]: () => match });
     console.log(`##AUDITFP## ${encoding.b64encode(JSON.stringify(result))}`);
     console.log(`[${TAG}] 结果: 预期=${cfg.expect} 实际=${actual} ${match ? '✅符合' : '❌不符'}${lenient ? '(宽容判定:仍在待审核,按符合预期处理)' : ''} ${errNote ? '(' + errNote + ')' : ''}`);
 }

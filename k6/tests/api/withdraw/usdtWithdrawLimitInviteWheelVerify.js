@@ -62,6 +62,7 @@ import {
     clickWheelWithdrawToExternalWallet
 } from '../activity/inviteTurntable/inviteTurntableApi.js';
 import { registerSubordinate, finishSubordinate } from '../activity/inviteTurntable/verifyInviteTurntable.test.js';
+import { assertCase } from '../../../libs/testAssert.js';
 
 // 同usdtWithdrawLimitVerify.js的教训：显式声明scenarios+调大maxDuration，避免
 // 在"人工充值假成功、需要走前台兜底充值"的较慢环境下被k6默认10分钟上限腰斩。
@@ -356,6 +357,14 @@ export default function () {
         const pass = actuallyBlocked && toastOk && codeOk;
         console.log(`[${TAG}] [0次成功,预期拦截] 实际${actuallyBlocked ? '拦截' : '放行/其它'} code=${res && res.code} msgCode=${res && res.msgCode} msg="${res && res.msg}" -> ${pass ? '✅ PASS' : '❌ FAIL'}`);
         results.push({ pass, label: '0次成功应拦截' });
+        assertCase({
+            caseName: 'USDT提现限制-邀请转盘提现入口',
+            scenario: `租户${TENANT_ID} 会员${member.userId} 0次成功提现时提交邀请转盘USDT提现`,
+            expected: `应被拦截(msgCode=${BLOCKED_MSG_CODE}, code=11, msg="${expectedToast}")`,
+            actual: `code=${res && res.code} msgCode=${res && res.msgCode} msg="${res && res.msg}"`,
+            memberId: member.userId,
+            passed: pass,
+        });
     }
 
     // 攒够N次常规(银行卡)成功提现
@@ -387,6 +396,14 @@ export default function () {
         if (freshAmount < MIN_WHEEL_WITHDRAW) {
             console.error(`[${TAG}] ❌ 最新转盘可提现余额不足${MIN_WHEEL_WITHDRAW}，无法继续验证"达到N次后应放行"`);
             results.push({ pass: false, label: `达到N=${N}次后应放行(转盘余额不足,未测)` });
+            assertCase({
+                caseName: 'USDT提现限制-邀请转盘提现入口',
+                scenario: `租户${TENANT_ID} 会员${member.userId} 达到N=${N}次成功提现后提交邀请转盘USDT提现`,
+                expected: '应放行(code=0, msgCode=0)',
+                actual: `环境前置条件不满足：转盘可提现余额${freshAmount}<${MIN_WHEEL_WITHDRAW}，未能发起提交`,
+                memberId: member.userId,
+                passed: null, // 不是业务规则没生效，是环境条件不满足没测成，不计入通过率
+            });
             setUsdtWithdrawLimitBySuccessCount(adminToken, false, undefined, true);
             console.log(`[${TAG}] ========== 总结(N=${N}) ==========`);
             for (const r of results) console.log(`[${TAG}] ${r.label}: ${r.pass ? '✅ PASS' : '❌ FAIL'}`);
@@ -397,8 +414,24 @@ export default function () {
         const actuallyAllowed = res && res.code === 0 && res.msgCode === 0;
         console.log(`[${TAG}] [达到N=${N}次成功,预期放行] 实际${actuallyAllowed ? '放行' : '仍被拦截/其它'} code=${res && res.code} msgCode=${res && res.msgCode} msg="${res && res.msg}" -> ${actuallyAllowed ? '✅ PASS' : '❌ FAIL'}`);
         results.push({ pass: actuallyAllowed, label: `达到N=${N}次后应放行` });
+        assertCase({
+            caseName: 'USDT提现限制-邀请转盘提现入口',
+            scenario: `租户${TENANT_ID} 会员${member.userId} 达到N=${N}次成功提现后提交邀请转盘USDT提现`,
+            expected: '应放行(code=0, msgCode=0)',
+            actual: `code=${res && res.code} msgCode=${res && res.msgCode} msg="${res && res.msg}"`,
+            memberId: member.userId,
+            passed: actuallyAllowed,
+        });
     } else {
         results.push({ pass: false, label: `达到N=${N}次后应放行(前置攒成功次数失败,未测)` });
+        assertCase({
+            caseName: 'USDT提现限制-邀请转盘提现入口',
+            scenario: `租户${TENANT_ID} 会员${member.userId} 达到N=${N}次成功提现后提交邀请转盘USDT提现`,
+            expected: '应放行(code=0, msgCode=0)',
+            actual: `前置攒${N}次成功银行卡提现失败，未能发起提交`,
+            memberId: member.userId,
+            passed: null, // 不是业务规则没生效，是前置攒成功次数这步没完成，不计入通过率
+        });
     }
 
     // 收尾：把开关关掉

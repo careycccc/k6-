@@ -1,4 +1,4 @@
-import { sleep } from 'k6';
+import { check, sleep } from 'k6';
 import { logger } from '../../../../libs/utils/logger.js';
 import { sendRequest } from '../../common/request.js';
 import { getErrorMessage } from '../../uploadFile/uploadFactory.js';
@@ -108,8 +108,12 @@ function handleSwitchConfig(token, settingKey, currentValue, updateApi, tag, val
             value2: value2
         };
         const closeResult = sendRequest(closePayload, updateApi, tag, false, token, forceTenant);
-
-        if (!closeResult || (closeResult.msgCode !== undefined && closeResult.msgCode !== 0)) {
+        const closeOk = !!closeResult && (closeResult.msgCode === undefined || closeResult.msgCode === 0);
+        // 全局配置开关的覆盖式写操作，所有调用方(champion/codeWashing/dailyTasks/
+        // inviteTurntable/MegaJackpot/newagent)都预期应该成功，补基础健康检查，
+        // 避免失败只停留在日志文字里。check名字带上调用方tag，便于k6统计区分来源
+        check(closeResult, { [`[${tag}] 配置开关应能先关闭`]: () => closeOk });
+        if (!closeOk) {
             return {
                 success: false,
                 message: `关闭 ${settingKey} 失败: ${closeResult?.msg || '未知错误'}`
@@ -132,8 +136,9 @@ function handleSwitchConfig(token, settingKey, currentValue, updateApi, tag, val
         value2: value2
     };
     const openResult = sendRequest(openPayload, updateApi, tag, false, token, forceTenant);
-
-    if (!openResult || (openResult.msgCode !== undefined && openResult.msgCode !== 0)) {
+    const openOk = !!openResult && (openResult.msgCode === undefined || openResult.msgCode === 0);
+    check(openResult, { [`[${tag}] 配置开关应能成功开启`]: () => openOk });
+    if (!openOk) {
         return {
             success: false,
             message: `开启 ${settingKey} 失败: ${openResult?.msg || '未知错误'}`
@@ -162,8 +167,9 @@ function handleNumberConfig(token, settingKey, currentValue, updateApi, tag, val
         value2: value2
     };
     const result = sendRequest(payload, updateApi, tag, false, token, forceTenant);
-
-    if (!result || (result.msgCode !== undefined && result.msgCode !== 0)) {
+    const ok = !!result && (result.msgCode === undefined || result.msgCode === 0);
+    check(result, { [`[${tag}] 数字类配置应能成功设置`]: () => ok });
+    if (!ok) {
         return {
             success: false,
             message: `设置 ${settingKey} 失败: ${result?.msg || '未知错误'}`
@@ -194,8 +200,9 @@ function handleStringConfig(token, settingKey, currentValue, targetValue, update
         value2: value2
     };
     const result = sendRequest(payload, updateApi, tag, false, token, forceTenant);
-
-    if (!result || (result.msgCode !== undefined && result.msgCode !== 0)) {
+    const ok = !!result && (result.msgCode === undefined || result.msgCode === 0);
+    check(result, { [`[${tag}] 字符类配置应能成功设置`]: () => ok });
+    if (!ok) {
         return {
             success: false,
             message: `设置 ${settingKey} 失败: ${result?.msg || '未知错误'}`

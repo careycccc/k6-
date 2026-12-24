@@ -24,6 +24,7 @@ import { getTimeRandom, generateCryptoRandomString } from '../../utils/utils.js'
 import { randomDigits } from '../../../libs/common/random.js';
 import { generateIFSC, getFrontRealName } from './addWalletApi.js';
 import { setBankUniqueness } from './rechargeWithdrawSetting.js';
+import { assertCase } from '../../../libs/testAssert.js';
 
 export const options = { vus: 1, iterations: 1 };
 
@@ -146,11 +147,27 @@ export default function (data) {
     console.log(`C响应msgCode=${bodyC && bodyC.msgCode}  D响应msgCode=${bodyD && bodyD.msgCode}`);
     console.log(`后台实查: C持有该卡=${cHasCard}  D持有该卡=${dHasCard}`);
 
+    let passed, actual;
     if (cHasCard && dHasCard) {
+        passed = false;
+        actual = '两个用户同时持有该卡(并发漏洞)';
         console.error(`❌❌❌ 发现并发漏洞！同一张卡被两个用户同时持有，唯一性约束在并发场景下失效！`);
     } else if (cHasCard || dHasCard) {
+        passed = true;
+        actual = `仅${cHasCard ? 'C' : 'D'}持有该卡`;
         console.log(`✅ 符合预期：只有一方成功持有这张卡，唯一性约束在并发下依然生效`);
     } else {
+        passed = null; // 两边都没有，多半是请求本身都失败了，不是业务规则没生效，不计入通过率
+        actual = '两边都没有这张卡(请求可能都失败，需人工排查上面的响应详情)';
         console.warn(`⚠️ 两边都没有这张卡，两个请求可能都失败了，需要看上面的响应详情排查原因`);
     }
+
+    assertCase({
+        caseName: '并发绑定同一张银行卡',
+        scenario: `租户${tenantId} 用户C=${memberC.phone} 用户D=${memberD.phone} 同时绑定同一张卡号${fixedCardNo}`,
+        expected: '唯一性约束在并发场景下依然生效(后台实查最多一方持有)',
+        actual,
+        memberId: `${userIdC},${userIdD}`,
+        passed,
+    });
 }

@@ -22,6 +22,7 @@
  */
 
 import http from 'k6/http';
+import { check } from 'k6';
 import { tenantAdminLogin } from '../../../../libs/http/tenantRequest.js';
 import { SignedHttpClient } from '../../../../libs/utils/signature.js';
 import { getTimeRandom } from '../../../utils/utils.js';
@@ -135,6 +136,7 @@ export function setup() {
     // ── 第1页：拿 totalCount，并收集第1页数据 ────────────────
     const firstResp = http.batch([buildPageRequest(1, adminToken)])[0];
     const firstData = parsePage(firstResp);
+    check(firstResp, { [`[${TAG}] 首页用户列表应能查询成功`]: () => !!firstData });
     if (!firstData) throw new Error(`[${TAG}] 第1页请求失败: status=${firstResp ? firstResp.status : 'null'}`);
 
     const totalCount = firstData.totalCount || 0;
@@ -167,6 +169,7 @@ export function setup() {
             let reachedTarget = false;
             for (let i = 0; i < responses.length; i++) {
                 const data = parsePage(responses[i]);
+                check(responses[i], { [`[${TAG}] 分页用户列表应能查询成功`]: () => !!(data && data.list) });
                 if (!data || !data.list) {
                     console.warn(`[${TAG}] 第 ${start + i} 页失败，跳过`);
                     continue;

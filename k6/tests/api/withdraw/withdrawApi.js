@@ -2,7 +2,13 @@
  * 提现相关接口封装 - 多租户版本
  */
 
+import { check } from 'k6';
 import { tenantRequest, tenantQueryRequest } from '../../../libs/http/tenantRequest.js';
+
+// 2026-12-23 命名/质量改造：本文件是提现相关前台接口的API封装（库函数，非独立脚本）。
+// 查询/申请类函数补基础健康检查（请求是否成功），setWithdrawPassword 刻意保留原样——
+// 该函数设计上就是"把真实响应体原样交给调用方自己判断成功/跳过"（提现密码可能已设置过），
+// 不适合在这里预设对错。
 
 /**
  * 获取提现基础信息
@@ -17,7 +23,9 @@ export function getWithdrawBasicInfo(token) {
 
     const response = tenantRequest(api, payload, { token, isDesk: true });
 
-    if (!response || response.msgCode !== 0) {
+    const ok = response && response.msgCode === 0;
+    check(response, { [`[${tag}] 请求应成功`]: () => ok });
+    if (!ok) {
         console.error(`[${tag}] 获取提现基础信息失败:`, response);
         return null;
     }
@@ -40,7 +48,9 @@ export function getUserWithdrawWallet(token, withdrawType) {
 
     const response = tenantRequest(api, payload, { token, isDesk: true });
 
-    if (!response || response.msgCode !== 0) {
+    const ok = response && response.msgCode === 0;
+    check(response, { [`[${tag}] 请求应成功`]: () => ok });
+    if (!ok) {
         console.error(`[${tag}] 获取用户提现钱包失败:`, response);
         return null;
     }
@@ -101,7 +111,9 @@ export function withdrawApply(token, amount, walletId, withdrawCategoryId, withd
 
     console.log(`[${tag}] 提现申请响应:`, JSON.stringify(response, null, 2));
 
-    if (!response || response.msgCode !== 0) {
+    const ok = response && response.msgCode === 0;
+    check(response, { [`[${tag}] 提现申请应成功`]: () => ok });
+    if (!ok) {
         console.error(`[${tag}] 提现申请失败:`, response);
         return null;
     }
@@ -133,7 +145,9 @@ export function getWithdrawHistory(token, startTime, endTime, pageNo = 1, pageSi
 
     const response = tenantQueryRequest(api, payload, { token, isDesk: true, pageNo, pageSize });
 
-    if (!response || !response.list) {
+    const ok = response && !!response.list;
+    check(response, { [`[${tag}] 请求应成功`]: () => ok });
+    if (!ok) {
         console.error(`[${tag}] 获取提现历史失败`);
         return null;
     }

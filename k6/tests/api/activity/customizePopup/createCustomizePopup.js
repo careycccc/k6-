@@ -1,8 +1,9 @@
-import { sleep } from 'k6';
+import { check, sleep } from 'k6';
 import { logger } from '../../../../libs/utils/logger.js';
 import { sendRequest, sendQueryRequest } from '../../common/request.js';
 import { createImageUploader, handleImageUpload, getErrorMessage } from '../../uploadFile/uploadFactory.js';
 import { getActiveLangs } from '../../../../config/languageConfig.js';
+import { markTitle } from '../../../../libs/testDataMarker.js';
 
 export const createCustomizePopupTag = 'createCustomizePopup';
 
@@ -179,7 +180,7 @@ function createPopups(data) {
 
         // 构建payload
         const payload = {
-            title: config.title,
+            title: markTitle(config.title),
             sort: config.sort,
             validType: config.validType,
             frequency: config.frequency,
@@ -200,8 +201,10 @@ function createPopups(data) {
 
         try {
             const result = sendRequest(payload, api, createCustomizePopupTag, false, token, true);
+            const ok = !!(result && result.msgCode === 0);
+            check(result, { [`[${createCustomizePopupTag}] 创建定制化弹窗应成功`]: () => ok });
 
-            if (result && result.msgCode === 0) {
+            if (ok) {
                 logger.info(`[${createCustomizePopupTag}] 创建定制化弹窗成功: ${config.title}`);
                 successCount++;
                 // 缓存图片路径
@@ -302,8 +305,10 @@ function startPopups(data, ids) {
 
         try {
             const result = sendRequest(payload, api, createCustomizePopupTag, false, token, true);
+            const ok = !!(result && result.msgCode === 0);
+            check(result, { [`[${createCustomizePopupTag}] 启动定制化弹窗应成功`]: () => ok });
 
-            if (result && result.msgCode === 0) {
+            if (ok) {
                 logger.info(`[${createCustomizePopupTag}] 启动定制化弹窗成功 ID: ${id}`);
                 successCount++;
                 sleep(0.5);

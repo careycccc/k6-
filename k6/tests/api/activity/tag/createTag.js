@@ -1,8 +1,11 @@
-import { sleep } from 'k6';
+import { check, sleep } from 'k6';
 import { logger } from '../../../../libs/utils/logger.js';
 import { sendRequest, sendQueryRequest } from '../../common/request.js';
 import { getErrorMessage } from '../../uploadFile/uploadFactory.js';
 
+// 说明：手动/基础/组合标签的 name/tagName 是后台运营规则的命名标识符，
+// 不是推送给真实会员看的展示文案；且 compositeTagConfigs.basicTagNames 依赖
+// 与 basicTagConfigs.tagName 逐字相等做精确匹配，不适用测试数据出厂标记（加前缀会破坏匹配）。
 export const createTagTag = 'createTag';
 
 // 手动标签配置列表
@@ -259,6 +262,9 @@ function createManualTags(data) {
             logger.info(`[${createTagTag}] 标签创建响应: ${JSON.stringify(result)}`);
 
             // 检查响应
+            const tagOk = !!(result && (result.msgCode === 0 || result.msgCode === 2103 || result.msgCode === 2021));
+            check(result, { [`[${createTagTag}] 手动标签应能创建成功或已存在`]: () => tagOk });
+
             if (result && result.msgCode === 0) {
                 successCount++;
                 logger.info(`[${createTagTag}] 标签 "${tagConfig.name}" 创建成功`);
@@ -328,6 +334,7 @@ function queryTagList(data) {
 
         if (!result) {
             logger.error(`[${createTagTag}] 查询标签列表失败: 响应为空`);
+            check(null, { [`[${createTagTag}] 应能查到刚创建的手动标签`]: () => false });
             return {
                 success: false,
                 message: '查询标签列表失败: 响应为空',
@@ -343,6 +350,7 @@ function queryTagList(data) {
         if (result.msgCode !== undefined) {
             if (result.msgCode !== 0) {
                 logger.error(`[${createTagTag}] 查询标签列表失败: ${result.msg}`);
+                check(null, { [`[${createTagTag}] 应能查到刚创建的手动标签`]: () => false });
                 return {
                     success: false,
                     message: `查询标签列表失败: ${result.msg || '未知错误'}`,
@@ -358,6 +366,7 @@ function queryTagList(data) {
 
         if (!tagList || !Array.isArray(tagList) || tagList.length === 0) {
             logger.error(`[${createTagTag}] 标签列表为空`);
+            check(null, { [`[${createTagTag}] 应能查到刚创建的手动标签`]: () => false });
             return {
                 success: false,
                 message: '标签列表为空',
@@ -366,6 +375,7 @@ function queryTagList(data) {
             };
         }
 
+        check(null, { [`[${createTagTag}] 应能查到刚创建的手动标签`]: () => true });
         logger.info(`[${createTagTag}] 查询到 ${tagList.length} 个标签`);
 
         // 创建标签名称到ID的映射
@@ -428,6 +438,9 @@ function createBasicTags(data) {
             logger.info(`[${createTagTag}] 基础标签创建响应: ${JSON.stringify(result)}`);
 
             // 检查响应
+            const basicTagOk = !!(result && (result.msgCode === 0 || result.msgCode === 2103 || result.msgCode === 2021));
+            check(result, { [`[${createTagTag}] 基础标签应能创建成功或已存在`]: () => basicTagOk });
+
             if (result && result.msgCode === 0) {
                 successCount++;
                 logger.info(`[${createTagTag}] 基础标签 "${tagConfig.tagName}" 创建成功`);
@@ -496,6 +509,7 @@ function queryBasicTagList(data) {
 
         if (!result) {
             logger.error(`[${createTagTag}] 查询基础标签列表失败: 响应为空`);
+            check(null, { [`[${createTagTag}] 应能查到刚创建的基础标签`]: () => false });
             return {
                 success: false,
                 message: '查询基础标签列表失败: 响应为空',
@@ -515,6 +529,7 @@ function queryBasicTagList(data) {
         } else if (result.msgCode !== undefined) {
             if (result.msgCode !== 0) {
                 logger.error(`[${createTagTag}] 查询基础标签列表失败: ${result.msg}`);
+                check(null, { [`[${createTagTag}] 应能查到刚创建的基础标签`]: () => false });
                 return {
                     success: false,
                     message: `查询基础标签列表失败: ${result.msg || '未知错误'}`,
@@ -532,6 +547,7 @@ function queryBasicTagList(data) {
 
         if (!basicTagList || !Array.isArray(basicTagList) || basicTagList.length === 0) {
             logger.error(`[${createTagTag}] 基础标签列表为空`);
+            check(null, { [`[${createTagTag}] 应能查到刚创建的基础标签`]: () => false });
             return {
                 success: false,
                 message: '基础标签列表为空',
@@ -540,6 +556,7 @@ function queryBasicTagList(data) {
             };
         }
 
+        check(null, { [`[${createTagTag}] 应能查到刚创建的基础标签`]: () => true });
         logger.info(`[${createTagTag}] 查询到 ${basicTagList.length} 个基础标签`);
 
         // 创建基础标签名称到ID的映射
@@ -617,6 +634,7 @@ function createCompositeTags(data) {
             if (missingTags.length > 0) {
                 failedTags.push(tagConfig.tagName);
                 logger.error(`[${createTagTag}] 组合标签 "${tagConfig.tagName}" 缺少基础标签: ${missingTags.join(', ')}`);
+                check(null, { [`[${createTagTag}] 组合标签应能创建成功或已存在`]: () => false });
                 continue;
             }
 
@@ -639,6 +657,9 @@ function createCompositeTags(data) {
             logger.info(`[${createTagTag}] 组合标签创建响应: ${JSON.stringify(result)}`);
 
             // 检查响应
+            const compositeTagOk = !!(result && (result.msgCode === 0 || result.msgCode === 2103 || result.msgCode === 2021));
+            check(result, { [`[${createTagTag}] 组合标签应能创建成功或已存在`]: () => compositeTagOk });
+
             if (result && result.msgCode === 0) {
                 successCount++;
                 logger.info(`[${createTagTag}] 组合标签 "${tagConfig.tagName}" 创建成功`);
@@ -705,6 +726,7 @@ function queryCompositeTagList(data) {
 
         if (!result) {
             logger.error(`[${createTagTag}] 查询组合标签列表失败: 响应为空`);
+            check(null, { [`[${createTagTag}] 应能查到刚创建的组合标签`]: () => false });
             return {
                 success: false,
                 message: '查询组合标签列表失败: 响应为空',
@@ -724,6 +746,7 @@ function queryCompositeTagList(data) {
         } else if (result.msgCode !== undefined) {
             if (result.msgCode !== 0) {
                 logger.error(`[${createTagTag}] 查询组合标签列表失败: ${result.msg}`);
+                check(null, { [`[${createTagTag}] 应能查到刚创建的组合标签`]: () => false });
                 return {
                     success: false,
                     message: `查询组合标签列表失败: ${result.msg || '未知错误'}`,
@@ -741,6 +764,7 @@ function queryCompositeTagList(data) {
 
         if (!compositeTagList || !Array.isArray(compositeTagList) || compositeTagList.length === 0) {
             logger.error(`[${createTagTag}] 组合标签列表为空`);
+            check(null, { [`[${createTagTag}] 应能查到刚创建的组合标签`]: () => false });
             return {
                 success: false,
                 message: '组合标签列表为空',
@@ -749,6 +773,7 @@ function queryCompositeTagList(data) {
             };
         }
 
+        check(null, { [`[${createTagTag}] 应能查到刚创建的组合标签`]: () => true });
         logger.info(`[${createTagTag}] 查询到 ${compositeTagList.length} 个组合标签`);
 
         // 创建组合标签名称到ID的映射

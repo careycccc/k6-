@@ -1,4 +1,4 @@
-import { sleep } from 'k6';
+import { check, sleep } from 'k6';
 import { logger } from '../../../../libs/utils/logger.js';
 import { runMemberLimitAdapter } from '../memberLimitAdapter/adapter.js';
 import { AdminLogin } from '../../login/adminlogin.test.js';
@@ -30,17 +30,21 @@ function getOrCreateGroup(adminToken, groupName) {
     const res = sendQueryRequest(payloadGet, apiGet, 'GroupSetup', false, adminToken, true);
     let list = res?.data?.list || res?.list || [];
     let group = list.find(g => g.name === groupName);
-    if (group) return group.id;
+    if (group) {
+        check(group, { '[PartnerBonusLimit] 环境依赖分组应能确保存在': () => true });
+        return group.id;
+    }
 
     logger.info(`[PartnerBonusLimit] 创建分组: ${groupName}`);
     const apiSubmit = '/api/Groups/SubmitGroups';
     const payloadSubmit = { tagId: null, name: groupName, remark: `自动化-${groupName}` };
     sendRequest(payloadSubmit, apiSubmit, 'GroupSetup', false, adminToken, true);
     sleep(1.5);
-    
+
     const res2 = sendQueryRequest(payloadGet, apiGet, 'GroupSetup', false, adminToken, true);
     list = res2?.data?.list || res2?.list || [];
     group = list.find(g => g.name === groupName);
+    check(group, { '[PartnerBonusLimit] 环境依赖分组应能确保存在': () => !!group });
     return group ? group.id : null;
 }
 
@@ -50,7 +54,10 @@ function getOrCreateBasicTag(adminToken, tagName, conditionType, color) {
     const res = sendQueryRequest(payloadGet, apiGet, 'TagSetup', false, adminToken, true);
     let list = res?.data || [];
     let tag = list.find(t => t.tagName === tagName);
-    if (tag) return tag.id;
+    if (tag) {
+        check(tag, { '[PartnerBonusLimit] 环境依赖基础标签应能确保存在': () => true });
+        return tag.id;
+    }
 
     logger.info(`[PartnerBonusLimit] 创建基础标签: ${tagName}`);
     const apiSubmit = '/api/TagConfig/SubmitBasicTag';
@@ -61,6 +68,7 @@ function getOrCreateBasicTag(adminToken, tagName, conditionType, color) {
     const res2 = sendQueryRequest(payloadGet, apiGet, 'TagSetup', false, adminToken, true);
     list = res2?.data || [];
     tag = list.find(t => t.tagName === tagName);
+    check(tag, { '[PartnerBonusLimit] 环境依赖基础标签应能确保存在': () => !!tag });
     return tag ? tag.id : null;
 }
 
@@ -70,7 +78,10 @@ function getOrCreateCompositeTag(adminToken, tagName, basicTagId, color) {
     const res = sendQueryRequest(payloadGet, apiGet, 'TagSetup', false, adminToken, true);
     let list = res?.data?.list || res?.data || [];
     let tag = list.find(t => t.tagName === tagName);
-    if (tag) return tag.id;
+    if (tag) {
+        check(tag, { '[PartnerBonusLimit] 环境依赖组合标签应能确保存在': () => true });
+        return tag.id;
+    }
 
     logger.info(`[PartnerBonusLimit] 创建组合标签: ${tagName}`);
     const apiSubmit = '/api/TagConfig/SubmitCompositeTag';
@@ -81,6 +92,7 @@ function getOrCreateCompositeTag(adminToken, tagName, basicTagId, color) {
     const res2 = sendQueryRequest(payloadGet, apiGet, 'TagSetup', false, adminToken, true);
     list = res2?.data?.list || res2?.data || [];
     tag = list.find(t => t.tagName === tagName);
+    check(tag, { '[PartnerBonusLimit] 环境依赖组合标签应能确保存在': () => !!tag });
     return tag ? tag.id : null;
 }
 
@@ -271,8 +283,11 @@ export default function(data) {
 
         const actualSuccess = (afterCount > beforeCount);
 
-        // 8) 断言
-        if (actualSuccess === expectedSuccess) {
+        // 8) 断言：接入 k6 原生 check()，固定文案（不拼 testName），让所有测试用例的结果自动聚合统计
+        const assertOk = actualSuccess === expectedSuccess;
+        check(null, { '合伙人返佣会员准入场景触发结果应符合预期': () => assertOk });
+
+        if (assertOk) {
             logger.info(`[Test: ${testName}] ✅ 验证通过 (期望=${expectedSuccess}, 实际=${actualSuccess})`);
             return true;
         } else {

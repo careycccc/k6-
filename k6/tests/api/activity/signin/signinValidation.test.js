@@ -2,6 +2,7 @@
  * 每日签到验证测试
  */
 
+import { check } from 'k6';
 import { logger } from '../../../../libs/utils/logger.js';
 import { AdminLogin } from '../../login/adminlogin.test.js';
 import { getEnvByTenantId, ENV_CONFIG } from '../../../../config/envconfig.js';
@@ -114,6 +115,7 @@ export default function (data) {
         manualReceiveRate: manualReceiveRate
     });
 
+    check(result, { [`[${TAG}] 每日签到自动化验证流程应能跑通`]: () => result.success === true });
     if (result.success) {
         logger.info(`[${TAG}] ✅ 验证完成`);
     } else {

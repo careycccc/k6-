@@ -1,3 +1,4 @@
+import { check } from 'k6';
 import { logger } from '../../../../libs/utils/logger.js';
 import { sendRequest, sendQueryRequest } from '../../common/request.js';
 import { getErrorMessage } from '../../uploadFile/uploadFactory.js';
@@ -220,6 +221,7 @@ function addRegisterLuckyDouble(data) {
 
         // 检查返回结果
         const isSuccess = result === true || (result && result.msgCode === 0);
+        check(result, { [`[${createluckyDoubleBonusTag}] 注册优惠活动应能添加成功`]: () => isSuccess });
 
         if (isSuccess) {
             logger.info(`[${tag}] 注册优惠活动添加成功`);
@@ -261,9 +263,11 @@ function queryRegisterActivity(data) {
         const payload = {};
 
         const result = sendQueryRequest(payload, api, tag, false, token, true);
+        const queryCheckName = `[${createluckyDoubleBonusTag}] 应能查到刚创建的注册优惠活动`;
 
         if (!result) {
             logger.error(`[${tag}] 查询活动列表失败: 响应为空`);
+            check(result, { [queryCheckName]: () => false });
             return {
                 success: false,
                 message: '查询活动列表失败: 响应为空'
@@ -277,6 +281,7 @@ function queryRegisterActivity(data) {
         if (result.msgCode !== undefined) {
             if (result.msgCode !== 0) {
                 logger.error(`[${tag}] 查询活动列表失败: ${result.msg}`);
+                check(result, { [queryCheckName]: () => false });
                 return {
                     success: false,
                     message: `查询活动列表失败: ${result.msg || '未知错误'}`
@@ -291,6 +296,7 @@ function queryRegisterActivity(data) {
 
         if (!activityList || !Array.isArray(activityList) || activityList.length === 0) {
             logger.error(`[${tag}] 活动列表为空`);
+            check(result, { [queryCheckName]: () => false });
             return {
                 success: false,
                 message: '活动列表为空'
@@ -302,6 +308,7 @@ function queryRegisterActivity(data) {
         // 获取第一项的ID
         const activityId = activityList[0].id;
         logger.info(`[${tag}] 活动ID: ${activityId}`);
+        check(result, { [queryCheckName]: () => true });
 
         return {
             success: true,
@@ -344,9 +351,12 @@ function openRegisterActivity(data, activityId) {
 
         logger.info(`[${tag}] 开启响应: ${JSON.stringify(result)}`);
 
+        const openCheckName = `[${createluckyDoubleBonusTag}] 注册优惠活动应能成功开启(或已处于开启状态)`;
+
         // 特殊处理：msgCode 6063 表示同类型活动已开启，视为成功（警告）
         if (result && result.msgCode === 6063) {
             logger.warn(`[${tag}] ⚠️ 同类型活动已开启，禁止重复开启: ${result.msg}`);
+            check(result, { [openCheckName]: () => true });
             return {
                 success: true,
                 message: `活动已存在并开启（跳过重复开启）: ${result.msg}`,
@@ -356,6 +366,7 @@ function openRegisterActivity(data, activityId) {
 
         // 检查返回结果
         const isSuccess = result === true || (result && result.msgCode === 0);
+        check(result, { [openCheckName]: () => isSuccess });
 
         if (isSuccess) {
             logger.info(`[${tag}] 注册优惠活动开启成功`);
@@ -500,6 +511,7 @@ function addAutoLuckyDouble(data) {
 
         // 检查返回结果
         const isSuccess = result === true || (result && result.msgCode === 0);
+        check(result, { [`[${createluckyDoubleBonusTag}] 自动优惠活动应能添加成功`]: () => isSuccess });
 
         if (isSuccess) {
             logger.info(`[${tag}] 自动优惠活动添加成功`);
@@ -541,9 +553,11 @@ function queryAutoActivity(data) {
         const payload = {};
 
         const result = sendQueryRequest(payload, api, tag, false, token, true);
+        const queryCheckName = `[${createluckyDoubleBonusTag}] 应能查到刚创建的自动优惠活动`;
 
         if (!result) {
             logger.error(`[${tag}] 查询活动列表失败: 响应为空`);
+            check(result, { [queryCheckName]: () => false });
             return {
                 success: false,
                 message: '查询活动列表失败: 响应为空'
@@ -557,6 +571,7 @@ function queryAutoActivity(data) {
         if (result.msgCode !== undefined) {
             if (result.msgCode !== 0) {
                 logger.error(`[${tag}] 查询活动列表失败: ${result.msg}`);
+                check(result, { [queryCheckName]: () => false });
                 return {
                     success: false,
                     message: `查询活动列表失败: ${result.msg || '未知错误'}`
@@ -571,6 +586,7 @@ function queryAutoActivity(data) {
 
         if (!activityList || !Array.isArray(activityList) || activityList.length === 0) {
             logger.error(`[${tag}] 活动列表为空`);
+            check(result, { [queryCheckName]: () => false });
             return {
                 success: false,
                 message: '活动列表为空'
@@ -582,6 +598,7 @@ function queryAutoActivity(data) {
         // 获取第一项的ID
         const activityId = activityList[0].id;
         logger.info(`[${tag}] 活动ID: ${activityId}`);
+        check(result, { [queryCheckName]: () => true });
 
         return {
             success: true,
@@ -624,9 +641,12 @@ function openAutoActivity(data, activityId) {
 
         logger.info(`[${tag}] 开启响应: ${JSON.stringify(result)}`);
 
+        const openCheckName = `[${createluckyDoubleBonusTag}] 自动优惠活动应能成功开启(或已处于开启状态)`;
+
         // 特殊处理：msgCode 6063 表示同类型活动已开启，视为成功（警告）
         if (result && result.msgCode === 6063) {
             logger.warn(`[${tag}] ⚠️ 同类型活动已开启，禁止重复开启: ${result.msg}`);
+            check(result, { [openCheckName]: () => true });
             return {
                 success: true,
                 message: `活动已存在并开启（跳过重复开启）: ${result.msg}`,
@@ -636,6 +656,7 @@ function openAutoActivity(data, activityId) {
 
         // 检查返回结果
         const isSuccess = result === true || (result && result.msgCode === 0);
+        check(result, { [openCheckName]: () => isSuccess });
 
         if (isSuccess) {
             logger.info(`[${tag}] 自动优惠活动开启成功`);
@@ -777,6 +798,7 @@ function addManualLuckyDouble(data) {
 
         // 检查返回结果
         const isSuccess = result === true || (result && result.msgCode === 0);
+        check(result, { [`[${createluckyDoubleBonusTag}] 手动优惠活动应能添加成功`]: () => isSuccess });
 
         if (isSuccess) {
             logger.info(`[${tag}] 手动优惠活动添加成功`);
@@ -828,9 +850,11 @@ function queryManualActivity(data) {
         logger.info(`[${tag}] 查询时间范围: ${beginTime} - ${endTime}`);
 
         const result = sendQueryRequest(payload, api, tag, false, token, true);
+        const queryCheckName = `[${createluckyDoubleBonusTag}] 应能查到刚创建的手动优惠活动`;
 
         if (!result) {
             logger.error(`[${tag}] 查询活动列表失败: 响应为空`);
+            check(result, { [queryCheckName]: () => false });
             return {
                 success: false,
                 message: '查询活动列表失败: 响应为空'
@@ -844,6 +868,7 @@ function queryManualActivity(data) {
         if (result.msgCode !== undefined) {
             if (result.msgCode !== 0) {
                 logger.error(`[${tag}] 查询活动列表失败: ${result.msg}`);
+                check(result, { [queryCheckName]: () => false });
                 return {
                     success: false,
                     message: `查询活动列表失败: ${result.msg || '未知错误'}`
@@ -858,6 +883,7 @@ function queryManualActivity(data) {
 
         if (!activityList || !Array.isArray(activityList) || activityList.length === 0) {
             logger.error(`[${tag}] 活动列表为空`);
+            check(result, { [queryCheckName]: () => false });
             return {
                 success: false,
                 message: '活动列表为空'
@@ -869,6 +895,7 @@ function queryManualActivity(data) {
         // 获取第一项的ID
         const activityId = activityList[0].id;
         logger.info(`[${tag}] 活动ID: ${activityId}`);
+        check(result, { [queryCheckName]: () => true });
 
         return {
             success: true,
@@ -911,9 +938,12 @@ function openManualActivity(data, activityId) {
 
         logger.info(`[${tag}] 开启响应: ${JSON.stringify(result)}`);
 
+        const openCheckName = `[${createluckyDoubleBonusTag}] 手动优惠活动应能成功开启(或已处于开启状态)`;
+
         // 特殊处理：msgCode 6063 表示同类型活动已开启，视为成功（警告）
         if (result && result.msgCode === 6063) {
             logger.warn(`[${tag}] ⚠️ 同类型活动已开启，禁止重复开启: ${result.msg}`);
+            check(result, { [openCheckName]: () => true });
             return {
                 success: true,
                 message: `活动已存在并开启（跳过重复开启）: ${result.msg}`,
@@ -923,6 +953,7 @@ function openManualActivity(data, activityId) {
 
         // 检查返回结果
         const isSuccess = result === true || (result && result.msgCode === 0);
+        check(result, { [openCheckName]: () => isSuccess });
 
         if (isSuccess) {
             logger.info(`[${tag}] 手动优惠活动开启成功`);

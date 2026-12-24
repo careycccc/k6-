@@ -3,8 +3,40 @@ import { resolveApiRoute } from '../../config/environment.js';
 import { getLogger } from '../utils/logger.js';
 import { SignedHttpClient } from '../utils/signature.js';
 import { getBaseUrl } from './core.js';
+import { resolveTenant } from './primitives.js';
+import { getGroupToken, isTenantDomainMismatch } from './groupRouting.js';
+import { backendLogin } from './tenantRequest.js';
+import { getEnvByTenantId } from '../../config/envconfig.js';
 
 const logger = getLogger();
+
+// 登录接口本身不纳入"请求级集团优先"机制——它的用户名密码是商户私有账号体系的凭证，
+// 集团后台认不出来，必须老老实实走商户域名（和 primitives.js/tenantRequest.js 的
+// isLoginApi 特判同一个道理）。理论上 httpClient 单例从不会被传入这个 endpoint
+// 调用（登录走 tenantRequest.js 的独立实现），这里只是防御性保护。
+const SKIP_GROUP_PRIORITY_ENDPOINTS = ['/api/Login/Login'];
+
+// 商户 token 懒加载缓存：VU 级（k6 每个 VU 独立 JS 运行时，模块级对象天然按 VU 隔离，
+// 风格同 groupRouting.js 的 groupLoginState）。给"请求级集团优先"机制命中 tenant/domain
+// 不匹配、需要降级到商户身份、且调用方本身没有通过 setAuthToken 预先持有商户 token 的
+// 场景（现状 100+ 处纯查询调用点）用（2026-12-23 新增）。
+const merchantTokenState = {};
+
+function getMerchantToken(tenant) {
+  if (merchantTokenState[tenant] !== undefined) return merchantTokenState[tenant];
+  const env = getEnvByTenantId(tenant);
+  const token = backendLogin(env.ADMIN_USERNAME, env.ADMIN_PASSWORD, env.GOOGLE_SECRET, tenant);
+  merchantTokenState[tenant] = token;
+  return token;
+}
+
+function safeParseJson(body) {
+  try {
+    return JSON.parse(body);
+  } catch (e) {
+    return null;
+  }
+}
 
 export class HttpClient extends SignedHttpClient {
   constructor(baseConfig = {}) {
@@ -57,35 +89,24 @@ export class HttpClient extends SignedHttpClient {
     }
   }
 
-  // 最简请求：直接返回 k6 原生 response
-
-  request(method, endpoint, data = null, config = {}, isDesk = true) {
-    // 租户/域名规则与 tenantRequest 一致（libs/http/core.js）：以前这里只认 TENANT_ID，与 URL 用的 TENANT 不一致
-    // 2026-10-30：默认优先走集团查询，集团登录失败时自动降级为商户自己的域名（见
-    // config/environment.js 的 resolveApiRoute / libs/http/groupRouting.js）。
-    // config.fullUrl 是调用方明确指定域名的逃生舱口——这种场景不套集团的 tenantId
-    // 头，调用方既然手动指定了域名，就不该被自动画蛇添足。
-    let url, domainUrl, extraHeaders = {};
-    if (config.fullUrl) {
-      url = config.fullUrl;
-      const match = config.fullUrl.match(/^(https?:\/\/[^\/]+)/);
-      domainUrl = match ? match[1] : getBaseUrl(isDesk);
-    } else {
-      // config.forceTenant：强制走商户自己的域名，不套集团路由（2026-10-30 新增）。
-      // 给已经用商户 token 登录的调用方用，否则 token 和路由会不同步，报 "Account
-      // type does not match the admin site"（已实测踩坑，见 resolveQueryRoute 注释）。
-      const route = resolveApiRoute(endpoint, isDesk, config.forceTenant === true);
-      url = route.url;
-      domainUrl = route.baseUrl;
-      extraHeaders = route.extraHeaders;
-    }
-    //logger.info(`请求的url:  ${url}`);
-
+  /**
+   * 实际构造 headers、签名、发送 http 请求、返回原生 response。被 request() 调用
+   * 1~2 次——命中"请求级集团优先"机制的降级判定时会被调用第二次（2026-12-23 新增，
+   * 从原 request() 方法体拆出，行为完全不变，只是变成可复用的内部步骤）。
+   * @param {string} authTokenOverride - 非空时显式覆盖 Authorization（用于"集团身份
+   *   尝试"阶段必须用独立的集团 token，不能沿用 this.defaultHeaders 里可能已有的商户
+   *   token；为 null/undefined 时不覆盖，沿用 this.defaultHeaders 原有的值，即调用方
+   *   自己通过 setAuthToken 设置过的 token）。
+   */
+  _dispatch(method, url, domainUrl, extraHeaders, authTokenOverride, data, config) {
     config.headers = generateRequestBody(config, domainUrl);
 
     // 添加默认 headers；extraHeaders（集团模式下的 tenantId 头）放最后，确保不会
     // 被 defaultHeaders / config.headers 意外覆盖
     const headers = { ...this.defaultHeaders, ...config.headers, ...extraHeaders };
+    if (authTokenOverride) {
+      headers['Authorization'] = `Bearer ${authTokenOverride}`;
+    }
 
     let body = null;
     if (data) {
@@ -136,9 +157,63 @@ export class HttpClient extends SignedHttpClient {
       });
     }
 
-    // 只做 check，不修改 response
-    //check(response, checks);
-    // 直接返回原生 response（安全）
+    return response;
+  }
+
+  request(method, endpoint, data = null, config = {}, isDesk = true) {
+    // 租户/域名规则与 tenantRequest 一致（libs/http/core.js）：以前这里只认 TENANT_ID，与 URL 用的 TENANT 不一致
+    // 2026-12-23：改为"请求级集团优先，命中 tenant/domain 不匹配才降级商户"（全项目
+    // 后台查询+写操作统一适用）。config.forceTenant 不再决定"第一次要不要先试集团"——
+    // 否则全项目 165 处显式 forceTenant:true 的调用点会继续把集团优先短路掉，新机制
+    // 形同虚设（这正是本次改造要解决的问题：以前只有"登录"这一步会尝试集团，后续业务
+    // 请求早就退化成商户模式）。resolveApiRoute(endpoint, isDesk, false) 本身在集团不
+    // 可用（未配置/登录失败）时就会自动降级到商户路由，所以第一次解析要么是集团模式，
+    // 要么已经是终态的商户模式，不需要额外处理。
+    // config.fullUrl 是调用方明确指定域名的逃生舱口——这种场景不套集团的 tenantId
+    // 头，调用方既然手动指定了域名，就不该被自动画蛇添足，也不纳入这套降级机制。
+    let url, domainUrl, extraHeaders = {}, isGroupMode = false;
+    if (config.fullUrl) {
+      url = config.fullUrl;
+      const match = config.fullUrl.match(/^(https?:\/\/[^\/]+)/);
+      domainUrl = match ? match[1] : getBaseUrl(isDesk);
+    } else {
+      const skipGroupPriority = SKIP_GROUP_PRIORITY_ENDPOINTS.includes(endpoint);
+      const route = resolveApiRoute(endpoint, isDesk, skipGroupPriority);
+      url = route.url;
+      domainUrl = route.baseUrl;
+      extraHeaders = route.extraHeaders;
+      isGroupMode = !skipGroupPriority && route.isGroupMode === true;
+    }
+    //logger.info(`请求的url:  ${url}`);
+
+    // 集团模式下，Authorization 必须是 getGroupToken() 独立拿到的集团 token，不能沿用
+    // 调用方可能通过 setAuthToken 设置过的商户 token——否则"集团域名+商户token"几乎
+    // 必然报 "Account type does not match the admin site"（这也是本次改造要避免的
+    // 旧坑：以前"集团优先"只发生在登录那一步，就是因为业务请求的 token 和路由没有
+    // 同步切换过）。
+    const tenant = resolveTenant();
+    const authOverride = isGroupMode ? getGroupToken(tenant) : null;
+
+    let response = this._dispatch(method, url, domainUrl, extraHeaders, authOverride, data, config);
+
+    // 只有"这次确实是用集团身份发出去的"才需要判断要不要降级重试。isDesk=true（前台，
+    // resolveQueryRoute 内部本来就不会给前台请求返回 isGroupMode:true）、
+    // config.fullUrl、登录接口、或集团本来就不可用（route 已经是终态商户模式）都不会
+    // 进这个分支，维持原有一次性请求的行为。
+    if (isGroupMode) {
+      const parsedBody = safeParseJson(response.body);
+      if (isTenantDomainMismatch(response, parsedBody)) {
+        logger.warn(`[HttpClient] 集团身份请求命中 tenant/domain 不匹配，降级商户身份重试: ${endpoint}`);
+        const merchantRoute = resolveApiRoute(endpoint, isDesk, true);
+        // 调用方已经通过 setAuthToken 持有 token（现状 165 处 forceTenant:true 调用点
+        // 的典型场景）时，这个 token 本来就在 this.defaultHeaders.Authorization 里，
+        // 直接复用（传 null 表示不覆盖）；没有的话（现状 100+ 处纯查询调用点）才懒
+        // 加载登录一次商户管理员账号。
+        const merchantTokenOverride = this.defaultHeaders['Authorization'] ? null : getMerchantToken(tenant);
+        response = this._dispatch(method, merchantRoute.url, merchantRoute.baseUrl, merchantRoute.extraHeaders, merchantTokenOverride, data, config);
+      }
+    }
+
     return response;
   }
   /**

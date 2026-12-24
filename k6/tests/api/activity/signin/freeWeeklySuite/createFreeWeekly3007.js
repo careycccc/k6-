@@ -13,6 +13,7 @@
  *
  * 运行：k6 run -e TENANT_ID=3007 createFreeWeekly3007.js
  */
+import { check } from 'k6';
 import { groupAdminLogin } from '../../../../../libs/http/groupRouting.js';
 import { GROUP_ADMIN_TEST_WITHDRAW_SUPERVISOR } from '../../../../../config/groupAdminConfig.js';
 import { tenantRequest } from '../../../../../libs/http/tenantRequest.js';
@@ -77,6 +78,7 @@ export default function () {
         }
     });
     console.log(`[Step1-maxTimes7] success=${step1.success} msg=${step1.msg} raw=${JSON.stringify(step1.raw)}`);
+    check(step1, { [`[${TAG}] E21 maxTimes=7超出0-6范围，保存应该被拒绝`]: () => step1.success === false });
 
     if (step1.success) {
         logger.warn(`[${TAG}] ⚠️ maxTimes=7竟然保存成功了！E21这条"应被拒绝"的预期落空，activityId=${step1.activityId}，需要人工核实后端是不是真的没有0-6范围校验`);
@@ -94,6 +96,7 @@ export default function () {
         }
     });
     console.log(`[Step2-create] success=${step2.success} msg=${step2.msg} raw=${JSON.stringify(step2.raw)}`);
+    check(step2, { [`[${TAG}] 第二步正式活动造数应能成功`]: () => step2.success === true });
 
     if (!step2.success) {
         logger.error(`[${TAG}] ❌ 第二步创建失败: ${step2.msg} —— 如果是VIP范围重叠相关报错，说明id=100014(前台联调活动)确实挡住了，需要人工决定是否关闭它，这个脚本不会自作主张去关`);
