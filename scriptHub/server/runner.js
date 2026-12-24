@@ -29,6 +29,12 @@ const K6_BIN = process.env.K6_BIN || 'k6';
 const MARKER_RE = /##([A-Z0-9_]+)##\s+([A-Za-z0-9+/=]+)/;
 const ERROR_RE = /\[ERROR\]/;
 const TAIL_KEEP = 40;
+// ARUPI 批量卖单(adminBatchSell.test.js)专属：日志行 "[ArupiAdminSell] 会员xxx
+// 卖出成功 amount=xxx ..." 里的金额，跑完后汇总打印一行方便用户一键复制——不是
+// 通用机制，认准这一个脚本固定打的日志前缀；如果以后改了这行文案，要同步改这里。
+// 和 liveRunner.js 里同名常量保持一致(两个文件各自独立一份，不跨文件共享，
+// 原因同 MARKER_RE/ERROR_RE 已有的重复)。
+const SELL_AMOUNT_RE = /\[ArupiAdminSell\].*?amount=(\d+(?:\.\d+)?)/;
 
 /**
  * 把表单填写的参数值，转成子进程的命令行参数列表 + 额外环境变量。
@@ -238,6 +244,7 @@ function runScript(scriptEntry, formValues) {
         const markers = [];
         const errors = [];
         const tail = [];
+        const sellAmounts = [];
 
         function handleLine(line) {
             if (!line) return;
@@ -252,6 +259,10 @@ function runScript(scriptEntry, formValues) {
             }
             if (ERROR_RE.test(line)) {
                 errors.push(line);
+            }
+            const sellAmountMatch = line.match(SELL_AMOUNT_RE);
+            if (sellAmountMatch) {
+                sellAmounts.push(sellAmountMatch[1]);
             }
             tail.push(line);
             if (tail.length > TAIL_KEEP) tail.shift();
@@ -284,6 +295,12 @@ function runScript(scriptEntry, formValues) {
             const leftoverOut = getStdoutLeftover();
             if (leftoverErr) handleLine(leftoverErr);
             if (leftoverOut) handleLine(leftoverOut);
+            // 全部日志行都 flush 完了，这里才拿到完整的 sellAmounts(k6 多VU并发时各
+            // VU 的 console.log 都走同一条 stderr，所以不需要脚本自己跨VU汇总)，追加
+            // 一行纯文本汇总到 tail 最后面，方便在"查看日志"抽屉里一键复制。
+            if (sellAmounts.length > 0) {
+                handleLine(`[汇总] 本次ARUPI批量卖单金额(共${sellAmounts.length}笔)：${sellAmounts.join(',')}`);
+            }
             const durationMs = Date.now() - startedAt;
 
             let checks = [];

@@ -50,6 +50,10 @@ const WINDOW_MS = 2000; // 聚合窗口：对齐 RunnerGo collector 的 2 秒 ti
 const MARKER_RE = /##([A-Z0-9_]+)##\s+([A-Za-z0-9+/=]+)/;
 const ERROR_RE = /\[ERROR\]/;
 const TAIL_KEEP = 60;
+// ARUPI 批量卖单(adminBatchSell.test.js)专属：日志行 "[ArupiAdminSell] 会员xxx
+// 卖出成功 amount=xxx ..." 里的金额，跑完后汇总打印一行方便用户一键复制——不是
+// 通用机制，认准这一个脚本固定打的日志前缀；如果以后改了这行文案，要同步改这里。
+const SELL_AMOUNT_RE = /\[ArupiAdminSell\].*?amount=(\d+(?:\.\d+)?)/;
 
 // runId -> 运行中/已完成的状态对象（进程退出后也留在内存里，直到服务重启）
 const STATES = new Map();
@@ -232,6 +236,8 @@ function handleLine(st, line) {
         }
     }
     if (ERROR_RE.test(line)) st.errors.push(line);
+    const sellAmountMatch = line.match(SELL_AMOUNT_RE);
+    if (sellAmountMatch) st.sellAmounts.push(sellAmountMatch[1]);
     st.tailLines.push(line);
     if (st.tailLines.length > TAIL_KEEP) st.tailLines.shift();
 }
@@ -335,6 +341,7 @@ function startLoadRun(scriptEntry, formValues, extra) {
         errors: [],
         markers: [],
         tailLines: [],
+        sellAmounts: [],
         checks: [],
         k6Summary: null,
         child,
@@ -364,6 +371,12 @@ function startLoadRun(scriptEntry, formValues, extra) {
         const leftoverOut = getStdoutLeftover();
         if (leftoverErr) handleLine(st, leftoverErr);
         if (leftoverOut) handleLine(st, leftoverOut);
+        // 全部日志行都 flush 完了，这里才拿到完整的 sellAmounts(k6 多VU并发时各
+        // VU 的 console.log 都走同一条 stderr，所以不需要脚本自己跨VU汇总)，追加
+        // 一行纯文本汇总到 tailLines 最后面，方便在"查看日志"抽屉里一键复制。
+        if (st.sellAmounts.length > 0) {
+            handleLine(st, `[汇总] 本次ARUPI批量卖单金额(共${st.sellAmounts.length}笔)：${st.sellAmounts.join(',')}`);
+        }
         tick(runId, true); // 补一次，flush 不满 2 秒的尾段
 
         st.exitCode = exitCode;
