@@ -1,7 +1,7 @@
 import http from 'k6/http';
 import { check } from 'k6';
 import { AdminLogin, adminTag } from '../login/adminlogin.test.js';
-import { ENV_CONFIG } from '../../../config/envconfig.js';
+import { getTenantBaseUrl } from '../../../libs/http/primitives.js';
 import { logger } from '../../../libs/utils/logger.js';
 
 export const uploadInmailFileTag = 'uploadInmailFile';
@@ -47,7 +47,11 @@ export function uploadFile(filePath, token) {
         customPath: '',
     };
 
-    const headerUrl = ENV_CONFIG.BASE_ADMIN_URL;
+    // 必须按当前运行租户（__ENV.TENANT_ID）动态取后台域名，不能用 ENV_CONFIG 单例
+    // （它默认是 3004，只有调用方显式 Object.assign 切换过才会变成其他租户），否则
+    // 跨租户运行时上传请求域名与 token 所属租户不一致，后端会报
+    // "Tenant id not match with domain url"
+    const headerUrl = getTenantBaseUrl(false);
     // 从URL中提取主机名：移除协议前缀(http://或https://)和端口
     const host = headerUrl.replace(/^(https?:\/\/)?([^:\/\s]+).*$/, '$2');
 
@@ -77,7 +81,7 @@ export function uploadFile(filePath, token) {
     };
 
     // 发送POST请求
-    const res = http.post(`${ENV_CONFIG.BASE_ADMIN_URL}/api/UploadFile/UploadToOss`, formData, params);
+    const res = http.post(`${headerUrl}/api/UploadFile/UploadToOss`, formData, params);
 
     // 检查响应
     check(res, {
