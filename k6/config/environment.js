@@ -43,7 +43,7 @@ export function resolveApiRoute(endpoint, isDesk = true, forceTenant = false) {
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
   const version = config.apiVersion ? `/${config.apiVersion}` : '';
 
-  return { url: `${baseUrl}${version}${normalizedPath}`, baseUrl, extraHeaders: route.extraHeaders };
+  return { url: `${baseUrl}${version}${normalizedPath}`, baseUrl, extraHeaders: route.extraHeaders, isGroupMode: route.isGroupMode === true };
 }
 
 /**

@@ -112,10 +112,46 @@ export const GROUP_ADMIN_LIST = [GROUP_ADMIN_TEST, GROUP_ADMIN_UAT];
 
 /**
  * 根据租户ID找到负责汇总它数据的集团后台配置。
+ * 注意：返回值代表"这个租户归属于哪个集团实例"（BASE_URL/COVERS_TENANT_IDS 这类
+ * 实例级信息），不代表"应该用哪个账号登录"——后者请用 getGroupLoginAccountByTenantId()。
+ * blacklistDeviceCommon.js 的 setupAdminAndEnv() 依赖本函数返回 GROUP_ADMIN_TEST/
+ * GROUP_ADMIN_UAT 这两个具体对象本身做 `group === GROUP_ADMIN_TEST` 全等比较，
+ * 不能改变这里的返回语义，否则会破坏那段现有判断。
  * @param {string|number} tenantId
  * @returns {object|null} 对应的 GROUP_ADMIN_* 配置对象，找不到归属时返回 null
  */
 export function getGroupAdminByTenantId(tenantId) {
     const id = Number(tenantId);
     return GROUP_ADMIN_LIST.find(g => g.COVERS_TENANT_IDS.includes(id)) || null;
+}
+
+/**
+ * 根据租户ID找到"真正应该用来登录集团后台的账号"。
+ *
+ * 2026-12-23 新增背景：测试环境集团后台的顶级账号 GROUP_ADMIN_TEST(carey_jd_11_12)
+ * 实测对多个业务模块（Champion/Inmail/ActivityInformation，三个都验证过）均返回
+ * `{"code":14,"msgCode":2,"msg":"No operation permission"}`——不是 tenant/domain
+ * 不匹配，是这个账号本身权限不够。同一个集团后台用 carey_jt_000(GROUP_ADMIN_TEST_KEFU_B)
+ * 登录，三个模块全部 msgCode=0 成功。用户据此明确决策：集团后台（测试环境）统一
+ * 用 carey_jt_000 登录，不用默认的 carey_jd_11_12（用户原话："这个是系统管理员
+ * 基本都会有权限的"）。
+ *
+ * blacklistDeviceCommon.js 的 setupAdminAndEnv() 此前已经用手写的
+ * `if (group === GROUP_ADMIN_TEST) adminToken = groupAdminLogin(GROUP_ADMIN_TEST_KEFU_B)`
+ * 局部绕开过同一个问题——这个函数把那个判断提升成全局统一的账号选择逻辑，这样
+ * getGroupToken()/resolveQueryRoute() 等所有走"集团优先"路径的调用点都能统一受益，
+ * 不用每个调用点各自重复一遍同样的 workaround。
+ *
+ * UAT(GROUP_ADMIN_UAT)部分未经验证，这次不在用户决策范围内，暂时原样返回，不额外
+ * 切换账号——如果以后验证出 UAT 顶级账号也有同样权限问题，再比照这里补一个分支。
+ *
+ * @param {string|number} tenantId
+ * @returns {object|null} 应该用来登录的账号配置对象；tenantId 不属于任何已配置集团
+ *   实例时返回 null（调用方应降级到商户自己登录）。
+ */
+export function getGroupLoginAccountByTenantId(tenantId) {
+    const group = getGroupAdminByTenantId(tenantId);
+    if (!group) return null;
+    if (group === GROUP_ADMIN_TEST) return GROUP_ADMIN_TEST_KEFU_B;
+    return group;
 }
