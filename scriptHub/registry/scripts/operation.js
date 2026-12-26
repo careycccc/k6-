@@ -222,6 +222,9 @@ module.exports = [
         scriptPath: `${PLAYWRITH_DIR}/delivery-verify.js`,
         execMode: 'node',
         argStyle: 'node-env',
+        // 代理白名单(2026-12-25)：只批量登录会员前台账号+拦截前端埋点上报，全程不碰
+        // 后台管理接口(fetchBackendReport当前是未接入的预留TODO)，已核实可走代理。
+        proxyAllowed: true,
         params: [
             { key: 'TENANT', label: '租户ID', type: 'select', required: true, default: '3004', options: TENANT_OPTS },
             { key: 'COUNT', label: '验证账号数(最大500)', type: 'text', default: '5' },

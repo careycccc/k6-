@@ -21,6 +21,7 @@ const crypto = require('crypto');
 const metrics = require('./metrics');
 const reportsStore = require('./reportsStore');
 const { pruneOldRuns } = require('./runsCleanup');
+const { resolveProxyForRun, buildProxyEnvOverrides } = require('./proxyGate');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const RUNS_DIR = path.join(__dirname, '..', 'runs');
@@ -187,23 +188,31 @@ function buildApiTable(ndjsonFile, durationMs) {
 /**
  * 执行一个注册表脚本条目。返回 Promise，resolve 时带完整结构化结果
  * （不含任何过程日志行，只有结论性内容）。
+ *
+ * useProxyRequested：用户在卡片上是否勾选了"开启代理IP"（默认 false，跟改造前
+ * 完全一致）。真正是否最终用上代理，由 proxyGate.resolveProxyForRun 按人数阈值
+ * +目标域名预检决定——这里只负责把决策结果应用到 spawn 的 env/args 上，以及
+ * 把决策过程如实写进返回结果的 proxyInfo 字段，不自己再加一层判断逻辑。
  */
-function runScript(scriptEntry, formValues) {
+async function runScript(scriptEntry, formValues, useProxyRequested = false) {
+    let envArgs, extraEnv;
+    try {
+        ({ args: envArgs, env: extraEnv } = buildEnvArgs(scriptEntry, formValues));
+    } catch (e) {
+        throw e;
+    }
+
+    const scriptAbsPath = path.join(REPO_ROOT, scriptEntry.scriptPath);
+    if (!fs.existsSync(scriptAbsPath)) {
+        throw new Error(`脚本文件不存在: ${scriptEntry.scriptPath}`);
+    }
+
+    // 代理决策必须在 spawn 之前做完（异步IO：代理池测速+目标域名预检），
+    // 所以不能放进下面的 Promise executor 里（executor 本身不能是 async）。
+    const proxyDecision = await resolveProxyForRun(scriptEntry, formValues, useProxyRequested);
+    const proxyEnvOverrides = buildProxyEnvOverrides(proxyDecision.proxy);
+
     return new Promise((resolve, reject) => {
-        let envArgs, extraEnv;
-        try {
-            ({ args: envArgs, env: extraEnv } = buildEnvArgs(scriptEntry, formValues));
-        } catch (e) {
-            reject(e);
-            return;
-        }
-
-        const scriptAbsPath = path.join(REPO_ROOT, scriptEntry.scriptPath);
-        if (!fs.existsSync(scriptAbsPath)) {
-            reject(new Error(`脚本文件不存在: ${scriptEntry.scriptPath}`));
-            return;
-        }
-
         const runId = crypto.randomUUID();
         const execMode = scriptEntry.execMode || 'k6'; // 'k6' | 'node'
         const isNodeRunner = execMode === 'node';
@@ -229,6 +238,10 @@ function runScript(scriptEntry, formValues) {
                 '--out', `json=${ndjsonFile}`,
                 '--summary-export', summaryFile,
                 '--summary-trend-stats', 'avg,min,max,med,p(90),p(95),p(99)',
+                // 既有 70+ 个业务脚本的 options 常量里都没写
+                // insecureSkipTLSVerify:true，免费代理很多走的是自签证书/中间人，
+                // 不加这个 flag 几乎必挂证书校验；用 CLI flag 动态加，不改脚本本身。
+                ...(proxyDecision.useProxy ? ['--insecure-skip-tls-verify'] : []),
                 ...envArgs,
                 scriptAbsPath,
             ];
@@ -238,7 +251,7 @@ function runScript(scriptEntry, formValues) {
         const child = spawn(bin, spawnArgs, {
             cwd: path.dirname(scriptAbsPath),
             windowsHide: true,
-            env: { ...process.env, ...extraEnv },
+            env: { ...process.env, ...extraEnv, ...proxyEnvOverrides },
         });
 
         const markers = [];
@@ -340,6 +353,20 @@ function runScript(scriptEntry, formValues) {
                 tailLines: tail,
                 errors,
                 summaryReadError,
+                proxyInfo: {
+                    requested: !!useProxyRequested,
+                    used: proxyDecision.useProxy,
+                    proxy: proxyDecision.proxy ? `${proxyDecision.proxy.ip}:${proxyDecision.proxy.port}` : null,
+                    note: proxyDecision.note,
+                    // 排查"代理+k6自动扩展解析构建出的二进制，--insecure-skip-tls-verify
+                    // 有没有被真正透传到执行脚本的那个进程"这个黑盒问题用的临时诊断字段——
+                    // 只在 useProxy=true 时才有内容，不影响不开代理的正常路径；排查完/确认
+                    // 没问题之后可以摘掉，不是长期保留的功能。
+                    debugSpawn: proxyDecision.useProxy ? {
+                        bin, spawnArgs,
+                        env: { HTTP_PROXY: proxyEnvOverrides.HTTP_PROXY, HTTPS_PROXY: proxyEnvOverrides.HTTPS_PROXY, NO_PROXY: proxyEnvOverrides.NO_PROXY },
+                    } : undefined,
+                },
             };
 
             try {

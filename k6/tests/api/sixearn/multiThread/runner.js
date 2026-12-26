@@ -60,10 +60,17 @@ const TEAM_LEVELS = { TeamA: team1Levels, TeamB: team2Levels, TeamC: team3Levels
 // @ts-ignore
 function runK6(script, envs, capture = false) {
     const envArgs = Object.keys(envs).flatMap(k => ['-e', `${k}=${envs[k]}`]);
-    const allArgs = ['run', '--summary-mode=disabled', '-q', ...envArgs, '-e', `TENANT_ID=${tenantId}`, script];
+    // HTTP_PROXY/HTTPS_PROXY 是 scriptHub 外层(proxyGate.js)注入给当前 Node 进程
+    // process.env 的，下面 spawnSync 没有显式传 env，Node 默认会把 process.env
+    // 原样继承给这个 k6 孙进程，所以代理环境变量不用在这里手动转发；但
+    // --insecure-skip-tls-verify 是 CLI flag，不会跟着 env 自动透传，免费代理多数
+    // 走自签证书/中间人，不加这个 flag 几乎必然卡在证书校验，所以只在检测到代理
+    // 环境变量时才动态追加，不影响没开代理的正常执行。
+    const proxyArgs = (process.env.HTTP_PROXY || process.env.HTTPS_PROXY) ? ['--insecure-skip-tls-verify'] : [];
+    const allArgs = ['run', '--summary-mode=disabled', '-q', ...proxyArgs, ...envArgs, '-e', `TENANT_ID=${tenantId}`, script];
 
-    // 构建用于日志展示的命令字符串（仅用于打印）
-    const displayCmd = `k6p --summary-mode=disabled -q ${Object.keys(envs).map(k => `-e ${k}=${envs[k]}`).join(' ')} -e TENANT_ID=${tenantId} ${script} 2>&1`;
+    // 构建用于日志展示的命令字符串（仅用于打印，带上 proxyArgs 避免跟实际执行的命令不一致）
+    const displayCmd = `k6p --summary-mode=disabled -q ${proxyArgs.join(' ')} ${Object.keys(envs).map(k => `-e ${k}=${envs[k]}`).join(' ')} -e TENANT_ID=${tenantId} ${script} 2>&1`;
     console.log(`\n▶️ 执行阶段: ${script}`);
     console.log(`💻 运行命令: ${displayCmd}\n`);
 

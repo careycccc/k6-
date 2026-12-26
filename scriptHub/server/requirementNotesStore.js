@@ -30,7 +30,7 @@ const RECORD_RE = /<!--REQNOTE\s+id=(\d+)\s+time="([^"]*)"-->\s*\n##\s*(.*)\n([\
 
 function readRaw() {
     try {
-        return fs.readFileSync(NOTES_FILE, 'utf-8');
+        return fs.readFileSync(NOTES_FILE, 'utf-8').replace(/\r\n/g, '\n');
     } catch (e) {
         return '';
     }

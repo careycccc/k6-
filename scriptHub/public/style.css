@@ -251,6 +251,15 @@ body {
 
 .fallback-note { font-size: 12px; color: var(--warn); margin-bottom: 6px; }
 
+.proxy-toggle-row { margin: 4px 0 10px; }
+.proxy-toggle-row label { font-size: 12px; color: var(--text-2); cursor: help; display: flex; align-items: center; gap: 6px; }
+.proxy-toggle-row input[type="checkbox"] { cursor: pointer; }
+.proxy-info-used { font-size: 12px; color: var(--success); }
+.proxy-info-fallback { font-size: 12px; color: var(--warn); }
+.proxy-debug-spawn { margin-top: 6px; font-size: 12px; color: var(--text-2); }
+.proxy-debug-spawn summary { cursor: pointer; }
+.proxy-debug-spawn pre { max-height: 200px; overflow: auto; white-space: pre-wrap; word-break: break-all; background: var(--bg-2, #1a1a1a); padding: 8px; border-radius: 4px; margin-top: 4px; }
+
 /* ---- 二期：报告/对比页 ---- */
 .report-page { max-width: 1200px; margin: 0 auto; padding: 20px 24px; }
 .agg-table { width: 100%; border-collapse: collapse; font-size: 12px; background: var(--panel); }
@@ -552,3 +561,20 @@ body {
     border-radius: 3px;
     padding: 0 4px;
 }
+
+/* 免费代理IP页"数据来源"卡片——内容比 kv-grid 的短数值多(名称+说明+链接三行)，
+   复用 kv-grid 的窄列宽度(140px)会挤在一起看不出分界，这里单独放宽列宽+间距。 */
+.source-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+    gap: 16px;
+}
+.source-card {
+    background: #fafafa;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px 14px;
+}
+.source-card .source-name { font-size: 14px; font-weight: 600; color: var(--text-1); margin-bottom: 4px; }
+.source-card .source-note { font-size: 13px; color: var(--text-2); margin-bottom: 6px; line-height: 1.5; }
+.source-card .source-link { font-size: 12px; word-break: break-all; }

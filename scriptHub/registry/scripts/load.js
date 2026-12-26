@@ -38,6 +38,9 @@ module.exports = [
         description: '本平台自带、不依赖项目后端的压测演示脚本：ramping-vus爬坡到指定并发，打公网httpbin.org验证实时报告/聚合对比功能。',
         scriptPath: 'scriptHub/demo/httpbinLoadDemo.js',
         runnable: true,
+        // 代理白名单(2026-12-25)：只打公网httpbin.org，跟本项目/本集团任何后台域名
+        // 完全无关，已核实可走代理，且恰好是验证代理生效本身最合适的demo脚本。
+        proxyAllowed: true,
         params: [
             { key: 'MODE', label: '压测模式', type: 'select', default: 'concurrency', options: [
                 { value: 'concurrency', label: '并发模式(concurrency，固定VU数)' },

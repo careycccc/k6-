@@ -12,6 +12,7 @@ const plansStore = require('./plansStore');
 const reportsStore = require('./reportsStore');
 const machinePoolStore = require('./machinePoolStore');
 const requirementNotesStore = require('./requirementNotesStore');
+const proxyPoolStore = require('./proxyPoolStore');
 const { runScript } = require('./runner');
 const liveRunner = require('./liveRunner');
 const distributedRunner = require('./distributedRunner');
@@ -21,7 +22,7 @@ const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 const RUNS_DIR = path.join(__dirname, '..', 'runs');
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
-const STATIC_FILES = ['app.js', 'style.css', 'reportShared.js', 'report.html', 'report.js', 'runs.html', 'runs.js', 'compare.html', 'compare.js', 'plans.html', 'plans.js', 'reports.html', 'reports.js', 'machines.html', 'machines.js', 'requirementNotes.html', 'requirementNotes.js'];
+const STATIC_FILES = ['app.js', 'style.css', 'reportShared.js', 'report.html', 'report.js', 'runs.html', 'runs.js', 'compare.html', 'compare.js', 'plans.html', 'plans.js', 'reports.html', 'reports.js', 'machines.html', 'machines.js', 'requirementNotes.html', 'requirementNotes.js', 'freeIp.html', 'freeIp.js'];
 const MIXED_SCENARIO_SCRIPT_ID = 'load.mixedScenario';
 
 function sendJson(res, status, obj) {
@@ -74,6 +75,10 @@ function publicFieldsForScript(entry) {
         runnable: entry.runnable !== false,
         unavailableReason: entry.unavailableReason || null,
         hasTestCases: !!entry.testCasesPath,
+        // 白名单标记：只有这个字段严格等于 true，前端才会渲染"开启代理IP"
+        // 复选框(app.js renderScriptCard)；proxyGate.js 的 resolveProxyForRun
+        // 同样按这个字段做服务端兜底拦截，两边都要透传/读取同一个字段名。
+        proxyAllowed: entry.proxyAllowed === true,
     };
 }
 
@@ -197,6 +202,9 @@ async function handleRequest(req, res) {
                 sendJson(res, 400, { error: '请求体不是合法 JSON' });
                 return;
             }
+            // body.useProxy 是跟 body.params 平级的独立字段(是否开启代理IP)，不是
+            // 脚本自己的业务参数，所以不混进 body.params 里传给 buildEnvArgs。
+            const useProxyRequested = !!body.useProxy;
             try {
                 if (distributedRunner.usesDistributed(entry)) {
                     // 「机器管理」里配了并行度(>1)，且这个脚本声明了可拆分的总量参数：
@@ -204,7 +212,7 @@ async function handleRequest(req, res) {
                     // 因为能走这条路径的脚本必然也会被 usesLiveEngine 判定为 true，
                     // 不存在"分布式但走同步引擎"的情况，先判更精确的那个。
                     const workerCount = machinePoolStore.getConfig().workerCount;
-                    const started = distributedRunner.startDistributedRun(entry, body.params || {}, workerCount);
+                    const started = await distributedRunner.startDistributedRun(entry, body.params || {}, workerCount, undefined, useProxyRequested);
                     sendJson(res, 200, { result: { kind: entry.kind, async: true, ...started } });
                 } else if (liveRunner.usesLiveEngine(entry)) {
                     // 压测类(kind==='load')：不等待完成，立刻返回 runId，前端跳到 report.html 轮询。
@@ -213,10 +221,10 @@ async function handleRequest(req, res) {
                     // 同样不等待完成，但前端不跳页，留在原卡片内联轮询展示(见 app.js 的
                     // pollInlineRun)——kind 如实带真实值，只多一个 async:true 告诉前端"这是
                     // 异步启动响应，不是最终结果"，不要按 kind 分支。
-                    const started = liveRunner.startLoadRun(entry, body.params || {});
+                    const started = await liveRunner.startLoadRun(entry, body.params || {}, undefined, useProxyRequested);
                     sendJson(res, 200, { result: { kind: entry.kind, async: true, ...started } });
                 } else {
-                    const result = await runScript(entry, body.params || {});
+                    const result = await runScript(entry, body.params || {}, useProxyRequested);
                     sendJson(res, 200, { result });
                 }
             } catch (e) {
@@ -355,6 +363,43 @@ async function handleRequest(req, res) {
             return;
         }
 
+        if (req.method === 'GET' && pathname === '/api/proxy-pool/sources') {
+            sendJson(res, 200, { sources: proxyPoolStore.getSources(), cache: proxyPoolStore.getCacheSnapshot() });
+            return;
+        }
+
+        if (req.method === 'GET' && pathname === '/api/proxy-pool/random') {
+            try {
+                const result = await proxyPoolStore.getRandomWorkingProxy();
+                sendJson(res, 200, result);
+            } catch (e) {
+                sendJson(res, 500, { error: e.message });
+            }
+            return;
+        }
+
+        if (req.method === 'POST' && pathname === '/api/proxy-pool/test-url') {
+            let body;
+            try {
+                body = await readBody(req);
+            } catch (e) {
+                sendJson(res, 400, { error: '请求体不是合法 JSON' });
+                return;
+            }
+            const { ip, port, targetUrl } = body || {};
+            if (!ip || !port || !targetUrl) {
+                sendJson(res, 400, { error: '缺少 ip/port/targetUrl 参数' });
+                return;
+            }
+            try {
+                const result = await proxyPoolStore.testUrlThroughProxy(ip, Number(port), targetUrl);
+                sendJson(res, 200, result);
+            } catch (e) {
+                sendJson(res, 500, { error: e.message });
+            }
+            return;
+        }
+
         if (req.method === 'GET' && pathname === '/api/scenes') {
             sendJson(res, 200, { scenes: SCENES });
             return;
@@ -419,9 +464,11 @@ async function handleRequest(req, res) {
             }
             try {
                 const formValues = buildMixedScenarioFormValues(plan);
+                // 压测计划批量触发：不接入代理开关(保持改造前行为不变)，useProxyRequested
+                // 用各自函数的默认值 false。
                 const started = distributedRunner.usesDistributed(entry)
-                    ? distributedRunner.startDistributedRun(entry, formValues, machinePoolStore.getConfig().workerCount, { generatedFrom: planId })
-                    : liveRunner.startLoadRun(entry, formValues, { generatedFrom: planId });
+                    ? await distributedRunner.startDistributedRun(entry, formValues, machinePoolStore.getConfig().workerCount, { generatedFrom: planId })
+                    : await liveRunner.startLoadRun(entry, formValues, { generatedFrom: planId });
                 sendJson(res, 200, { result: { kind: 'load', ...started } });
             } catch (e) {
                 sendJson(res, 400, { error: e.message });

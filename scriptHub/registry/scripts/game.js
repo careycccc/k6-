@@ -63,6 +63,9 @@ module.exports = [
         scriptPath: 'k6/playwrith/vendorGameExplorer.js',
         execMode: 'node',
         argStyle: 'node-env',
+        // 代理白名单(2026-12-25)：只走会员前台登录+游戏大厅/三方游戏域名，全程不碰
+        // 后台管理接口，已核实可走代理。
+        proxyAllowed: true,
         params: [
             { key: 'TENANT', label: '租户ID', type: 'select', default: '3004', options: TENANT_OPTS },
             { key: 'ACCOUNT', label: '前台登录账号', type: 'text', default: '', required: true },

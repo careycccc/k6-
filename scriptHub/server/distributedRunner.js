@@ -26,6 +26,7 @@ const metrics = require('./metrics');
 const machinePoolStore = require('./machinePoolStore');
 const reportsStore = require('./reportsStore');
 const { pruneOldRuns } = require('./runsCleanup');
+const { resolveProxyForRun, buildProxyEnvOverrides } = require('./proxyGate');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const RUNS_DIR = path.join(__dirname, '..', 'runs');
@@ -212,6 +213,7 @@ function writeMeta(runId) {
         markers: st.markers,
         tailLines: st.tailLines,
         k6Summary: st.k6Summary || null,
+        proxyInfo: st.proxyInfo || null,
         // 唯一跟 liveRunner.js 的 meta.json 不同的地方：多这两个字段说明"这次是
         // 几个本机进程合并出来的"，report.html 不读它们也完全不影响展示，纯附加信息。
         distributed: true,
@@ -300,7 +302,7 @@ function maybeFinish(runId) {
  * 启动一次"本机多进程并行"压测。调用方(routes.js)负责先用 usesDistributed() 判断
  * 要不要走这条路径，这里不重复判断，假定传进来的 workerCount 一定 > 1。
  */
-function startDistributedRun(scriptEntry, formValues, workerCount, extra) {
+async function startDistributedRun(scriptEntry, formValues, workerCount, extra, useProxyRequested = false) {
     if (scriptEntry.runnable === false) {
         throw new Error(scriptEntry.unavailableReason || '该脚本当前不可执行');
     }
@@ -308,6 +310,18 @@ function startDistributedRun(scriptEntry, formValues, workerCount, extra) {
     if (!fs.existsSync(scriptAbsPath)) {
         throw new Error(`脚本文件不存在: ${scriptEntry.scriptPath}`);
     }
+
+    // 代理决策只做一次，用原始(未按 workerCount 拆分)的 formValues 估算总注册
+    // 人数——estimateAccountCount 的语义是"这次命令总共会注册多少人"，如果传
+    // 拆分后的 perWorkerFormValues，每个 worker 份额会被按 workerCount 除过，
+    // 阈值判断会被错误地放宽(比如总共 40 人拆 4 个 worker，每份只有 10，低于
+    // 20 的阈值，但实际总量早就超标了)。所有 worker 共用这同一次决策结果
+    // (同一个候选代理/同一次预检)，不是每个 worker 各自单独决策——这是
+    // "代理进程级，运行中途挂了没有保底"这条边界下唯一站得住脚的做法：一次
+    // 决策，全部 worker 要么都用这个代理，要么都不用，不会出现"一半 worker
+    // 走代理一半走本地IP"这种混乱状态。
+    const proxyDecision = await resolveProxyForRun(scriptEntry, formValues, useProxyRequested);
+    const proxyEnvOverrides = buildProxyEnvOverrides(proxyDecision.proxy);
 
     const runId = crypto.randomUUID();
     const runDir = path.join(RUNS_DIR, runId);
@@ -340,6 +354,12 @@ function startDistributedRun(scriptEntry, formValues, workerCount, extra) {
         tailLines: [],
         checks: [],
         k6Summary: null,
+        proxyInfo: {
+            requested: !!useProxyRequested,
+            used: proxyDecision.useProxy,
+            proxy: proxyDecision.proxy ? `${proxyDecision.proxy.ip}:${proxyDecision.proxy.port}` : null,
+            note: proxyDecision.note,
+        },
         workers: [],
     };
     STATES.set(runId, st);
@@ -358,13 +378,14 @@ function startDistributedRun(scriptEntry, formValues, workerCount, extra) {
             '--out', `json=${ndjsonFile}`,
             '--summary-export', summaryFile,
             '--summary-trend-stats', 'avg,min,max,med,p(90),p(95),p(99)',
+            ...(proxyDecision.useProxy ? ['--insecure-skip-tls-verify'] : []),
             ...envArgs,
             scriptAbsPath,
         ];
         const child = spawn(K6_BIN, spawnArgs, {
             cwd: path.dirname(scriptAbsPath),
             windowsHide: true,
-            env: { ...process.env, ...extraEnv },
+            env: { ...process.env, ...extraEnv, ...proxyEnvOverrides },
         });
 
         const w = {
@@ -437,6 +458,7 @@ function getLiveSnapshot(runId) {
         errors: st.errors,
         tailLines: st.tailLines,
         exitCode: st.exitCode,
+        proxyInfo: st.proxyInfo || null,
         distributed: true,
         workerCount: st.workers.length,
     };
@@ -473,6 +495,7 @@ function loadMetaFromDisk(runId) {
         errors: meta.errors || [],
         tailLines: meta.tailLines || [],
         exitCode: meta.exitCode,
+        proxyInfo: meta.proxyInfo || null,
         distributed: true,
         workerCount: meta.workerCount,
     };

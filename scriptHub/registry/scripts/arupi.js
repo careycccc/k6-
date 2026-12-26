@@ -25,6 +25,9 @@ module.exports = [
         title: 'ARUPI卖单拆单压测(会员并发)',
         description: '会员直接登录ARUPI外部交易所，4个独立scenario对应原JMeter的4个ThreadGroup：有登录接口卖出/无登录接口卖出(复用预登录token)/撮合内部买单/卖单取消，模拟真实并发触发后端撮合。⚠️脚本自身默认每个scenario就是200 VU，这里表单默认值已调小到2，仅用于验证脚本能跑通；真实压测规模需要手动放大，且要先准备好账号池(k6/tests/api/arupi/state/下的真实SIT账号ndjson)或用下面的单账号/单金额覆盖参数做单笔验证。',
         scriptPath: `${DIR}/sellOrderSplit.test.js`,
+        // 代理白名单(2026-12-25)：会员直接登录ARUPI外部交易所(apiarb-sit.35456462.com)，
+        // 全程不碰本项目/本集团任何后台管理域名，已核实可走代理。
+        proxyAllowed: true,
         params: [
             { key: 'ARUPI_SELL_LOGIN_VUS', label: '卖出(有登录)并发数', type: 'text', default: '2', required: false },
             { key: 'ARUPI_SELL_TOKEN_VUS', label: '卖出(无登录/复用token)并发数', type: 'text', default: '2', required: false },

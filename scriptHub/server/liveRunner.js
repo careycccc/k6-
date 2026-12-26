@@ -42,6 +42,7 @@ const { flattenChecks, extractK6Summary, buildEnvArgs } = require('./runner');
 const metrics = require('./metrics');
 const reportsStore = require('./reportsStore');
 const { pruneOldRuns } = require('./runsCleanup');
+const { resolveProxyForRun, buildProxyEnvOverrides } = require('./proxyGate');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const RUNS_DIR = path.join(__dirname, '..', 'runs');
@@ -96,6 +97,7 @@ function writeMeta(runId) {
         markers: st.markers,
         tailLines: st.tailLines,
         k6Summary: st.k6Summary || null,
+        proxyInfo: st.proxyInfo || null,
     };
     // 跑完/失败后把完整快照也落进 meta.json：服务重启后没有内存状态时，
     // 报告页/对比页仍然能直接从这份文件读到最终结果，不用重新解析 points.ndjson。
@@ -267,7 +269,7 @@ function scanStream(st, stream) {
  *   点执行触发的(而不是脚本卡片直接点执行)，记一下是哪个 planId 生成的，
  *   给运行记录列表/报告页标注"这次运行来自哪个计划"用，不影响执行逻辑本身。
  */
-function startLoadRun(scriptEntry, formValues, extra) {
+async function startLoadRun(scriptEntry, formValues, extra, useProxyRequested = false) {
     if (scriptEntry.runnable === false) {
         throw new Error(scriptEntry.unavailableReason || '该脚本当前不可执行');
     }
@@ -276,6 +278,13 @@ function startLoadRun(scriptEntry, formValues, extra) {
     if (!fs.existsSync(scriptAbsPath)) {
         throw new Error(`脚本文件不存在: ${scriptEntry.scriptPath}`);
     }
+
+    // 和 runner.js 同步路径一样，代理决策（代理池测速 + 目标域名预检）必须在
+    // spawn 之前做完，所以这个函数本身要是 async——它的调用方(routes.js)本来
+    // 就同步返回 {runId, status:'running'} 不等待跑完，这里多等一次代理决策
+    // 并不违背"立刻返回"的设计初衷，只是把"立刻"从"瞬间"变成"几百毫秒~几秒"。
+    const proxyDecision = await resolveProxyForRun(scriptEntry, formValues, useProxyRequested);
+    const proxyEnvOverrides = buildProxyEnvOverrides(proxyDecision.proxy);
 
     const runId = crypto.randomUUID();
     const runDir = path.join(RUNS_DIR, runId);
@@ -304,6 +313,7 @@ function startLoadRun(scriptEntry, formValues, extra) {
             '--out', `json=${ndjsonFile}`,
             '--summary-export', summaryFile,
             '--summary-trend-stats', 'avg,min,max,med,p(90),p(95),p(99)',
+            ...(proxyDecision.useProxy ? ['--insecure-skip-tls-verify'] : []),
             ...envArgs,
             scriptAbsPath,
         ];
@@ -313,7 +323,7 @@ function startLoadRun(scriptEntry, formValues, extra) {
     const child = spawn(bin, spawnArgs, {
         cwd: path.dirname(scriptAbsPath),
         windowsHide: true,
-        env: { ...process.env, ...extraEnv },
+        env: { ...process.env, ...extraEnv, ...proxyEnvOverrides },
     });
 
     const st = {
@@ -344,6 +354,12 @@ function startLoadRun(scriptEntry, formValues, extra) {
         sellAmounts: [],
         checks: [],
         k6Summary: null,
+        proxyInfo: {
+            requested: !!useProxyRequested,
+            used: proxyDecision.useProxy,
+            proxy: proxyDecision.proxy ? `${proxyDecision.proxy.ip}:${proxyDecision.proxy.port}` : null,
+            note: proxyDecision.note,
+        },
         child,
     };
     STATES.set(runId, st);
@@ -455,6 +471,7 @@ function getLiveSnapshot(runId) {
         errors: st.errors,
         tailLines: st.tailLines,
         exitCode: st.exitCode,
+        proxyInfo: st.proxyInfo || null,
     };
 }
 
@@ -499,6 +516,7 @@ function loadMetaFromDisk(runId) {
             errors: meta.errors || [],
             tailLines: meta.tailLines || [],
             exitCode: meta.exitCode,
+            proxyInfo: meta.proxyInfo || null, // 旧 meta.json(改造前写的)没有这个字段，如实返回 null
         };
     } catch (e) {
         return null;

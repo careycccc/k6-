@@ -128,6 +128,9 @@ module.exports = [
         scriptPath: `${DIR}/inviteWheelDailyGrantRunner.js`,
         execMode: 'node',
         argStyle: 'node-flag',
+        // 代理白名单(2026-12-25)：该Runner实际spawn的inviteWheelDailyGrantVerify.js
+        // 只走会员前台接口(查邀请转盘次数)，不含任何后台登录/后台域名，已核实可走代理。
+        proxyAllowed: true,
         params: [
             { key: 'phone', label: '手机号', type: 'text', required: true },
             { key: 'tenant', label: '租户ID', type: 'select', required: true, default: '3004', options: TENANT_OPTS },

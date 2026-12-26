@@ -80,6 +80,15 @@ module.exports = [
             { key: 'VERIFY_WAIT_SEC', label: '执行完毕后等待多久再做层级验证(秒)', type: 'text', default: '180' },
             { key: 'SKIP_VERIFY', label: '跳过执行后的层级验证', type: 'select', default: 'false', options: ['false', 'true'] },
         ],
+        // 供 scriptHub/server/proxyGate.js 的"预计注册人数超过20人就不走代理"规则
+        // 用——mode_3team 下是 A+B+C 三队相加，其余模式只建 A/B 两队(C队默认值
+        // 不生效)，所以按 REBATE_MODE 分支判断要不要把 TEAM3_TOTAL 算进去。
+        estimateAccountCount: (fv) => {
+            const t1 = Number(fv.TEAM1_TOTAL) || 0;
+            const t2 = Number(fv.TEAM2_TOTAL) || 0;
+            const t3 = (fv.REBATE_MODE === 'mode_3team') ? (Number(fv.TEAM3_TOTAL) || 0) : 0;
+            return t1 + t2 + t3;
+        },
     },
     {
         id: 'agentL6.multiTeamRandomRebate',

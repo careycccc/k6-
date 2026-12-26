@@ -268,6 +268,7 @@ function pollInlineRun(s, runId, resultEl, statusEl) {
                 tailLines: run.tailLines || [],
                 errors: run.errors || [],
                 summaryReadError: null,
+                proxyInfo: run.proxyInfo || null,
             };
             statusEl.textContent = `完成，耗时 ${(finalResult.durationMs / 1000).toFixed(1)}s（退出码 ${finalResult.exitCode}）`;
             lastResults.set(s.id, finalResult);
@@ -446,6 +447,13 @@ function renderScriptCard(s) {
         <div class="script-desc">${escapeHtml(s.description)}</div>
         ${unavailable}
         <div class="params">${(s.params || []).map(renderParamField).join('')}</div>
+        ${s.proxyAllowed === true ? `
+        <div class="proxy-toggle-row" title="免费代理有次数和时效性限制：预计注册人数超过20人、或连续5次换代理都测不通目标域名，会自动改走本地IP，不会悄悄失败">
+            <label>
+                <input type="checkbox" data-use-proxy-for="${s.id}" />
+                开启代理IP（实验性，仅限经过核实、全程不碰后台管理接口的脚本）
+            </label>
+        </div>` : ''}
         <div class="card-actions">
             <button class="btn-run" data-run-id="${s.id}" ${s.runnable === false ? 'disabled' : ''}>${runLabel}</button>
             ${s.hasTestCases ? `<button class="btn-view-testcases" data-testcases-for="${s.id}" data-testcases-title="${escapeHtml(s.title)}">查看用例</button>` : ''}
@@ -462,6 +470,19 @@ function collectParams(scriptId) {
         params[el.dataset.paramKey] = el.value;
     });
     return params;
+}
+
+/**
+ * 读这张卡片上"开启代理IP"复选框的勾选状态——只有 s.proxyAllowed===true 的
+ * 脚本(经核实全程不碰后台管理接口的少数白名单脚本)才会渲染这个复选框，其余
+ * 卡片上不存在这个元素，querySelector 拿到 null，下面直接按"未勾选"处理，
+ * 不需要调用方关心某张卡片有没有这个开关。跟业务参数分开收集，提交时作为
+ * POST body 里跟 params 平级的独立字段 useProxy。
+ */
+function collectUseProxy(scriptId) {
+    const card = document.getElementById(`card-${scriptId}`);
+    const checkbox = card && card.querySelector(`[data-use-proxy-for="${scriptId}"]`);
+    return !!(checkbox && checkbox.checked);
 }
 
 function bindCardEvents(s) {
@@ -490,10 +511,11 @@ async function runScript(s) {
     const startedAt = Date.now();
     try {
         const params = collectParams(s.id);
+        const useProxy = collectUseProxy(s.id);
         const { result } = await fetchJson(`/api/scripts/${encodeURIComponent(s.id)}/run`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ params }),
+            body: JSON.stringify({ params, useProxy }),
         });
         if (result.kind === 'load') {
             // 压测类：不等待完成，跳到报告详情页自己轮询
@@ -594,6 +616,23 @@ function renderFallback(result) {
     return `<div class="fallback-note">该脚本没有产出结构化的 checks/业务标记，点击右上角"查看日志"看最后几行原始输出</div>`;
 }
 
+/**
+ * 如实展示"这次有没有真的用上代理"——用户勾了开关不代表一定走了代理（可能
+ * 因为预计人数超标、或连续5次预检都没测通目标域名而被自动降级到本地IP），
+ * 这里不悄悄隐藏降级，让用户能看到具体原因。没勾开关(requested=false)时
+ * 不渲染这块，避免给绝大多数不用代理的常规执行徒增一行无意义信息。
+ */
+function renderProxyInfo(proxyInfo) {
+    if (!proxyInfo || !proxyInfo.requested) return '';
+    const debugHtml = proxyInfo.debugSpawn
+        ? `<details class="proxy-debug-spawn"><summary>排查用：本次实际 spawn 参数</summary><pre>${escapeHtml(JSON.stringify(proxyInfo.debugSpawn, null, 2))}</pre></details>`
+        : '';
+    if (proxyInfo.used) {
+        return `<div class="result-section proxy-info-used">已通过代理 ${escapeHtml(proxyInfo.proxy || '')} 执行本次${debugHtml}</div>`;
+    }
+    return `<div class="result-section proxy-info-fallback">未使用代理，已自动改走本地IP${proxyInfo.note ? `：${escapeHtml(proxyInfo.note)}` : ''}${debugHtml}</div>`;
+}
+
 function renderLogButton(result) {
     // 不再按"有没有日志行"决定要不要露出这个按钮——跑完的脚本理应随时能点，
     // 哪怕这次真的一行 stderr 都没有，抽屉里也能看到"没有日志输出"这句话，
@@ -606,6 +645,7 @@ function renderResult(result) {
     if (result.summaryReadError) {
         html += `<div class="fallback-note">未能读取 k6 汇总文件：${escapeHtml(result.summaryReadError)}</div>`;
     }
+    html += renderProxyInfo(result.proxyInfo);
     html += renderErrors(result.errors);
     html += renderMarkers(result.markers);
     html += renderK6Summary(result.k6Summary);
