@@ -25,7 +25,7 @@ export const orderSystemConfig = [
         img: '3.png',
         type: 2,
         fields: [
-            { type: 'LongText', nameEn: 'Long Text', nameEs: 'Texto largo', nameBn: 'দীর্ঘ পাঠ্য' }
+            { type: 'LongText', nameEn: 'Long Text', nameEs: 'Texto largo', nameBn: 'দীর্ঘ পাঠ্য', nameId: 'Teks Panjang' }
         ]
     },
     {
@@ -36,8 +36,8 @@ export const orderSystemConfig = [
         img: '4.png',
         type: 2,
         fields: [
-            { type: 'UserName', nameEn: 'User Name', nameEs: 'Nombre de usuario', nameBn: 'ব্যবহারকারীর নাম' },
-            { type: 'LongText', nameEn: 'Long Text', nameEs: 'Texto largo', nameBn: 'দীর্ঘ পাঠ্য' }
+            { type: 'UserName', nameEn: 'User Name', nameEs: 'Nombre de usuario', nameBn: 'ব্যবহারকারীর নাম', nameId: 'Nama Pengguna' },
+            { type: 'LongText', nameEn: 'Long Text', nameEs: 'Texto largo', nameBn: 'দীর্ঘ পাঠ্য', nameId: 'Teks Panjang' }
         ]
     },
     {
@@ -48,8 +48,8 @@ export const orderSystemConfig = [
         img: '5.png',
         type: 4,
         fields: [
-            { type: 'DepositOrderNo', nameEn: 'Deposit Order No', nameEs: 'Número de orden de depósito', nameBn: 'জমা অর্ডার নম্বর' },
-            { type: 'OrderAmount', nameEn: 'Order Amount', nameEs: 'Monto de la orden', nameBn: 'অর্ডার পরিমাণ' }
+            { type: 'DepositOrderNo', nameEn: 'Deposit Order No', nameEs: 'Número de orden de depósito', nameBn: 'জমা অর্ডার নম্বর', nameId: 'Nomor Pesanan Deposit' },
+            { type: 'OrderAmount', nameEn: 'Order Amount', nameEs: 'Monto de la orden', nameBn: 'অর্ডার পরিমাণ', nameId: 'Jumlah Pesanan' }
         ]
     },
     {
@@ -60,8 +60,8 @@ export const orderSystemConfig = [
         img: '6.png',
         type: 5,
         fields: [
-            { type: 'WithdrawOrderNo', nameEn: 'Withdraw Order No', nameEs: 'Número de orden de retiro', nameBn: 'উত্তোলন অর্ডার নম্বর' },
-            { type: 'WithdrawAmount', nameEn: 'Withdraw Amount', nameEs: 'Monto de retiro', nameBn: 'উত্তোলন পরিমাণ' }
+            { type: 'WithdrawOrderNo', nameEn: 'Withdraw Order No', nameEs: 'Número de orden de retiro', nameBn: 'উত্তোলন অর্ডার নম্বর', nameId: 'Nomor Pesanan Penarikan' },
+            { type: 'WithdrawAmount', nameEn: 'Withdraw Amount', nameEs: 'Monto de retiro', nameBn: 'উত্তোলন পরিমাণ', nameId: 'Jumlah Penarikan' }
         ]
     },
     {
@@ -72,7 +72,7 @@ export const orderSystemConfig = [
         img: '7.png',
         type: 7,
         fields: [
-            { type: 'RealName', nameEn: 'Real Name', nameEs: 'Nombre real', nameBn: 'প্রকৃত নাম' }
+            { type: 'RealName', nameEn: 'Real Name', nameEs: 'Nombre real', nameBn: 'প্রকৃত নাম', nameId: 'Nama Asli' }
         ]
     },
     {
@@ -83,7 +83,7 @@ export const orderSystemConfig = [
         img: '8.png',
         type: 8,
         fields: [
-            { type: 'NewPassword', nameEn: 'New Password', nameEs: 'Nueva contraseña', nameBn: 'নতুন পাসওয়ার্ড' }
+            { type: 'NewPassword', nameEn: 'New Password', nameEs: 'Nueva contraseña', nameBn: 'নতুন পাসওয়ার্ড', nameId: 'Kata Sandi Baru' }
         ]
     },
     {
@@ -94,8 +94,8 @@ export const orderSystemConfig = [
         img: '9.png',
         type: 8,
         fields: [
-            { type: 'UserName', nameEn: 'User Name', nameEs: 'Nombre de usuario', nameBn: 'ব্যবহারকারীর নাম' },
-            { type: 'NewPassword', nameEn: 'New Password', nameEs: 'Nueva contraseña', nameBn: 'নতুন পাসওয়ার্ড' }
+            { type: 'UserName', nameEn: 'User Name', nameEs: 'Nombre de usuario', nameBn: 'ব্যবহারকারীর নাম', nameId: 'Nama Pengguna' },
+            { type: 'NewPassword', nameEn: 'New Password', nameEs: 'Nueva contraseña', nameBn: 'নতুন পাসওয়ার্ড', nameId: 'Kata Sandi Baru' }
         ]
     },
     {
@@ -106,7 +106,7 @@ export const orderSystemConfig = [
         img: '10.png',
         type: 9,
         fields: [
-            { type: 'UserName', nameEn: 'User Name', nameEs: 'Nombre de usuario', nameBn: 'ব্যবহারকারীর নাম' }
+            { type: 'UserName', nameEn: 'User Name', nameEs: 'Nombre de usuario', nameBn: 'ব্যবহারকারীর নাম', nameId: 'Nama Pengguna' }
         ]
     },
     // {
@@ -127,7 +127,7 @@ export const orderSystemConfig = [
         img: '12.png',
         type: 10,
         fields: [
-            { type: 'UserName', nameEn: 'User Name', nameEs: 'Nombre de usuario', nameBn: 'ব্যবহারকারীর নাম' }
+            { type: 'UserName', nameEn: 'User Name', nameEs: 'Nombre de usuario', nameBn: 'ব্যবহারকারীর নাম', nameId: 'Nama Pengguna' }
         ]
     },
     {
@@ -138,9 +138,9 @@ export const orderSystemConfig = [
         img: '13.png',
         type: 11,
         fields: [
-            { type: 'BankAccountNumber', nameEn: 'Bank Account Number', nameEs: 'Número de cuenta bancaria', nameBn: 'ব্যাংক অ্যাকাউন্ট নম্বর' },
-            { type: 'IFSC', nameEn: 'IFSC', nameEs: 'IFSC', nameBn: 'IFSC' },
-            { type: 'PhoneEmailCaptcha', nameEn: 'Phone/Email Captcha', nameEs: 'Captcha de teléfono/correo', nameBn: 'ফোন/ইমেইল ক্যাপচা' }
+            { type: 'BankAccountNumber', nameEn: 'Bank Account Number', nameEs: 'Número de cuenta bancaria', nameBn: 'ব্যাংক অ্যাকাউন্ট নম্বর', nameId: 'Nomor kartu bank' },
+            { type: 'IFSC', nameEn: 'IFSC', nameEs: 'IFSC', nameBn: 'IFSC', nameId: 'IFSC' },
+            { type: 'PhoneEmailCaptcha', nameEn: 'Phone/Email Captcha', nameEs: 'Captcha de teléfono/correo', nameBn: 'ফোন/ইমেইল ক্যাপচা', nameId: 'Kode Verifikasi Telepon/Email' }
         ]
     },
     {
@@ -151,9 +151,9 @@ export const orderSystemConfig = [
         img: '14.png',
         type: 12,
         fields: [
-            { type: 'BankName', nameEn: 'Bank Name', nameEs: 'Nombre del banco', nameBn: 'ব্যাংকের নাম' },
-            { type: 'BankAccountNumber', nameEn: 'Bank Account Number', nameEs: 'Número de cuenta bancaria', nameBn: 'ব্যাংক অ্যাকাউন্ট নম্বর' },
-            { type: 'PhoneEmailCaptcha', nameEn: 'Phone/Email Captcha', nameEs: 'Captcha de teléfono/correo', nameBn: 'ফোন/ইমেইল ক্যাপচা' }
+            { type: 'BankName', nameEn: 'Bank Name', nameEs: 'Nombre del banco', nameBn: 'ব্যাংকের নাম', nameId: 'Nama Bank' },
+            { type: 'BankAccountNumber', nameEn: 'Bank Account Number', nameEs: 'Número de cuenta bancaria', nameBn: 'ব্যাংক অ্যাকাউন্ট নম্বর', nameId: 'Nomor kartu bank' },
+            { type: 'PhoneEmailCaptcha', nameEn: 'Phone/Email Captcha', nameEs: 'Captcha de teléfono/correo', nameBn: 'ফোন/ইমেইল ক্যাপচা', nameId: 'Kode Verifikasi Telepon/Email' }
         ]
     },
     {
@@ -164,7 +164,7 @@ export const orderSystemConfig = [
         img: '15.png',
         type: 13,
         fields: [
-            { type: 'UsdtAddress', nameEn: 'USDT Address', nameEs: 'Dirección USDT', nameBn: 'USDT ঠিকানা' }
+            { type: 'UsdtAddress', nameEn: 'USDT Address', nameEs: 'Dirección USDT', nameBn: 'USDT ঠিকানা', nameId: 'Alamat USDT' }
         ]
     },
     {
@@ -175,7 +175,7 @@ export const orderSystemConfig = [
         img: '16.png',
         type: 14,
         fields: [
-            { type: 'BankAccountNumber', nameEn: 'Bank Account Number', nameEs: 'Número de cuenta bancaria', nameBn: 'ব্যাংক অ্যাকাউন্ট নম্বর' }
+            { type: 'BankAccountNumber', nameEn: 'Bank Account Number', nameEs: 'Número de cuenta bancaria', nameBn: 'ব্যাংক অ্যাকাউন্ট নম্বর', nameId: 'Nomor kartu bank' }
         ]
     },
     {
@@ -186,9 +186,9 @@ export const orderSystemConfig = [
         img: '17.png',
         type: 15,
         fields: [
-            { type: 'PixAccount', nameEn: 'Pix Account', nameEs: 'Cuenta Pix', nameBn: 'Pix অ্যাকাউন্ট' },
-            { type: 'PixType', nameEn: 'Pix Type', nameEs: 'Tipo de Pix', nameBn: 'Pix ধরন' },
-            { type: 'PhoneEmailCaptcha', nameEn: 'Phone/Email Captcha', nameEs: 'Captcha de teléfono/correo', nameBn: 'ফোন/ইমেইল ক্যাপচা' }
+            { type: 'PixAccount', nameEn: 'Pix Account', nameEs: 'Cuenta Pix', nameBn: 'Pix অ্যাকাউন্ট', nameId: 'Akun Pix' },
+            { type: 'PixType', nameEn: 'Pix Type', nameEs: 'Tipo de Pix', nameBn: 'Pix ধরন', nameId: 'Jenis Pix' },
+            { type: 'PhoneEmailCaptcha', nameEn: 'Phone/Email Captcha', nameEs: 'Captcha de teléfono/correo', nameBn: 'ফোন/ইমেইল ক্যাপচা', nameId: 'Kode Verifikasi Telepon/Email' }
         ]
     },
     {
@@ -199,7 +199,7 @@ export const orderSystemConfig = [
         img: '18.png',
         type: 16,
         fields: [
-            { type: 'EWallet', nameEn: 'E-Wallet', nameEs: 'Billetera electrónica', nameBn: 'ই-ওয়ালেট' }
+            { type: 'EWallet', nameEn: 'E-Wallet', nameEs: 'Billetera electrónica', nameBn: 'ই-ওয়ালেট', nameId: 'E-Wallet' }
         ]
     },
     {
@@ -210,7 +210,7 @@ export const orderSystemConfig = [
         img: '19.png',
         type: 17,
         fields: [
-            { type: 'UsdtAddress', nameEn: 'USDT Address', nameEs: 'Dirección USDT', nameBn: 'USDT ঠিকানা' }
+            { type: 'UsdtAddress', nameEn: 'USDT Address', nameEs: 'Dirección USDT', nameBn: 'USDT ঠিকানা', nameId: 'Alamat USDT' }
         ]
     },
     {
@@ -221,8 +221,8 @@ export const orderSystemConfig = [
         img: '20.png',
         type: 18,
         fields: [
-            { type: 'BankAccountNumber', nameEn: 'Bank Account Number', nameEs: 'Número de cuenta bancaria', nameBn: 'ব্যাংক অ্যাকাউন্ট নম্বর' },
-            { type: 'PhoneEmailCaptcha', nameEn: 'Phone/Email Captcha', nameEs: 'Captcha de teléfono/correo', nameBn: 'ফোন/ইমেইল ক্যাপচা' }
+            { type: 'BankAccountNumber', nameEn: 'Bank Account Number', nameEs: 'Número de cuenta bancaria', nameBn: 'ব্যাংক অ্যাকাউন্ট নম্বর', nameId: 'Nomor kartu bank' },
+            { type: 'PhoneEmailCaptcha', nameEn: 'Phone/Email Captcha', nameEs: 'Captcha de teléfono/correo', nameBn: 'ফোন/ইমেইল ক্যাপচা', nameId: 'Kode Verifikasi Telepon/Email' }
         ]
     },
     {
@@ -233,8 +233,8 @@ export const orderSystemConfig = [
         img: '21.png',
         type: 19,
         fields: [
-            { type: 'UsdtAddress', nameEn: 'USDT Address', nameEs: 'Dirección USDT', nameBn: 'USDT ঠিকানা' },
-            { type: 'PhoneEmailCaptcha', nameEn: 'Phone/Email Captcha', nameEs: 'Captcha de teléfono/correo', nameBn: 'ফোন/ইমেইল ক্যাপচা' }
+            { type: 'UsdtAddress', nameEn: 'USDT Address', nameEs: 'Dirección USDT', nameBn: 'USDT ঠিকানা', nameId: 'Alamat USDT' },
+            { type: 'PhoneEmailCaptcha', nameEn: 'Phone/Email Captcha', nameEs: 'Captcha de teléfono/correo', nameBn: 'ফোন/ইমেইল ক্যাপচা', nameId: 'Kode Verifikasi Telepon/Email' }
         ]
     },
     {
@@ -245,7 +245,7 @@ export const orderSystemConfig = [
         img: '22.png',
         type: 16,
         fields: [
-            { type: 'EWallet', nameEn: 'E-Wallet', nameEs: 'Billetera electrónica', nameBn: 'ই-ওয়ালেট' }
+            { type: 'EWallet', nameEn: 'E-Wallet', nameEs: 'Billetera electrónica', nameBn: 'ই-ওয়ালেট', nameId: 'E-Wallet' }
         ]
     },
     {
@@ -256,8 +256,8 @@ export const orderSystemConfig = [
         img: '23.png',
         type: 21,
         fields: [
-            { type: 'NewWithdrawPassword', nameEn: 'New Withdraw Password', nameEs: 'Nueva contraseña de retiro', nameBn: 'নতুন উত্তোলন পাসওয়ার্ড' },
-            { type: 'PhoneEmailCaptcha', nameEn: 'Phone/Email Captcha', nameEs: 'Captcha de teléfono/correo', nameBn: 'ফোন/ইমেইল ক্যাপচা' }
+            { type: 'NewWithdrawPassword', nameEn: 'New Withdraw Password', nameEs: 'Nueva contraseña de retiro', nameBn: 'নতুন উত্তোলন পাসওয়ার্ড', nameId: 'Kata Sandi Penarikan Baru' },
+            { type: 'PhoneEmailCaptcha', nameEn: 'Phone/Email Captcha', nameEs: 'Captcha de teléfono/correo', nameBn: 'ফোন/ইমেইল ক্যাপচা', nameId: 'Kode Verifikasi Telepon/Email' }
         ]
     },
     {
@@ -268,7 +268,7 @@ export const orderSystemConfig = [
         img: '24.png',
         type: 22,
         fields: [
-            { type: 'NewWithdrawPassword', nameEn: 'New Withdraw Password', nameEs: 'Nueva contraseña de retiro', nameBn: 'নতুন উত্তোলন পাসওয়ার্ড' }
+            { type: 'NewWithdrawPassword', nameEn: 'New Withdraw Password', nameEs: 'Nueva contraseña de retiro', nameBn: 'নতুন উত্তোলন পাসওয়ার্ড', nameId: 'Kata Sandi Penarikan Baru' }
         ]
     },
     {
@@ -279,7 +279,53 @@ export const orderSystemConfig = [
         img: '25.png',
         type: 3,
         fields: [
-            { type: 'LongText', nameEn: 'Long Text', nameEs: 'Texto largo', nameBn: 'দীর্ঘ পাঠ্য' }
+            { type: 'LongText', nameEn: 'Long Text', nameEs: 'Texto largo', nameBn: 'দীর্ঘ পাঠ্য', nameId: 'Teks Panjang' }
+        ]
+    },
+    {
+        name: 'USDT存款未到账自动化',
+        oderby: 26,
+        queryId: 23,
+        isLoginForm: 1,
+        img: '26.png',
+        type: 23,
+        fields: [
+            { type: 'DepositOrderNo', nameEn: 'Deposit Order No', nameEs: 'Número de orden de depósito', nameBn: 'জমা অর্ডার নম্বর', nameId: 'Nomor Pesanan Deposit' },
+            { type: 'OrderAmount', nameEn: 'Order Amount', nameEs: 'Monto de la orden', nameBn: 'অর্ডার পরিমাণ', nameId: 'Jumlah Pesanan' },
+            { type: 'ImageUpload', nameEn: 'Image Upload', nameEs: 'Subir imagen', nameBn: 'ছবি আপলোড', nameId: 'Unggah Gambar' },
+            { type: 'PdfUpload', nameEn: 'PDF Upload', nameEs: 'Subir PDF', nameBn: 'পিডিএফ আপলোড', nameId: 'Unggah PDF' },
+            { type: 'VideoUpload', nameEn: 'Video Upload', nameEs: 'Subir video', nameBn: 'ভিডিও আপলোড', nameId: 'Unggah Video' },
+            { type: 'FileUpload', nameEn: 'File Upload', nameEs: 'Subir archivo', nameBn: 'ফাইল আপলোড', nameId: 'Unggah File' }
+        ]
+    },
+    {
+        name: 'USDT取款未到账',
+        oderby: 27,
+        queryId: 24,
+        isLoginForm: 1,
+        img: '27.png',
+        type: 24,
+        fields: [
+            { type: 'OrderAmount', nameEn: 'Order Amount', nameEs: 'Monto de la orden', nameBn: 'অর্ডার পরিমাণ', nameId: 'Jumlah Pesanan' },
+            { type: 'ImageUpload', nameEn: 'Image Upload', nameEs: 'Subir imagen', nameBn: 'ছবি আপলোড', nameId: 'Unggah Gambar' },
+            { type: 'WithdrawOrderNo', nameEn: 'Withdraw Order No', nameEs: 'Número de orden de retiro', nameBn: 'উত্তোলন অর্ডার নম্বর', nameId: 'Nomor Pesanan Penarikan' },
+            { type: 'UsdtAddress', nameEn: 'USDT Address', nameEs: 'Dirección USDT', nameBn: 'USDT ঠিকানা', nameId: 'Alamat USDT' },
+            { type: 'FileUpload', nameEn: 'File Upload', nameEs: 'Subir archivo', nameBn: 'ফাইল আপলোড', nameId: 'Unggah File' },
+            { type: 'PdfUpload', nameEn: 'PDF Upload', nameEs: 'Subir PDF', nameBn: 'পিডিএফ আপলোড', nameId: 'Unggah PDF' },
+            { type: 'VideoUpload', nameEn: 'Video Upload', nameEs: 'Subir video', nameBn: 'ভিডিও আপলোড', nameId: 'Unggah Video' }
+        ]
+    },
+    {
+        name: '修改银行信息',
+        oderby: 28,
+        queryId: 6,
+        isLoginForm: 1,
+        img: '28.png',
+        type: 6,
+        fields: [
+            { type: 'BankName', nameEn: 'Bank Name', nameEs: 'Nombre del banco', nameBn: 'ব্যাংকের নাম', nameId: 'Nama Bank' },
+            { type: 'ImageUpload', nameEn: 'Image Upload', nameEs: 'Subir imagen', nameBn: 'ছবি আপলোড', nameId: 'Unggah Gambar' },
+            { type: 'TextContent', nameEn: 'Text Content', nameEs: 'Contenido de texto', nameBn: 'পাঠ্য বিষয়বস্তু', nameId: 'Konten Teks' }
         ]
     }
 ]

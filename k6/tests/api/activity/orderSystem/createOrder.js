@@ -34,175 +34,224 @@ const TRANSLATIONS = {
         hi: 'बाहरी लिंक - लॉग इन किया हुआ',
         es: 'Enlace externo - Conectado',
         bn: 'বাহ্যিক লিঙ্ক - লগ ইন করা',
-        ur: 'بیرونی لنک - لاگ ان ہے'
+        ur: 'بیرونی لنک - لاگ ان ہے',
+        id: 'Tautan Eksternal - Sudah Masuk'
     },
     '外部链接-未登陆': {
         en: 'External Link - Not Logged In',
         hi: 'बाहरी लिंक - लॉग इन नहीं',
         es: 'Enlace externo - No conectado',
         bn: 'বাহ্যিক লিঙ্ক - লগ ইন নয়',
-        ur: 'بیرونی لنک - لاگ ان نہیں'
+        ur: 'بیرونی لنک - لاگ ان نہیں',
+        id: 'Tautan Eksternal - Belum Masuk'
     },
     '一对一客服-已登陆': {
         en: 'One-on-One Customer Service - Logged In',
         hi: 'एक-से-एक ग्राहक सेवा - लॉग इन किया हुआ',
         es: 'Servicio al cliente uno a uno - Conectado',
         bn: 'এক-এক গ্রাহক সেবা - লগ ইন করা',
-        ur: 'ون آن ون کسٹمر سروس - لاگ ان ہے'
+        ur: 'ون آن ون کسٹمر سروس - لاگ ان ہے',
+        id: 'Layanan Pelanggan Satu-ke-Satu - Sudah Masuk'
     },
     '一对一客服-未登陆': {
         en: 'One-on-One Customer Service - Not Logged In',
         hi: 'एक-से-एक ग्राहक सेवा - लॉग इन नहीं',
         es: 'Servicio al cliente uno a uno - No conectado',
         bn: 'এক-এক গ্রাহক সেবা - লগ ইন নয়',
-        ur: 'ون آن ون کسٹمر سروس - لاگ ان نہیں'
+        ur: 'ون آن ون کسٹمر سروس - لاگ ان نہیں',
+        id: 'Layanan Pelanggan Satu-ke-Satu - Belum Masuk'
     },
     '存款未到账自动化': {
         en: 'Deposit Not Received - Automated',
         hi: 'जमा प्राप्त नहीं हुआ - स्वचालित',
         es: 'Depósito no recibido - Automatizado',
         bn: 'জমা প্রাপ্ত হয়নি - স্বয়ংক্রিয়',
-        ur: 'ڈپازٹ موصول نہیں ہوئی - خودکار'
+        ur: 'ڈپازٹ موصول نہیں ہوئی - خودکار',
+        id: 'Deposit Belum Diterima - Otomatis'
     },
     '取款未到账': {
         en: 'Withdrawal Not Received',
         hi: 'निकासी प्राप्त नहीं हुई',
         es: 'Retiro no recibido',
         bn: 'উত্তোলন প্রাপ্ত হয়নি',
-        ur: 'نکلوائی موصول نہیں ہوئی'
+        ur: 'نکلوائی موصول نہیں ہوئی',
+        id: 'Penarikan Belum Diterima'
     },
     '修改真实姓名半自动': {
         en: 'Modify Real Name - Semi-Automated',
         hi: 'वास्तविक नाम संशोधित करें - अर्ध-स्वचालित',
         es: 'Modificar nombre real - Semiautomático',
         bn: 'প্রকৃত নাম পরিবর্তন - আধা-স্বয়ংক্রিয়',
-        ur: 'اصل نام تبدیل کریں - نیم خودکار'
+        ur: 'اصل نام تبدیل کریں - نیم خودکار',
+        id: 'Ubah Nama Asli - Semi-Otomatis'
     },
     '修改登录密码半自动-已登陆': {
         en: 'Change Login Password - Semi-Automated - Logged In',
         hi: 'लॉगिन पासवर्ड बदलें - अर्ध-स्वचालित - लॉग इन किया हुआ',
         es: 'Cambiar contraseña de inicio de sesión - Semiautomático - Conectado',
         bn: 'লগইন পাসওয়ার্ড পরিবর্তন - আধা-স্বয়ংক্রিয় - লগ ইন করা',
-        ur: 'لاگ ان پاس ورڈ تبدیل کریں - نیم خودکار - لاگ ان ہے'
+        ur: 'لاگ ان پاس ورڈ تبدیل کریں - نیم خودکار - لاگ ان ہے',
+        id: 'Ubah Kata Sandi Masuk - Semi-Otomatis - Sudah Masuk'
     },
     '修改登录密码半自动-未登陆': {
         en: 'Change Login Password - Semi-Automated - Not Logged In',
         hi: 'लॉगिन पासवर्ड बदलें - अर्ध-स्वचालित - लॉग इन नहीं',
         es: 'Cambiar contraseña de inicio de sesión - Semiautomático - No conectado',
         bn: 'লগইন পাসওয়ার্ড পরিবর্তন - আধা-স্বয়ংক্রিয় - লগ ইন নয়',
-        ur: 'لاگ ان پاس ورڈ تبدیل کریں - نیم خودکار - لاگ ان نہیں'
+        ur: 'لاگ ان پاس ورڈ تبدیل کریں - نیم خودکار - لاگ ان نہیں',
+        id: 'Ubah Kata Sandi Masuk - Semi-Otomatis - Belum Masuk'
     },
     '忘记会员账号': {
         en: 'Forgot Member Account',
         hi: 'सदस्य खाता भूल गए',
         es: 'Olvidé mi cuenta de miembro',
         bn: 'সদস্য অ্যাকাউন্ট ভুলে গেছি',
-        ur: 'ممبر اکاؤنٹ بھول گئے'
+        ur: 'ممبر اکاؤنٹ بھول گئے',
+        id: 'Lupa Akun Member'
     },
     '忘记登录密码': {
         en: 'Forgot Login Password',
         hi: 'लॉगिन पासवर्ड भूल गए',
         es: 'Olvidé mi contraseña de inicio de sesión',
         bn: 'লগইন পাসওয়ার্ড ভুলে গেছি',
-        ur: 'لاگ ان پاس ورڈ بھول گئے'
+        ur: 'لاگ ان پاس ورڈ بھول گئے',
+        id: 'Lupa Kata Sandi Masuk'
     },
     '会员账号解冻半自动': {
         en: 'Unfreeze Member Account - Semi-Automated',
         hi: 'सदस्य खाता अनफ्रीज करें - अर्ध-स्वचालित',
         es: 'Descongelar cuenta de miembro - Semiautomático',
         bn: 'সদস্য অ্যাকাউন্ট আনফ্রিজ - আধা-স্বয়ংক্রিয়',
-        ur: 'ممبر اکاؤنٹ ان فریز کریں - نیم خودکار'
+        ur: 'ممبر اکاؤنٹ ان فریز کریں - نیم خودکار',
+        id: 'Buka Blokir Akun Member - Semi-Otomatis'
     },
     '修改IFSC自动化': {
         en: 'Modify IFSC - Automated',
         hi: 'IFSC संशोधित करें - स्वचालित',
         es: 'Modificar IFSC - Automatizado',
         bn: 'IFSC পরিবর্তন - স্বয়ংক্রিয়',
-        ur: 'IFSC تبدیل کریں - خودکار'
+        ur: 'IFSC تبدیل کریں - خودکار',
+        id: 'Ubah IFSC - Otomatis'
     },
     '修改银行名称自动化': {
         en: 'Modify Bank Name - Automated',
         hi: 'बैंक का नाम संशोधित करें - स्वचालित',
         es: 'Modificar nombre del banco - Automatizado',
         bn: 'ব্যাংকের নাম পরিবর্তন - স্বয়ংক্রিয়',
-        ur: 'بینک کا نام تبدیل کریں - خودکار'
+        ur: 'بینک کا نام تبدیل کریں - خودکار',
+        id: 'Otomatisasi Perubahan Nama Bank'
     },
     '删除USDT半自动': {
         en: 'Delete USDT - Semi-Automated',
         hi: 'USDT हटाएं - अर्ध-स्वचालित',
         es: 'Eliminar USDT - Semiautomático',
         bn: 'USDT মুছুন - আধা-স্বয়ংক্রিয়',
-        ur: 'USDT حذف کریں - نیم خودکار'
+        ur: 'USDT حذف کریں - نیم خودکار',
+        id: 'Hapus USDT - Semi-Otomatis'
     },
     '删除银行卡半自动': {
         en: 'Delete Bank Card - Semi-Automated',
         hi: 'बैंक कार्ड हटाएं - अर्ध-स्वचालित',
         es: 'Eliminar tarjeta bancaria - Semiautomático',
         bn: 'ব্যাংক কার্ড মুছুন - আধা-স্বয়ংক্রিয়',
-        ur: 'بینک کارڈ حذف کریں - نیم خودکار'
+        ur: 'بینک کارڈ حذف کریں - نیم خودکار',
+        id: 'Hapus Kartu Bank - Semi-Otomatis'
     },
     '删除PIX自动化': {
         en: 'Delete PIX - Automated',
         hi: 'PIX हटाएं - स्वचालित',
         es: 'Eliminar PIX - Automatizado',
         bn: 'PIX মুছুন - স্বয়ংক্রিয়',
-        ur: 'PIX حذف کریں - خودکار'
+        ur: 'PIX حذف کریں - خودکار',
+        id: 'Hapus PIX - Otomatis'
     },
     '删除电子钱包半自动': {
         en: 'Delete E-Wallet - Semi-Automated',
         hi: 'ई-वॉलेट हटाएं - अर्ध-स्वचालित',
         es: 'Eliminar billetera electrónica - Semiautomático',
         bn: 'ই-ওয়ালেট মুছুন - আধা-স্বয়ংক্রিয়',
-        ur: 'ای والیٹ حذف کریں - نیم خودکار'
+        ur: 'ای والیٹ حذف کریں - نیم خودکار',
+        id: 'Hapus E-Wallet - Semi-Otomatis'
     },
     '新增USDT半自动': {
         en: 'Add USDT - Semi-Automated',
         hi: 'USDT जोड़ें - अर्ध-स्वचालित',
         es: 'Agregar USDT - Semiautomático',
         bn: 'USDT যোগ করুন - আধা-স্বয়ংক্রিয়',
-        ur: 'USDT شامل کریں - نیم خودکار'
+        ur: 'USDT شامل کریں - نیم خودکار',
+        id: 'Tambah USDT - Semi-Otomatis'
     },
     '删除银行卡自动化': {
         en: 'Delete Bank Card - Automated',
         hi: 'बैंक कार्ड हटाएं - स्वचालित',
         es: 'Eliminar tarjeta bancaria - Automatizado',
         bn: 'ব্যাংক কার্ড মুছুন - স্বয়ংক্রিয়',
-        ur: 'بینک کارڈ حذف کریں - خودکار'
+        ur: 'بینک کارڈ حذف کریں - خودکار',
+        id: 'Hapus Kartu Bank - Otomatis'
     },
     '删除USDT自动化': {
         en: 'Delete USDT - Automated',
         hi: 'USDT हटाएं - स्वचालित',
         es: 'Eliminar USDT - Automatizado',
         bn: 'USDT মুছুন - স্বয়ংক্রিয়',
-        ur: 'USDT حذف کریں - خودکار'
+        ur: 'USDT حذف کریں - خودکار',
+        id: 'Hapus USDT - Otomatis'
     },
     '删除电子钱包自动化': {
         en: 'Delete E-Wallet - Automated',
         hi: 'ई-वॉलेट हटाएं - स्वचालित',
         es: 'Eliminar billetera electrónica - Automatizado',
         bn: 'ই-ওয়ালেট মুছুন - স্বয়ংক্রিয়',
-        ur: 'ای والیٹ حذف کریں - خودکار'
+        ur: 'ای والیٹ حذف کریں - خودکار',
+        id: 'Hapus E-Wallet - Otomatis'
     },
     '修改提现密码自动化': {
         en: 'Change Withdrawal Password - Automated',
         hi: 'निकासी पासवर्ड बदलें - स्वचालित',
         es: 'Cambiar contraseña de retiro - Automatizado',
         bn: 'উত্তোলন পাসওয়ার্ড পরিবর্তন - স্বয়ংক্রিয়',
-        ur: 'نکلوائی پاس ورڈ تبدیل کریں - خودکار'
+        ur: 'نکلوائی پاس ورڈ تبدیل کریں - خودکار',
+        id: 'Ubah Kata Sandi Penarikan - Otomatis'
     },
     '修改提现密码半自动化': {
         en: 'Change Withdrawal Password - Semi-Automated',
         hi: 'निकासी पासवर्ड बदलें - अर्ध-स्वचालित',
         es: 'Cambiar contraseña de retiro - Semiautomático',
         bn: 'উত্তোলন পাসওয়ার্ড পরিবর্তন - আধা-স্বয়ংক্রিয়',
-        ur: 'نکلوائی پاس ورڈ تبدیل کریں - نیم خودکار'
+        ur: 'نکلوائی پاس ورڈ تبدیل کریں - نیم خودکار',
+        id: 'Ubah Kata Sandi Penarikan - Semi-Otomatis'
     },
     '其他问题': {
         en: 'Other Issues',
         hi: 'अन्य समस्याएं',
         es: 'Otros problemas',
         bn: 'অন্যান্য সমস্যা',
-        ur: 'دیگر مسائل'
+        ur: 'دیگر مسائل',
+        id: 'Masalah Lain'
+    },
+    'USDT存款未到账自动化': {
+        en: 'USDT Deposit Not Received - Automated',
+        hi: 'USDT जमा प्राप्त नहीं हुआ - स्वचालित',
+        es: 'Depósito USDT no recibido - Automatizado',
+        bn: 'USDT জমা পাওয়া যায়নি - স্বয়ংক্রিয়',
+        ur: 'USDT جمع موصول نہیں ہوئی - خودکار',
+        id: 'Deposit USDT Belum Diterima - Otomatis'
+    },
+    'USDT取款未到账': {
+        en: 'USDT Withdrawal Not Received',
+        hi: 'USDT निकासी प्राप्त नहीं हुई',
+        es: 'Retiro USDT no recibido',
+        bn: 'USDT উত্তোলন পাওয়া যায়নি',
+        ur: 'USDT نکلوانا موصول نہیں ہوا',
+        id: 'Penarikan USDT Belum Diterima'
+    },
+    '修改银行信息': {
+        en: 'Modify Bank Information',
+        hi: 'बैंक जानकारी संशोधित करें',
+        es: 'Modificar información bancaria',
+        bn: 'ব্যাংক তথ্য পরিবর্তন করুন',
+        ur: 'بینک کی معلومات میں ترمیم کریں',
+        id: 'Ubah Informasi Bank'
     }
 };
 
@@ -364,6 +413,8 @@ function createOrderForms(data) {
                         fieldName = field.nameBn || field.nameEn;
                     } else if (lang === 'ur') {
                         fieldName = field.nameUr || field.nameEn;
+                    } else if (lang === 'id') {
+                        fieldName = field.nameId || field.nameEn;
                     } else {
                         // 其他语言（如 hi, zh 等）使用英语作为后备
                         fieldName = field.nameEn;

@@ -82,7 +82,8 @@ export const TRANSLATIONS = {
         vi: 'Liên kết ngoài - Đã đăng nhập',
         ur: 'بیرونی لنک - لاگ ان ہے',
         ms: 'Pautan luaran - Log masuk',
-        bn: 'বাহ্যিক লিঙ্ক - লগ ইন করা হয়েছে'
+        bn: 'বাহ্যিক লিঙ্ক - লগ ইন করা হয়েছে',
+        id: 'Tautan Eksternal - Sudah Masuk'
     },
     '外部链接-未登陆': {
         zh: '外部链接-未登陆',
@@ -93,7 +94,8 @@ export const TRANSLATIONS = {
         vi: 'Liên kết ngoài - Chưa đăng nhập',
         ur: 'بیرونی لنک - لاگ ان نہیں',
         ms: 'Pautan luaran - Tidak log masuk',
-        bn: 'বাহ্যিক লিঙ্ক - লগ ইন করা হয়নি'
+        bn: 'বাহ্যিক লিঙ্ক - লগ ইন করা হয়নি',
+        id: 'Tautan Eksternal - Belum Masuk'
     },
     '一对一客服-已登陆': {
         zh: '一对一客服-已登陆',
@@ -104,7 +106,8 @@ export const TRANSLATIONS = {
         vi: 'Dịch vụ khách hàng 1-1 - Đã đăng nhập',
         ur: 'ون آن ون کسٹمر سروس - لاگ ان ہے',
         ms: 'Khidmat pelanggan satu-satu - Log masuk',
-        bn: 'একের পর এক গ্রাহক সেবা - লগ ইন করা হয়েছে'
+        bn: 'একের পর এক গ্রাহক সেবা - লগ ইন করা হয়েছে',
+        id: 'Layanan Pelanggan Satu-ke-Satu - Sudah Masuk'
     },
     '一对一客服-未登陆': {
         zh: '一对一客服-未登陆',
@@ -115,7 +118,8 @@ export const TRANSLATIONS = {
         vi: 'Dịch vụ khách hàng 1-1 - Chưa đăng nhập',
         ur: 'ون آن ون کسٹمر سروس - لاگ ان نہیں',
         ms: 'Khidmat pelanggan satu-satu - Tidak log masuk',
-        bn: 'একের পর এক গ্রাহক সেবা - লগ ইন করা হয়নি'
+        bn: 'একের পর এক গ্রাহক সেবা - লগ ইন করা হয়নি',
+        id: 'Layanan Pelanggan Satu-ke-Satu - Belum Masuk'
     },
     '存款未到账自动化': {
         zh: '存款未到账自动化',
@@ -126,7 +130,8 @@ export const TRANSLATIONS = {
         vi: 'Nạp tiền chưa nhận được - Tự động',
         ur: 'رقم جمع نہیں ہوئی - خودکار',
         ms: 'Deposit belum diterima - Automatik',
-        bn: 'ডিপোজিট পাওয়া যায়নি - স্বয়ংক্রিয়'
+        bn: 'ডিপোজিট পাওয়া যায়নি - স্বয়ংক্রিয়',
+        id: 'Deposit Belum Diterima - Otomatis'
     },
     '取款未到账': {
         zh: '取款未到账',
@@ -137,7 +142,8 @@ export const TRANSLATIONS = {
         vi: 'Rút tiền chưa nhận được',
         ur: 'رقم نکلی نہیں',
         ms: 'Pengeluaran belum diterima',
-        bn: 'উত্তোলন পাওয়া যায়নি'
+        bn: 'উত্তোলন পাওয়া যায়নি',
+        id: 'Penarikan Belum Diterima'
     },
     '修改真实姓名半自动': {
         zh: '修改真实姓名半自动',
@@ -148,7 +154,8 @@ export const TRANSLATIONS = {
         vi: 'Sửa tên thật - Bán tự động',
         ur: 'اصلی نام تبدیل کریں - نیم خودکار',
         ms: 'Ubah nama sebenar - Semi-automatik',
-        bn: 'আসল নাম পরিবর্তন - আধা-স্বয়ংক্রিয়'
+        bn: 'আসল নাম পরিবর্তন - আধা-স্বয়ংক্রিয়',
+        id: 'Ubah Nama Asli - Semi-Otomatis'
     },
     '修改登录密码半自动-已登陆': {
         zh: '修改登录密码半自动-已登陆',
@@ -159,7 +166,8 @@ export const TRANSLATIONS = {
         vi: 'Đổi mật khẩu đăng nhập - Bán tự động - Đã đăng nhập',
         ur: 'لاگ ان پاس ورڈ تبدیل کریں - نیم خودکار - لاگ ان ہے',
         ms: 'Tukar kata laluan log masuk - Semi-automatik - Log masuk',
-        bn: 'লগইন পাসওয়ার্ড পরিবর্তন - আধা-স্বয়ংক্রিয় - লগ ইন করা হয়েছে'
+        bn: 'লগইন পাসওয়ার্ড পরিবর্তন - আধা-স্বয়ংক্রিয় - লগ ইন করা হয়েছে',
+        id: 'Ubah Kata Sandi Masuk - Semi-Otomatis - Sudah Masuk'
     },
     '修改登录密码半自动-未登陆': {
         zh: '修改登录密码半自动-未登陆',
@@ -170,7 +178,8 @@ export const TRANSLATIONS = {
         vi: 'Đổi mật khẩu đăng nhập - Bán tự động - Chưa đăng nhập',
         ur: 'لاگ ان پاس ورڈ تبدیل کریں - نیم خودکار - لاگ ان نہیں',
         ms: 'Tukar kata laluan log masuk - Semi-automatik - Tidak log masuk',
-        bn: 'লগইন পাসওয়ার্ড পরিবর্তন - আধা-স্বয়ংক্রিয় - লগ ইন করা হয়নি'
+        bn: 'লগইন পাসওয়ার্ড পরিবর্তন - আধা-স্বয়ংক্রিয় - লগ ইন করা হয়নি',
+        id: 'Ubah Kata Sandi Masuk - Semi-Otomatis - Belum Masuk'
     },
     '忘记会员账号': {
         zh: '忘记会员账号',
@@ -181,7 +190,8 @@ export const TRANSLATIONS = {
         vi: 'Quên tài khoản thành viên',
         ur: 'ممبر اکاؤنٹ بھول گئے',
         ms: 'Terlupa akaun ahli',
-        bn: 'সদস্য অ্যাকাউন্ট ভুলে গেছি'
+        bn: 'সদস্য অ্যাকাউন্ট ভুলে গেছি',
+        id: 'Lupa Akun Member'
     },
     '忘记登录密码': {
         zh: '忘记登录密码',
@@ -192,7 +202,8 @@ export const TRANSLATIONS = {
         vi: 'Quên mật khẩu đăng nhập',
         ur: 'لاگ ان پاس ورڈ بھول گئے',
         ms: 'Terlupa kata laluan log masuk',
-        bn: 'লগইন পাসওয়ার্ড ভুলে গেছি'
+        bn: 'লগইন পাসওয়ার্ড ভুলে গেছি',
+        id: 'Lupa Kata Sandi Masuk'
     },
     '会员账号解冻半自动': {
         zh: '会员账号解冻半自动',
@@ -203,7 +214,8 @@ export const TRANSLATIONS = {
         vi: 'Mở đóng băng tài khoản thành viên - Bán tự động',
         ur: 'ممبر اکاؤنٹ کی منجمد حالت ختم کریں - نیم خودکار',
         ms: 'Buka blok akaun ahli - Semi-automatik',
-        bn: 'সদস্য অ্যাকাউন্ট আনফ্রিজ - আধা-স্বয়ংক্রিয়'
+        bn: 'সদস্য অ্যাকাউন্ট আনফ্রিজ - আধা-স্বয়ংক্রিয়',
+        id: 'Buka Blokir Akun Member - Semi-Otomatis'
     },
     '修改IFSC自动化': {
         zh: '修改IFSC自动化',
@@ -214,7 +226,8 @@ export const TRANSLATIONS = {
         vi: 'Sửa IFSC - Tự động',
         ur: 'IFSC تبدیل کریں - خودکار',
         ms: 'Ubah IFSC - Automatik',
-        bn: 'IFSC পরিবর্তন - স্বয়ংক্রিয়'
+        bn: 'IFSC পরিবর্তন - স্বয়ংক্রিয়',
+        id: 'Ubah IFSC - Otomatis'
     },
     '修改银行名称自动化': {
         zh: '修改银行名称自动化',
@@ -225,7 +238,8 @@ export const TRANSLATIONS = {
         vi: 'Sửa tên ngân hàng - Tự động',
         ur: 'بینک کا نام تبدیل کریں - خودکار',
         ms: 'Ubah nama bank - Automatik',
-        bn: 'ব্যাংকের নাম পরিবর্তন - স্বয়ংক্রিয়'
+        bn: 'ব্যাংকের নাম পরিবর্তন - স্বয়ংক্রিয়',
+        id: 'Otomatisasi Perubahan Nama Bank'
     },
     '删除USDT半自动': {
         zh: '删除USDT半自动',
@@ -236,7 +250,8 @@ export const TRANSLATIONS = {
         vi: 'Xóa USDT - Bán tự động',
         ur: 'USDT حذف کریں - نیم خودکار',
         ms: 'Padam USDT - Semi-automatik',
-        bn: 'USDT মুছুন - আধা-স্বয়ংক্রিয়'
+        bn: 'USDT মুছুন - আধা-স্বয়ংক্রিয়',
+        id: 'Hapus USDT - Semi-Otomatis'
     },
     '删除银行卡半自动': {
         zh: '删除银行卡半自动',
@@ -247,7 +262,8 @@ export const TRANSLATIONS = {
         vi: 'Xóa thẻ ngân hàng - Bán tự động',
         ur: 'بینک کارڈ حذف کریں - نیم خودکار',
         ms: 'Padam kad bank - Semi-automatik',
-        bn: 'ব্যাংক কার্ড মুছুন - আধা-স্বয়ংক্রিয়'
+        bn: 'ব্যাংক কার্ড মুছুন - আধা-স্বয়ংক্রিয়',
+        id: 'Hapus Kartu Bank - Semi-Otomatis'
     },
     '删除PIX自动化': {
         zh: '删除PIX自动化',
@@ -258,7 +274,8 @@ export const TRANSLATIONS = {
         vi: 'Xóa PIX - Tự động',
         ur: 'PIX حذف کریں - خودکار',
         ms: 'Padam PIX - Automatik',
-        bn: 'PIX মুছুন - স্বয়ংক্রিয়'
+        bn: 'PIX মুছুন - স্বয়ংক্রিয়',
+        id: 'Hapus PIX - Otomatis'
     },
     '删除电子钱包半自动': {
         zh: '删除电子钱包半自动',
@@ -269,7 +286,8 @@ export const TRANSLATIONS = {
         vi: 'Xóa ví điện tử - Bán tự động',
         ur: 'ای-والٹ حذف کریں - نیم خودکار',
         ms: 'Padam e-dompet - Semi-automatik',
-        bn: 'ই-ওয়ালেট মুছুন - আধা-স্বয়ংক্রিয়'
+        bn: 'ই-ওয়ালেট মুছুন - আধা-স্বয়ংক্রিয়',
+        id: 'Hapus E-Wallet - Semi-Otomatis'
     },
     '新增USDT半自动': {
         zh: '新增USDT半自动',
@@ -280,7 +298,8 @@ export const TRANSLATIONS = {
         vi: 'Thêm USDT - Bán tự động',
         ur: 'USDT شامل کریں - نیم خودکار',
         ms: 'Tambah USDT - Semi-automatik',
-        bn: 'USDT যোগ করুন - আধা-স্বয়ংক্রিয়'
+        bn: 'USDT যোগ করুন - আধা-স্বয়ংক্রিয়',
+        id: 'Tambah USDT - Semi-Otomatis'
     },
     '删除银行卡自动化': {
         zh: '删除银行卡自动化',
@@ -291,7 +310,8 @@ export const TRANSLATIONS = {
         vi: 'Xóa thẻ ngân hàng - Tự động',
         ur: 'بینک کارڈ حذف کریں - خودکار',
         ms: 'Padam kad bank - Automatik',
-        bn: 'ব্যাংক কার্ড মুছুন - স্বয়ংক্রিয়'
+        bn: 'ব্যাংক কার্ড মুছুন - স্বয়ংক্রিয়',
+        id: 'Hapus Kartu Bank - Otomatis'
     },
     '删除USDT自动化': {
         zh: '删除USDT自动化',
@@ -302,7 +322,8 @@ export const TRANSLATIONS = {
         vi: 'Xóa USDT - Tự động',
         ur: 'USDT حذف کریں - خودکار',
         ms: 'Padam USDT - Automatik',
-        bn: 'USDT মুছুন - স্বয়ংক্রিয়'
+        bn: 'USDT মুছুন - স্বয়ংক্রিয়',
+        id: 'Hapus USDT - Otomatis'
     },
     '删除电子钱包自动化': {
         zh: '删除电子钱包自动化',
@@ -313,7 +334,8 @@ export const TRANSLATIONS = {
         vi: 'Xóa ví điện tử - Tự động',
         ur: 'ای-والٹ حذف کریں - خودکار',
         ms: 'Padam e-dompet - Automatik',
-        bn: 'ই-ওয়ালেট মুছুন - স্বয়ংক্রিয়'
+        bn: 'ই-ওয়ালেট মুছুন - স্বয়ংক্রিয়',
+        id: 'Hapus E-Wallet - Otomatis'
     },
     '修改提现密码自动化': {
         zh: '修改提现密码自动化',
@@ -324,7 +346,8 @@ export const TRANSLATIONS = {
         vi: 'Đổi mật khẩu rút tiền - Tự động',
         ur: 'واپسی پاس ورڈ تبدیل کریں - خودکار',
         ms: 'Tukar kata laluan pengeluaran - Automatik',
-        bn: 'উত্তোলন পাসওয়ার্ড পরিবর্তন - স্বয়ংক্রিয়'
+        bn: 'উত্তোলন পাসওয়ার্ড পরিবর্তন - স্বয়ংক্রিয়',
+        id: 'Ubah Kata Sandi Penarikan - Otomatis'
     },
     '修改提现密码半自动化': {
         zh: '修改提现密码半自动化',
@@ -335,7 +358,8 @@ export const TRANSLATIONS = {
         vi: 'Đổi mật khẩu rút tiền - Bán tự động',
         ur: 'واپسی پاس ورڈ تبدیل کریں - نیم خودکار',
         ms: 'Tukar kata laluan pengeluaran - Semi-automatik',
-        bn: 'উত্তোলন পাসওয়ার্ড পরিবর্তন - আধা-স্বয়ংক্রিয়'
+        bn: 'উত্তোলন পাসওয়ার্ড পরিবর্তন - আধা-স্বয়ংক্রিয়',
+        id: 'Ubah Kata Sandi Penarikan - Semi-Otomatis'
     },
     '其他问题': {
         zh: '其他问题',
@@ -346,7 +370,44 @@ export const TRANSLATIONS = {
         vi: 'Vấn đề khác',
         ur: 'دیگر مسائل',
         ms: 'Masalah lain',
-        bn: 'অন্যান্য সমস্যা'
+        bn: 'অন্যান্য সমস্যা',
+        id: 'Masalah Lain'
+    },
+    'USDT存款未到账自动化': {
+        zh: 'USDT存款未到账自动化',
+        en: 'USDT Deposit Not Received - Automated',
+        hi: 'USDT जमा प्राप्त नहीं हुआ - स्वचालित',
+        es: 'Depósito USDT no recibido - Automatizado',
+        pt: 'Depósito USDT não recebido - Automatizado',
+        vi: 'Nạp USDT chưa đến - Tự động',
+        ur: 'USDT جمع موصول نہیں ہوئی - خودکار',
+        ms: 'Deposit USDT tidak diterima - Automatik',
+        bn: 'USDT জমা পাওয়া যায়নি - স্বয়ংক্রিয়',
+        id: 'Deposit USDT Belum Diterima - Otomatis'
+    },
+    'USDT取款未到账': {
+        zh: 'USDT取款未到账',
+        en: 'USDT Withdrawal Not Received',
+        hi: 'USDT निकासी प्राप्त नहीं हुई',
+        es: 'Retiro USDT no recibido',
+        pt: 'Saque USDT não recebido',
+        vi: 'Rút USDT chưa đến',
+        ur: 'USDT نکلوانا موصول نہیں ہوا',
+        ms: 'Pengeluaran USDT tidak diterima',
+        bn: 'USDT উত্তোলন পাওয়া যায়নি',
+        id: 'Penarikan USDT Belum Diterima'
+    },
+    '修改银行信息': {
+        zh: '修改银行信息',
+        en: 'Modify Bank Information',
+        hi: 'बैंक जानकारी संशोधित करें',
+        es: 'Modificar información bancaria',
+        pt: 'Modificar informações bancárias',
+        vi: 'Sửa đổi thông tin ngân hàng',
+        ur: 'بینک کی معلومات میں ترمیم کریں',
+        ms: 'Ubah suai maklumat bank',
+        bn: 'ব্যাংক তথ্য পরিবর্তন করুন',
+        id: 'Ubah Informasi Bank'
     }
 };
 
@@ -444,16 +505,33 @@ function createOrderForms(data) {
 
             // 构建fields数组
             const buildFields = (lang) => {
-                return configFields.map(field => ({
-                    "id": 0,
-                    "name": {
+                return configFields.map(field => {
+                    let fieldName;
+                    if (lang === 'en') {
+                        fieldName = field.nameEn;
+                    } else if (lang === 'es') {
+                        fieldName = field.nameEs || field.nameEn;
+                    } else if (lang === 'bn') {
+                        fieldName = field.nameBn || field.nameEn;
+                    } else if (lang === 'ur') {
+                        fieldName = field.nameUr || field.nameEn;
+                    } else if (lang === 'id') {
+                        fieldName = field.nameId || field.nameEn;
+                    } else {
+                        // 其他语言（如 hi, zh, pt, vi, ms 等）使用英语作为后备
+                        fieldName = field.nameEn;
+                    }
+                    return {
                         "id": 0,
-                        "text": lang === 'en' ? field.nameEn : (lang === 'es' ? (field.nameEs || field.nameEn) : "")
-                    },
-                    "type": field.type,
-                    "isRequired": 1,
-                    "isDefault": true
-                }));
+                        "name": {
+                            "id": 0,
+                            "text": fieldName
+                        },
+                        "type": field.type,
+                        "isRequired": 1,
+                        "isDefault": true
+                    };
+                });
             };
 
             // 构建outLinks数组（只有type=1才有）
