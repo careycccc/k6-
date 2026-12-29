@@ -50,10 +50,14 @@
  * 本脚本的完整处理流程：
  *   1. GetPageList 查出当前商户下全部"启用"状态的记录
  *   2. 查详情：
- *      - 若 translationData 里没有目标语言 → 从 en（或第一条）借用 fields
- *        的真实 fieldId 结构来新建这一条（绝不能自己编 id:0，否则后端会
- *        当成"新增字段"而不是"给已有字段配上这个语言的名称"——这条规则
- *        仅适用于"同记录内跨语言借用"，不适用于脏数据场景，见上方踩坑）。
+ *      - 若 translationData 里完全没有目标语言这个坑位 → 跳过，不提交
+ *        （2026-12-29 3004 多语言站点实测确认：这不是"缺一个语言去新建"
+ *        那么简单，/api/TenantForm/Update 这个接口本身不支持"给一条已
+ *        存在记录开通一个从未存在过的语言坑位"——试过借用 en 的 field.id
+ *        拼 payload、试过把 field.id 全改成 0（参照 Create 接口新建语义）、
+ *        试过把这条记录现有的全部语言连同新增的一起提交，三种写法分别报
+ *        11057/11057/181 三种不同的后端拒绝，结论是这条路走不通，只能
+ *        如实报告跳过，详见下方处理分支里的完整记录）。
  *      - 若已经有目标语言但标题/字段文本为空 → 直接用这条记录自己的
  *        fields 结构（原样保留每个 field 的真实 id/type），只把空的
  *        name.text 和空的 formTitles.text 填上翻译内容；非空的字段/标题
@@ -345,15 +349,37 @@ export function appendOrderLanguage(data, targetLang, options) {
                 newFields = [];
             }
         } else {
-            // 完全没有该语言：从 en（或第一条）借用字段的真实 id 结构新建
-            needUpdate = true;
-            const baseTrans = detail.translationData.find((t) => t.language === 'en') || detail.translationData[0];
-            const existingFields = (baseTrans && baseTrans.fields) || [];
-            newTitleText = titleText;
-            newFields = existingFields.map((f) => {
-                const cfgField = config && (config.fields || []).find((cf) => cf.type === f.type);
-                return { id: f.id, name: { id: 0, text: getFieldName(cfgField, targetLang) }, type: f.type, isRequired: 1, isDefault: true };
-            });
+            // 完全没有该语言（2026-12-29 3004 多语言站点实测确认，重要结论）：
+            // 这条记录的 translationData 数组里压根没有这个 language 的坑位——
+            // 不是"坑位存在但内容为空"（那是上面 idEntry 非空的分支），是"坑位
+            // 从未被创建过"。
+            //
+            // 曾经以为这种情况也能走"新建"：一开始从 en（或第一条）借用字段的
+            // 真实 field.id 去拼这条全新语言的 fields，结果报
+            //   {"msgCode":11057,"msg":"The form title and field names must be
+            //    provided in the currently selected display language."}
+            // 以为是 field.id 不该跨语言复用，改成参照 createOrdersystem.js（Create
+            // 接口新建工单类型时，buildFields() 对每个语言的每个 field 顶层 id 都是
+            // 0）把 field.id 也改成 0 ——还是同一个 11057。又尝试把这条记录现有的
+            // 全部 language（含它本身也是空壳的 id 语言）连同新增的这条一起提交，
+            // 变成另一个错误 {"msgCode":181,"msg":"Database exception"}。
+            // 换了三种 payload 写法、两种报错，结论是：这不是 payload 内容写得
+            // 对不对的问题，是 /api/TenantForm/Update 这个接口本身的能力边界——
+            // 它只能"更新/填充已经存在的坑位"，不能"给一条记录开通一个全新语言
+            // 的坑位"。真正支持"一次性新建全部语言坑位"的只有 Create 接口（见
+            // createOrdersystem.js），但那是新建一整条全新的工单类型记录，不能
+            // 拿来给已存在的记录追加语言——硬套的话会产生重复的工单类型（脏数据，
+            // 2026-12-29 之前已经踩过一次这个坑，见文件顶部"接口踩坑"说明）。
+            //
+            // 所以这种情况不是脚本的 bug，是这条记录在这个语言上本来就没有被
+            // 预置过坑位——如实报告、跳过，不再尝试构造一个后端必然拒绝的
+            // payload。要真正给这条记录开通一个新语言坑位，需要确认后端是否有
+            // 专门的"新增语言坑位"接口/后台功能，这超出本脚本"只更新已存在记录"
+            // 的职责边界。
+            logger.warn(`[${appendOrderLanguageTag}] ⚠️ id=${formId} "${typeName}" 在 translationData 里完全没有 "${targetLang}" 语言的坑位（不是内容为空，是坑位本身不存在），/api/TenantForm/Update 无法新增坑位，跳过（需要确认是否有其他渠道能给这条记录开通这个语言）`);
+            skippedCount++;
+            sleep(0.3);
+            continue;
         }
 
         // outLinks 处理（2026-12-29，3008 "外部链接"类型实测新增）：仅对

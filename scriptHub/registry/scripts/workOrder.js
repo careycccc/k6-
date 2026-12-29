@@ -89,21 +89,29 @@ module.exports = [
         id: 'workOrder.appendLanguage',
         menu: ['activity', 'workOrder'],
         kind: 'seed',
-        title: '补全工单类型显示语言(新站点印尼语等场景)',
-        description: '写操作：调用 /api/TenantForm/Update 给当前租户已启用的工单类型批量补全/修正一种显示语言的'
+        title: '补全工单类型显示语言(新站点印尼语等场景/多语言站点一键全补)',
+        description: '写操作：调用 /api/TenantForm/Update 给当前租户已启用的工单类型批量补全/修正显示语言的'
             + '翻译内容(标题+字段名+外链)，只更新已存在记录，不新建工单类型。'
             + '两种方式：①更新——记录在该语言下已有内容但为空(标题/字段名/外链名称)时只补空的，非空保留原值，'
-            + '外链的真实地址(link)永远不会被覆盖；②新建——记录在该语言下完全没有某个字段/没有任何外链时，'
-            + '以id:0新建该字段/用oderyconfig.js里配置的占位模板新建外链(新建后外链地址仍是占位，需要运营'
-            + '到后台把link改成真实业务地址)。去重：按"数组是否已非空"判断是否已创建过，不是比较文本/链接'
-            + '内容是否相同，保证重复跑这个脚本、或者一个工单类型下有多条记录(如已登录/未登录两个版本各自'
-            + '独立判断)时，都不会对同一条记录重复创建/重复新增。',
+            + '外链的真实地址(link)永远不会被覆盖；②新建——记录在该语言下已有坑位但完全没有某个字段/没有'
+            + '任何外链时，以id:0新建该字段/用oderyconfig.js里配置的占位模板新建外链(新建后外链地址仍是'
+            + '占位，需要运营到后台把link改成真实业务地址)。'
+            + '目标语言留空=按tenantLanguageConfig.js里这个租户配置的全部语言依次补全(多语言站点一次跑完，'
+            + '对单语言站点效果和指定那一种语言完全一样)；选具体语言=只补这一种。'
+            + '2026-12-29 实测确认的边界：translationData数组里如果这个语言的坑位压根不存在(不是内容为空，'
+            + '是从未被创建过)，/api/TenantForm/Update 这个接口本身不支持新开坑位(换field.id=原值/0/打包全部'
+            + '语言一起提交三种写法分别只会报11057或181两种后端拒绝)，脚本遇到这种情况只会跳过并在日志里'
+            + 'warn说明，不会尝试必然失败的提交，也不会把它算作失败。'
+            + '去重：按"数组是否已非空"判断是否已创建过，不是比较文本/链接内容是否相同，保证重复跑这个脚本、'
+            + '或者一个工单类型下有多条记录(如已登录/未登录两个版本各自独立判断)时，都不会对同一条记录重复'
+            + '创建/重复新增。',
         scriptPath: `${ORDER_SYSTEM_DIR}/appendOrderLanguage.test.js`,
         params: [
             { key: 'TENANT_ID', label: '租户ID', type: 'select', required: true, default: '3008', options: TENANT_OPTS },
             {
-                key: 'TARGET_LANG', label: '目标语言', type: 'select', required: true, default: 'id',
+                key: 'TARGET_LANG', label: '目标语言(留空=该租户配置的全部语言)', type: 'select', required: false, default: '',
                 options: [
+                    { value: '', label: '(留空=按租户配置自动遍历全部语言)' },
                     { value: 'zh', label: 'zh(中文)' }, { value: 'en', label: 'en(英语)' },
                     { value: 'hi', label: 'hi(印地语)' }, { value: 'es', label: 'es(西班牙语)' },
                     { value: 'pt', label: 'pt(葡萄牙语)' }, { value: 'vi', label: 'vi(越南语)' },
