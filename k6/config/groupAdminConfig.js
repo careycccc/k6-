@@ -47,11 +47,11 @@ function buildGroupAdmin(prefix, name, coversTenantIds) {
     };
 }
 
-// 测试环境集团后台（收集 3001~3007 数据）
+// 测试环境集团后台（收集 3001~3008 数据；3008 为 2026-12-29 新增商户）
 export const GROUP_ADMIN_TEST = buildGroupAdmin(
     'GROUP_ADMIN_TEST',
     "测试环境集团后台",
-    [3001, 3002, 3003, 3004, 3005, 3006, 3007]
+    [3001, 3002, 3003, 3004, 3005, 3006, 3007, 3008]
 );
 
 // 预发布(UAT)环境集团后台（收集 3101 数据）

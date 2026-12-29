@@ -73,6 +73,10 @@ export const ENV_3007 = buildTenantEnv('ENV_3007');
 // 3101 UAT 环境配置
 export const ENV_3101 = buildTenantEnv('ENV_3101');
 
+// 3008 环境配置（2026-12-29 新增，域名 yahusidhabhsudihv1065.com；后台账号密码
+// 复用 3004 的 carey3004，同一账号不同域名入口）
+export const ENV_3008 = buildTenantEnv('ENV_3008');
+
 // 默认使用 3004 环境 —— 必须是直接引用（不能写成 {...ENV_3004} 这种拷贝）：
 // 全仓约 100 余处代码会 Object.assign(ENV_CONFIG, 其他租户配置) 来运行时切租户，
 // 依赖 ENV_CONFIG/ENV_3004/ENV_MAP['3004'] 是同一个对象实例这个副作用。
@@ -87,7 +91,8 @@ export const ENV_MAP = {
     '3005': ENV_3005,
     '3006': ENV_3006,
     '3007': ENV_3007,
-    '3101': ENV_3101
+    '3101': ENV_3101,
+    '3008': ENV_3008
 };
 
 /**
