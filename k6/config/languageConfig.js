@@ -31,6 +31,7 @@ export const SUPPORTED_LANGUAGES = {
     ur: { code: 'ur', name: '乌尔都语', default: false },
     ms: { code: 'ms', name: '马来语', default: false },
     bn: { code: 'bn', name: '孟加拉语', default: false },
+    id: { code: 'id', name: '印尼语', default: false },
 };
 
 /**
