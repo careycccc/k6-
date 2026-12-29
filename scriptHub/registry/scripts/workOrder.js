@@ -7,7 +7,7 @@
 // createOrder.js/createOrdersystem.js/oderyconfig.js都是被各自dispatch/test
 // 文件import的纯逻辑层(无export default/options)，不单独注册。
 
-const TENANT_OPTS = ['3001', '3002', '3003', '3004', '3005', '3006', '3007', '3101'];
+const TENANT_OPTS = ['3001', '3002', '3003', '3004', '3005', '3006', '3007', '3008', '3101'];
 const DIR = 'k6/tests/api/activity/workOrderSuite';
 const ORDER_SYSTEM_DIR = 'k6/tests/api/activity/orderSystem';
 
@@ -83,6 +83,35 @@ module.exports = [
         scriptPath: `${ORDER_SYSTEM_DIR}/createOrder_dispatch.js`,
         params: [
             { key: 'TENANT_ID', label: '租户ID', type: 'select', required: true, default: '3004', options: TENANT_OPTS },
+        ],
+    },
+    {
+        id: 'workOrder.appendLanguage',
+        menu: ['activity', 'workOrder'],
+        kind: 'seed',
+        title: '补全工单类型显示语言(新站点印尼语等场景)',
+        description: '写操作：调用 /api/TenantForm/Update 给当前租户已启用的工单类型批量补全/修正一种显示语言的'
+            + '翻译内容(标题+字段名+外链)，只更新已存在记录，不新建工单类型。'
+            + '两种方式：①更新——记录在该语言下已有内容但为空(标题/字段名/外链名称)时只补空的，非空保留原值，'
+            + '外链的真实地址(link)永远不会被覆盖；②新建——记录在该语言下完全没有某个字段/没有任何外链时，'
+            + '以id:0新建该字段/用oderyconfig.js里配置的占位模板新建外链(新建后外链地址仍是占位，需要运营'
+            + '到后台把link改成真实业务地址)。去重：按"数组是否已非空"判断是否已创建过，不是比较文本/链接'
+            + '内容是否相同，保证重复跑这个脚本、或者一个工单类型下有多条记录(如已登录/未登录两个版本各自'
+            + '独立判断)时，都不会对同一条记录重复创建/重复新增。',
+        scriptPath: `${ORDER_SYSTEM_DIR}/appendOrderLanguage.test.js`,
+        params: [
+            { key: 'TENANT_ID', label: '租户ID', type: 'select', required: true, default: '3008', options: TENANT_OPTS },
+            {
+                key: 'TARGET_LANG', label: '目标语言', type: 'select', required: true, default: 'id',
+                options: [
+                    { value: 'zh', label: 'zh(中文)' }, { value: 'en', label: 'en(英语)' },
+                    { value: 'hi', label: 'hi(印地语)' }, { value: 'es', label: 'es(西班牙语)' },
+                    { value: 'pt', label: 'pt(葡萄牙语)' }, { value: 'vi', label: 'vi(越南语)' },
+                    { value: 'ur', label: 'ur(乌尔都语)' }, { value: 'ms', label: 'ms(马来语)' },
+                    { value: 'bn', label: 'bn(孟加拉语)' }, { value: 'id', label: 'id(印尼语)' },
+                ],
+            },
+            { key: 'ONLY_IDS', label: '只处理这些id(逗号分隔，留空=全部启用记录)', type: 'text', default: '' },
         ],
     },
     {

@@ -80,6 +80,29 @@
  *      对应的 nameXx 翻译、给 createOrder.js/createOrdersystem.js 的
  *      TRANSLATIONS 加对应语言的标题翻译
  *   3. 跑 appendOrderLanguage.test.js（见同目录）一次性补齐
+ *
+ * outLinks（外部链接类型专属，2026-12-29 3008 实测新增）：
+ * "外部链接-已登陆/未登陆"（oderyconfig.js queryId:1）这两类工单没有普通
+ * fields，只有 formTitles（显示名称）+ outLinks（外链名称+地址），所以除了
+ * 上面的字段处理逻辑，还单独处理 outLinks，同样分"新建"和"更新"两种方式：
+ *   - 新建：这条记录的 outLinks 整体是空数组（从未配置过任何外链）时，用
+ *     oderyconfig.js 里配置的 outLinks 占位模板以 id:0 新建。模板里的 link
+ *     只是占位（实测用的是 https://www.google.com/），创建后业务上仍需要
+ *     运营到后台把 link 改成真实外链地址——脚本不负责也没有权限编造真实
+ *     业务外链。
+ *   - 更新：这条记录的 outLinks 已经非空（不管是运营手动配的还是脚本之前
+ *     新建的），只补齐为空的 name 文本，绝不覆盖已存在的 link，也绝不再
+ *     往里追加任何模板项。
+ * 去重（用户 2026-12-29 明确要求，且实测踩过一次坑）：最初按 link 字符串
+ * 精确比对判断"是否已存在"——但 https://www.google.com（用户手动填，无尾
+ * 斜杠）和 https://www.google.com/（模板默认值，带尾斜杠）只差一个字符就
+ * 被判成"不同的 link"，导致重复新建了一条外链，而且后端给新建那条分配的
+ * id 和已存在那条完全相同（撞号），后续没法只更新/删除其中一条。所以去重
+ * 判断不能靠比较 link 内容（URL 字符串天生不可靠：尾斜杠/协议大小写/查询
+ * 参数顺序都可能让同一个地址被判定成"不同的"），只能靠"outLinks 数组是否
+ * 为空"这个更粗但绝对可靠的信号——只要数组非空就说明这个类型已经创建过
+ * 外链了，永远只做更新，绝不再新增任何条目，保证一个工单类型的创建只会
+ * 发生一次。
  */
 import { sleep } from 'k6';
 import { logger } from '../../../../libs/utils/logger.js';
@@ -333,6 +356,47 @@ export function appendOrderLanguage(data, targetLang, options) {
             });
         }
 
+        // outLinks 处理（2026-12-29，3008 "外部链接"类型实测新增）：仅对
+        // oderyconfig.js 里配了 outLinks 模板的工单类型生效（目前只有"外部
+        // 链接-已登陆/未登陆"两条，queryId:1），其余类型 config.outLinks 始终
+        // 是 undefined，templateOutLinks 为空数组，下面的新建分支天然不触发，
+        // 不影响其他类型。
+        //
+        // 两种方式，和 fields 的处理思路完全对称：
+        //   ① 更新：这条记录已经存在 outLinks（哪怕只有 1 条），保留真实
+        //      id/link 不动，只补齐为空的 name 文本——绝不覆盖运营手动填的
+        //      link，那是纯业务数据，脚本没有权限改；也绝不往已有外链的记录
+        //      里再新增任何模板项。
+        //   ② 新建：这条记录的 outLinks 整体是空数组（从未配置过任何外链）
+        //      时，才用 config.outLinks 模板以 id:0 新建。
+        //
+        // 去重坑（2026-12-29 实测踩中，用户明确要求修复）：最初按 link 字符串
+        // 精确比对判断"是否已存在"——但 https://www.google.com（用户手动填，
+        // 无尾斜杠）和 https://www.google.com/（模板默认值，带尾斜杠）只是
+        // 多了一个字符就被判定成"不同的 link"，导致对 id=300264 重复新建了
+        // 一条几乎一样的 Google 外链，而且这条新建的 outLink 被后端分配了和
+        // 已存在那条完全相同的 id（618168 撞号），后续根本没法只更新/删除
+        // 其中一条。教训：URL 字符串比较天生不可靠（尾斜杠/协议大小写/查询
+        // 参数顺序都可能导致误判），"一个工单类型的创建只允许发生一次"这个
+        // 约束不能靠比较 link 内容来保证，只能靠"outLinks 数组是否为空"这个
+        // 更粗但绝对可靠的信号——只要数组非空，不管里面具体是什么内容，都说明
+        // 这个类型已经创建过外链了，永远只做更新，绝不再新增任何条目。
+        const existingOutLinks = (idEntry && idEntry.outLinks) || [];
+        const templateOutLinks = (config && config.outLinks) || [];
+        let newOutLinks;
+        if (existingOutLinks.length > 0) {
+            newOutLinks = existingOutLinks.map((o) => {
+                const alreadyFilled = !isBlank(o.name);
+                if (!alreadyFilled) needUpdate = true;
+                return { id: o.id, name: alreadyFilled ? o.name : (templateOutLinks[0] ? templateOutLinks[0].name : o.name), link: o.link };
+            });
+        } else if (templateOutLinks.length > 0) {
+            needUpdate = true;
+            newOutLinks = templateOutLinks.map((t) => ({ id: 0, name: t.name, link: t.link }));
+        } else {
+            newOutLinks = [];
+        }
+
         if (!needUpdate) {
             logger.info(`[${appendOrderLanguageTag}] id=${formId} "${typeName}" 该语言内容已完整，跳过`);
             skippedCount++;
@@ -372,7 +436,7 @@ export function appendOrderLanguage(data, targetLang, options) {
                     // 保存过）时，才应该是 0（真正的新建）。
                     formTitles: { id: (idEntry && idEntry.formTitles && idEntry.formTitles.id) || 0, text: newTitleText },
                     fields: newFields,
-                    outLinks: []
+                    outLinks: newOutLinks
                 }
             ],
             fieldIdsToRemove: []

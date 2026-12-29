@@ -6,7 +6,12 @@ export const orderSystemConfig = [
         queryId: 1,
         img: '1.png',
         type: 1,
-        fields: []
+        fields: [],
+        // outLinks 是占位默认模板，供 appendOrderLanguage.js 在这条记录完全没有
+        // 外链数据时"新建"用；link 是真实业务地址，脚本只在新建时写入一次，
+        // 不会覆盖运营后续在后台手动改过的 link（按 link 去重，已存在的 link
+        // 不会被脚本第二次写入，去重判断见 appendOrderLanguage.js）。
+        outLinks: [{ name: 'Google', link: 'https://www.google.com/' }]
     },
     {
         name: '外部链接-未登陆',
@@ -15,7 +20,8 @@ export const orderSystemConfig = [
         queryId: 1,
         img: '2.png',
         type: 1,
-        fields: []
+        fields: [],
+        outLinks: [{ name: 'Google', link: 'https://www.google.com/' }]
     },
     {
         name: '一对一客服-已登陆',
