@@ -94,11 +94,22 @@ function fetchRankConfig(adminToken) {
     const api = '/api/Rank/GetUserRankConfigList';
     try {
         const r = sendQueryRequest({}, api, TAG, false, adminToken, true);
-        if (!r || r.msgCode !== 0) {
-            console.error(`[${TAG}] 查询排行榜配置失败: ${JSON.stringify(r)}`);
+        if (!r) {
+            console.error(`[${TAG}] 查询排行榜配置失败: 响应为空`);
             return null;
         }
-        const list = (r.data && r.data.userRankConfigList) || r.userRankConfigList;
+        // sendQueryRequest 请求成功时会自动解包返回 data 本体（没有 msgCode 字段），
+        // 只有失败时才返回带 msgCode 的整个响应体（见 testCommonRequest 的返回优先级逻辑）
+        let list;
+        if (r.msgCode !== undefined) {
+            if (r.msgCode !== 0) {
+                console.error(`[${TAG}] 查询排行榜配置失败: ${r.msg || JSON.stringify(r)}`);
+                return null;
+            }
+            list = (r.data && r.data.userRankConfigList) || r.userRankConfigList;
+        } else {
+            list = r.userRankConfigList;
+        }
         if (!list || !Array.isArray(list) || list.length === 0) {
             console.error(`[${TAG}] userRankConfigList 为空`);
             return null;
@@ -135,11 +146,18 @@ function pickOldMembers(adminToken, count) {
         { userType: [0], pageNo: 1, pageSize: count, orderBy: 'Desc' },
         '/api/Users/GetPageList', TAG, false, adminToken, true
     );
-    if (!r || r.msgCode !== 0 || !r.data || !Array.isArray(r.data.list) || r.data.list.length === 0) {
+    // /api/Users/GetPageList 经 sendRequest 的响应结构不完全统一：成功时常见直接返回
+    // 解包后的 { list, totalCount }（没有 msgCode 字段），失败时才返回带 msgCode 的
+    // 完整响应体；照抄 oldMemberFisher.js 的 listOf() 兼容两种形态，不能用 r.msgCode
+    // 判断（对成功响应会永远误判为失败）。
+    const rawList = (r && r.list && Array.isArray(r.list)) ? r.list
+        : (r && r.data && Array.isArray(r.data.list)) ? r.data.list
+        : null;
+    if (!r || !rawList || rawList.length === 0) {
         console.error(`[${TAG}] 拉老会员失败: ${JSON.stringify(r)}`);
         return [];
     }
-    const list = r.data.list.slice(0, count);
+    const list = rawList.slice(0, count);
     console.log(`[${TAG}] 拉到 ${list.length} 个老会员（要求 ${count} 个）`);
 
     const members = [];
