@@ -286,5 +286,13 @@ export default function () {
         issues.forEach((i, idx) => lines.push(`  ${idx + 1}. ${i.level} ${i.text}`));
     }
     lines.push('=============================================================');
-    console.log(lines.join('\n'));
+    // 逐行输出，而不是 lines.join('\n') 一次性输出：scriptHub 日志查看器按行展示，
+    // 一次性输出的多行报告会变成一条带转义 \n 的超长文本，非常难读
+    lines.forEach(line => console.log(`[${TAG}] ${line}`));
+
+    // 常见误操作提示：T+1结算下 WASH_DATE 和 BET_DATE 理论上应该错开一天；
+    // 两者相同大概率是忘了"投注日"栏应该留空(让脚本自动算出前一天)，而不是手动填成和洗码查询日一样
+    if (BET_DATE === WASH_DATE) {
+        console.log(`[${TAG}] ⚠️ 提示：本次 BET_DATE 与 WASH_DATE 相同（都是 ${WASH_DATE}），这通常是误操作——T+1结算下"投注日"应留空由脚本自动算出前一天，而不是手动填成和"洗码账变查询日"一样。如果结果显示大量"漏发洗码"，请检查是否应该把 WASH_DATE 改成实际看到洗码记录的那一天（比如投注日的后一天），并把"投注日"栏清空。`);
+    }
 }
