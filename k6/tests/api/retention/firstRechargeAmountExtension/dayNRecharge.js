@@ -10,11 +10,10 @@
  * 统一用 loginOrResetFished 重新登录（账号密码固定是标准密码，详见 day1Seed.js
  * 注册时不传password走eventIdentityRegister默认值'qwer1234'，与此一致）。
  *
- * teardown() 核心交付物：打印 Day1 那天的首充分析留存报表原始JSON
- * (GetUserRptFirstRechargeRetentionPageList)，供人工核对新增的"充值金额+
- * 金额留存率"两个字段——脚本不自己解析判断对错，只负责查全量数据+原样打印。
- * 附带打印"今天"的当日注册未首充/当日无复充两张表(DayN当天通常不产生新注册/
- * 新首充，预期多为空表，仅为与Day1逻辑保持一致，便于与其他并行测试的噪音核对)。
+ * 两张人工核对表 + 留存报表原始JSON + 独立核验对比表改由独立验证脚本
+ * dailyReportVerify.js 核验（跟 day1Seed.js 同样的改法，不依赖本次复充流程）；
+ * 本脚本 teardown() 只打印从 Day1(首充那天) 到今天的调用命令提示，一次跑完
+ * 可以顺带看到期间每一天的留存率变化（isretention2/3/...）。
  *
  * 使用方法：
  *   k6p -e TENANT_ID=3004 -e DAYS_AGO=1 dayNRecharge.js   # 次日复充(Day1是1天前)
@@ -34,15 +33,9 @@ import { loginOrResetFished } from '../../groupRechargeWithdrawReport/oldMemberF
 import { hybridRecharge } from '../../recharge/rechargeService.js';
 import {
     TAG,
-    getTzOffsetMs,
     getDayRange,
     getFirstRechargeTime,
-    fetchFirstRechargeReport,
-    emitAccountRecord,
-    computeDayRegisterNoFirst,
-    computeDayNoRepay,
-    printRegisterNoFirstTable,
-    printNoRepayTable
+    emitAccountRecord
 } from './common.js';
 
 const rechargeSuccessCounter = new Counter('dn_recharge_success');
@@ -64,7 +57,11 @@ export const options = {
             iterations: 1,
             maxDuration: '120m'
         }
-    }
+    },
+    // teardown()现在只打印调用提示，本身很轻量；setupTimeout同理。调大是为了
+    // 统一预留余量，不是因为已观察到超时。
+    setupTimeout: '10m',
+    teardownTimeout: '2m'
 };
 
 let _stats = {
@@ -178,26 +175,13 @@ export default function (data) {
     emitAccountRecord({ ...oldRecord, dailyLog: [...(oldRecord.dailyLog || []), ...newLogs] });
 }
 
-export function teardown(data) {
-    const adminToken = data.token;
-    const tzOffsetMs = getTzOffsetMs(tenantId);
+export function teardown() {
     const baseRange = getDayRange(daysAgo, tenantId);
     const todayRange = getDayRange(0, tenantId);
 
-    console.log(`[${TAG}] ========== teardown：DayN 验证（首充基准日: ${baseRange.dateStr}，今天: ${todayRange.dateStr}） ==========`);
-
-    const report = fetchFirstRechargeReport(adminToken, baseRange.dateStr, true);
-    console.log(`\n【首充分析留存报表 原始返回】查询日期=${baseRange.dateStr}`);
-    console.log(report ? JSON.stringify(report, null, 2) : '(未查到该日期的记录，请确认 Day1 当天确实有首充发生)');
-    console.log('以上为后台接口 GetUserRptFirstRechargeRetentionPageList 原始返回，请对照后台页面人工核对"充值金额"/"金额留存率"字段。\n');
-
-    console.log(`[${TAG}] 附：今天(${todayRange.dateStr})的"当日注册未首充"/"当日无复充"扫描（本脚本通常不产生新注册/新首充，预期多为空表）`);
-    const registerNoFirstRows = computeDayRegisterNoFirst(adminToken, todayRange, true);
-    printRegisterNoFirstTable(registerNoFirstRows, tzOffsetMs);
-    const noRepayRows = computeDayNoRepay(adminToken, todayRange, true);
-    printNoRepayTable(noRepayRows, tzOffsetMs);
-
-    console.log(`[${TAG}] ========== teardown 完成 ==========`);
+    console.log(`[${TAG}] ========== DayN 复充完成（首充基准日: ${baseRange.dateStr}，今天: ${todayRange.dateStr}） ==========`);
+    console.log(`[${TAG}] 两张人工核对表 + 留存报表原始JSON 改由独立验证脚本核验（从首充日到今天整段区间，可一次看到期间每天的留存率变化）：`);
+    console.log(`[${TAG}]   k6p -e TENANT_ID=${tenantId} -e START_DATE=${baseRange.dateStr} -e END_DATE=${todayRange.dateStr} k6/tests/api/retention/firstRechargeAmountExtension/dailyReportVerify.js`);
 }
 
 export function handleSummary() {
@@ -220,7 +204,8 @@ export function handleSummary() {
         '┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┻━━━━━━━━━━━━━━━━━━━━━━━━━━━┛',
         '',
         '注：k6多VU并行场景下上表数字可能不完全准确(每VU独立JS上下文)，仅供粗略参考，',
-        '真正的核验依据是上方 teardown 阶段打印的留存报表原始JSON + 两张人工核对表。',
+        '真正的核验依据是上方 teardown 阶段打印的调用命令——复制执行 dailyReportVerify.js',
+        '即可核验留存报表原始JSON + 两张人工核对表 + 独立核验对比表。',
         ''
     ];
     return { stdout: lines.join('\n') };

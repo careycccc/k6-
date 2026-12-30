@@ -14,8 +14,9 @@
  * 每个人充值完成后独立核验 GetUserDetail.firstRechargeTime，打上 judgedAs 标记
  * (firstCharge/repeatCharge/failed/skipped)，详见 common.js 的 emitAccountRecord 注释。
  *
- * teardown() 里打印两张人工核对表(当日注册未首充 / 当日无复充)——
- * handleSummary() 不能发起HTTP请求，查后台数据的报表打印必须放在teardown里。
+ * 报表核验已独立成 dailyReportVerify.js（用户要求"验证脚本只需要传入商户号和
+ * 日期"，不依赖本脚本的 state/造数流程，可对任意历史日期单独反复核验），本脚本
+ * teardown() 不再内嵌打印两张人工核对表，仅给出该脚本的调用提示。
  *
  * 使用方法：
  *   k6p -e TENANT_ID=3004 day1Seed.js
@@ -40,16 +41,10 @@ import { generateRandomPhone } from '../../../utils/accountGeneratorFaker.js';
 import { hybridRecharge } from '../../recharge/rechargeService.js';
 import {
     TAG,
-    getTzOffsetMs,
     getDayRange,
-    formatTs,
     getFirstRechargeTime,
     fetchVip0OldMembers,
-    emitAccountRecord,
-    computeDayRegisterNoFirst,
-    computeDayNoRepay,
-    printRegisterNoFirstTable,
-    printNoRepayTable
+    emitAccountRecord
 } from './common.js';
 
 const regSuccessCounter = new Counter('d1_reg_success');
@@ -73,7 +68,14 @@ export const options = {
             iterations: 1,
             maxDuration: '120m'
         }
-    }
+    },
+    // setup()里fetchVip0OldMembers对每个VIP0老会员逐个做"标准密码登录失败→
+    // 后台重置密码→再登录"(约10-15秒/人)，40人规模下整体耗时可达6-10分钟，
+    // 远超k6默认60秒的setupTimeout（会直接导致setup超时、整个run失败退出）。
+    // teardown()里两张人工核对表要逐个核验firstRechargeTime，80人规模下
+    // 也有逼近默认60秒teardownTimeout的风险，一并调大。
+    setupTimeout: '20m',
+    teardownTimeout: '10m'
 };
 
 let _stats = {
@@ -260,20 +262,11 @@ function runVip0Flow(data, dRange) {
     });
 }
 
-export function teardown(data) {
-    const adminToken = data.token;
+export function teardown() {
     const dRange = getDayRange(0, tenantId);
-    const tzOffsetMs = getTzOffsetMs(tenantId);
-
-    console.log(`[${TAG}] ========== teardown：生成两张人工核对表（范围：${dRange.dateStr}） ==========`);
-
-    const registerNoFirstRows = computeDayRegisterNoFirst(adminToken, dRange, true);
-    printRegisterNoFirstTable(registerNoFirstRows, tzOffsetMs);
-
-    const noRepayRows = computeDayNoRepay(adminToken, dRange, true);
-    printNoRepayTable(noRepayRows, tzOffsetMs);
-
-    console.log(`[${TAG}] ========== teardown 完成 ==========`);
+    console.log(`[${TAG}] ========== Day1 造数完成（${dRange.dateStr}） ==========`);
+    console.log(`[${TAG}] 两张人工核对表 + 留存报表原始JSON 改由独立验证脚本核验（支持任意时间范围，不依赖本次造数流程）：`);
+    console.log(`[${TAG}]   k6p -e TENANT_ID=${tenantId} -e START_DATE=${dRange.dateStr} -e END_DATE=${dRange.dateStr} k6/tests/api/retention/firstRechargeAmountExtension/dailyReportVerify.js`);
 }
 
 export function handleSummary() {
@@ -293,9 +286,10 @@ export function handleSummary() {
         `┃ 核验判定=失败(failed)            ┃ ${String(_stats.judgedFailed).padEnd(25)} ┃`,
         '┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┻━━━━━━━━━━━━━━━━━━━━━━━━━━━┛',
         '',
-        '说明：两张人工核对表（当日注册未首充 / 当日无复充）已在上方 teardown 阶段的',
-        '控制台日志里打印，请向上翻看含"【报表①】"/"【报表②】"的部分并与后台导出的',
-        'Excel做人工交叉核对。',
+        '说明：两张人工核对表（当日注册未首充 / 当日无复充）+ 留存报表原始JSON 已改由',
+        '独立验证脚本 dailyReportVerify.js 核验，上方 teardown 阶段日志里有现成的调用命令，',
+        '复制执行后即可打印【报表①】【报表②】及含"当日首充/复充人数、金额、留存率"的',
+        '独立核验对比表，拿去跟后台导出的Excel做人工交叉核对。',
         ''
     ];
     return { stdout: lines.join('\n') };

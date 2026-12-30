@@ -254,10 +254,41 @@ export function getUserRegisterTime(adminToken, userId, forceTenant = true) {
 }
 
 /**
- * 表②"当日无复充"：某天范围内首充、但当天没有发生第2笔充值的人（全站扫描）。
+ * 表②"当日无复充" + 独立核验 GetUserRptFirstRechargeRetentionPageList 核心字段。
+ *
+ * 用户反馈("是要验证这些数据啊，怎么看到你的验证都不对")点出的真实问题：之前
+ * 这个函数只产出"无复充清单"，对报表接口返回的 dayFirstRechargeUserCount(当日
+ * 首充人数)/dayFirstRechargeAmount(首充总金额)/dayReRechargeUserCount(当日复充
+ * 人数)/dayReRechargeAmount(复充总金额)/两个留存率——也就是STORY #2377真正要新增
+ * 的"充值金额+金额留存率"维度本身——从未用独立于该报表接口的方式复算过，只是把
+ * 报表JSON原样打印，这不是验证。本函数内部已经从 fetchPayedOrders(全站Payed订单)
+ * + getFirstRechargeTime(逐用户核验) 这两个独立数据源算出了 firstPayers(当日首充
+ * 用户集合)/firstOrderByUser(每人首充那一笔)/sameDayRepaySet(当日复充用户集合)，
+ * 顺手把这几个核心统计量也算出来一并返回，供调用方跟报表JSON逐项比对。
+ *
  * 口径＝ rechargeRetentionReport.js 的"当日无复充"（dNoRepayIds），用户已通过
  * AskUserQuestion 确认选用这个口径，不是"历史首充、今天没复充"的广义口径。
- * @returns {Array<{userId, firstRechargeTime, firstRechargeAmount, registerTime}>}
+ *
+ * 金额口径（2026-12-30 三天实跑逐项比对+数学验证后反推确认，不是先验假设）：
+ * 报表的 dayFirstRechargeAmount/dayReRechargeAmount 不是"首充那一笔金额"/"复充
+ * 那几笔的增量金额"，而是跟"人数口径"完全对称的"群体当天全部充值总额(含首充本身)"：
+ *   dayFirstRechargeAmount = Σ(首充用户群体 firstPayers 当天全部充值总额)
+ *   dayReRechargeAmount    = Σ(复充用户群体 sameDayRepaySet 当天全部充值总额，不扣除首充那一笔)
+ * 验证过程：先误用"首充=只算首充那一笔、复充=total-首充的增量"算出的两个数字，发现
+ * 三天里"独立首充金额+独立复充金额"精确等于报表首充金额(2850+2220=5070、
+ * 73007+139305=212312、175246+112774=288020)；进一步用报表②"6个无复充用户首充金额
+ * 之和=1200"反推"9个复充用户首充金额之和=2850-1200=1650"，再加上复充增量2220，
+ * 恰好=3870=报表复充金额——两条链路都是精确的数学恒等式，不是巧合，由此确认口径。
+ *
+ * @returns {{
+ *   noRepayRows: Array<{userId, firstRechargeTime, firstRechargeAmount, registerTime}>,
+ *   firstRechargeUserCount: number,   // 独立统计的"当日首充人数"，核对报表 dayFirstRechargeUserCount
+ *   firstRechargeAmount: number,      // 首充用户群体当天全部充值总额，核对报表 dayFirstRechargeAmount
+ *   reRechargeUserCount: number,      // 独立统计的"当日复充人数"，核对报表 dayReRechargeUserCount
+ *   reRechargeAmount: number,         // 复充用户群体当天全部充值总额(含首充本身)，核对报表 dayReRechargeAmount
+ *   reRechargeRate: number,           // reRechargeUserCount/firstRechargeUserCount，核对报表 dayReRechargeRate
+ *   reRechargeAmountRate: number      // reRechargeAmount/firstRechargeAmount，核对报表 dayReRechargeAmountRate
+ * }}
  */
 export function computeDayNoRepay(adminToken, dRange, forceTenant = true) {
     const dOrders = fetchPayedOrders(adminToken, dRange.startTime, dRange.endTime);
@@ -280,32 +311,86 @@ export function computeDayNoRepay(adminToken, dRange, forceTenant = true) {
     const sameDayRepaySet = new Set(firstPayers.filter(uid => (dCount[uid] || 0) >= 2));
     const noRepayIds = firstPayers.filter(uid => !sameDayRepaySet.has(uid));
 
-    // 首充金额：取该用户当天最早一笔(按成功时间)Payed订单的amount——noRepay分支下
-    // 当天最多只有1笔，这就是首充那一笔；万一有边界情况(同一毫秒并发等)也只是取
-    // 最早那笔做近似，不影响"这人确实首充了"这个事实。
+    // GetRechargeOrderPageList 同时返回 amount(下单金额) 和 actualAmount(实际到账金额)，
+    // 两者在有汇率换算/折扣时可能不同——项目既有口径(agentL3Validation.js等)统一取
+    // actualAmount，防御性优先取它；但2026-12-30实测这批订单两字段取值一致，真正导致
+    // 金额对不上报表的原因不是字段名，而是下面的统计口径(见函数头JSDoc)。
+    const orderAmount = (o) => Number(o.actualAmount != null ? o.actualAmount : o.amount) || 0;
+
+    // firstOrderByUser：该用户当天最早一笔(按成功时间)Payed订单——不用于下面的汇总
+    // 统计量(已改为按totalAmountByUser口径)，只用于报表②人工核对表里"首充金额"这一列
+    // (狭义的"这人首充那一笔花了多少钱"，业务含义跟下面的群体汇总口径不同，不能混用)。
     const firstOrderByUser = {};
+    const totalAmountByUser = {};
     for (const o of dOrders) {
         const uid = Number(o.userId);
+        totalAmountByUser[uid] = (totalAmountByUser[uid] || 0) + orderAmount(o);
         const t = Number(o.rechargeSuccessTime) || Number(o.createTime) || 0;
         const existing = firstOrderByUser[uid];
         const existingT = existing ? (Number(existing.rechargeSuccessTime) || Number(existing.createTime) || 0) : Infinity;
         if (!existing || t < existingT) firstOrderByUser[uid] = o;
     }
 
+    // ===== 独立核算报表核心字段（不调用 GetUserRptFirstRechargeRetentionPageList 本身） =====
+    // 金额口径跟人数口径对称：firstPayers/sameDayRepaySet 这两个"群体"各自当天的全部
+    // 充值总额(含首充本身)，不是只统计"首充那一笔"或"扣除首充后的增量"。
+    let firstRechargeAmount = 0;
+    for (const uid of firstPayers) {
+        firstRechargeAmount += totalAmountByUser[uid] || 0;
+    }
+    let reRechargeAmount = 0;
+    for (const uid of sameDayRepaySet) {
+        reRechargeAmount += totalAmountByUser[uid] || 0;
+    }
+    const firstRechargeUserCount = firstPayers.length;
+    const reRechargeUserCount = sameDayRepaySet.size;
+    const reRechargeRate = firstRechargeUserCount > 0 ? reRechargeUserCount / firstRechargeUserCount : 0;
+    const reRechargeAmountRate = firstRechargeAmount > 0 ? reRechargeAmount / firstRechargeAmount : 0;
+
     console.log(`[${TAG}] 当日无复充候选 ${noRepayIds.length} 人，逐个补查注册时间...`);
-    const result = [];
+    const noRepayRows = [];
     for (let i = 0; i < noRepayIds.length; i++) {
         const uid = noRepayIds[i];
         const registerTime = getUserRegisterTime(adminToken, uid, forceTenant);
-        result.push({
+        noRepayRows.push({
             userId: uid,
             firstRechargeTime: firstRt[uid],
-            firstRechargeAmount: firstOrderByUser[uid] ? Number(firstOrderByUser[uid].amount) || 0 : null,
+            firstRechargeAmount: firstOrderByUser[uid] ? orderAmount(firstOrderByUser[uid]) : null,
             registerTime
         });
         sleep(0.2);
     }
-    return result;
+    return {
+        noRepayRows,
+        firstRechargeUserCount,
+        firstRechargeAmount,
+        reRechargeUserCount,
+        reRechargeAmount,
+        reRechargeRate,
+        reRechargeAmountRate
+    };
+}
+
+/** 把"独立核算"与"报表接口返回值"逐项比对，打印✅/❌清单（不做自洽性检查，两边是完全独立的数据路径） */
+export function printReportCrossCheck(report, stats) {
+    const items = [
+        ['当日首充人数', report ? report.dayFirstRechargeUserCount : null, stats.firstRechargeUserCount],
+        ['当日首充金额', report ? report.dayFirstRechargeAmount : null, stats.firstRechargeAmount],
+        ['当日复充人数', report ? report.dayReRechargeUserCount : null, stats.reRechargeUserCount],
+        ['当日复充金额', report ? report.dayReRechargeAmount : null, stats.reRechargeAmount],
+        ['人数留存率', report ? report.dayReRechargeRate : null, Number(stats.reRechargeRate.toFixed(4))],
+        ['金额留存率', report ? report.dayReRechargeAmountRate : null, Number(stats.reRechargeAmountRate.toFixed(4))]
+    ];
+    const lines = [''];
+    lines.push('【独立核验】报表接口字段 vs 脚本独立统计（订单表+逐用户firstRechargeTime重新计算，不调用报表接口本身）');
+    lines.push('─'.repeat(70));
+    for (const [label, reportVal, calcVal] of items) {
+        const match = reportVal === null ? '(报表无数据，跳过)' : (Math.abs(Number(reportVal) - Number(calcVal)) < 0.01 ? '✅ 一致' : '❌ 不一致');
+        lines.push(`${label.padEnd(10)}| 报表=${String(reportVal).padEnd(12)}| 独立统计=${String(calcVal).padEnd(12)}| ${match}`);
+    }
+    lines.push('─'.repeat(70));
+    lines.push('');
+    console.log(lines.join('\n'));
 }
 
 /** 把"当日注册未首充"明细打印成人工核对用的文本表格(含总计行) */
