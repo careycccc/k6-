@@ -2,33 +2,59 @@
  * 会员排行榜「有效投注并列 tiebreak」造数脚本（日榜，rankType=1）
  *
  * 背景：见同目录 rankingTiebreak.testcases.md。maxRank 已从 500 改成 10（12-30 生效）。
- * 本脚本造 20 个会员（5 老会员 + 15 新注册会员），让他们依次下「完全相同金额」的一笔注单，
- * 每人下注间隔错开，这样 20 人的 validBetAmount 会完全相同，但下注完成（结算）时间依次错开，
- * 用来验证需求："有效投注相同时按结算时间早到晚入选，填满榜单人数"。
+ *
+ * 造数策略（12-30 按用户反馈重新设计，不再是「全员下同一笔固定金额」）：
+ *   先查后台真实配置 GetUserRankConfigList（rankType=1，日榜）拿到 minValidBetAmount（最小上榜
+ *   有效投注门槛）和 maxRank（榜单最大人数），把本次造数的会员分成两组：
+ *     1) 并列组（tie group）：TIE_COUNT 人，有效投注固定 = minValidBetAmount（刚好卡在上榜门槛
+ *        上），依次下注、错开时间，制造"有效投注完全相同、靠结算时间早晚竞争边界名额"的场景。
+ *     2) 随机组（random group）：剩余人数，有效投注在 [minValidBetAmount, minValidBetAmount*
+ *        RANDOM_MULTIPLIER_MAX] 区间内随机分布、各不相同（按 RANDOM_STEP 取整），贴近真实业务里
+ *        大部分会员金额各不相同、只有争夺边界名次时才会凑巧相同的分布，用来验证"没有同额时排名
+ *        和原来一致"这条规则。
+ *   TIE_COUNT 默认 = maxRank + 2（比如 maxRank=10 时默认 12 人），确保并列组里必然有一部分能进
+ *   前 maxRank、一部分被挤出去，形成真实的边界竞争；随机组默认落在剩余人数（比如 20-12=8 人），
+ *   普遍比门槛值大很多，占据前面名次。
+ *
+ *   有效投注 ≈ 下注本金 × 0.98（经验系数，来自历史验证，非后端精确值）。为避免"卡在门槛线以
+ *   下"，反推下注本金时按更保守的 BET_SAFE_RATIO=0.95 计算，再向上取整，确保换算后的真实有效
+ *   投注一定 ≥ 目标值。
  *
  * 跑法（PowerShell，租户 3004）：
  *   k6 run -e TENANT_ID=3004 seedTiebreakMembers.js
  *
  * 可调参数（-e 传，不传用默认值）：
- *   OLD_COUNT=5      要拉几个老会员
- *   NEW_COUNT=15     要新注册几个会员
- *   BET_UNIT=100     单注金额
- *   BET_MULTIPLE=10  下注倍数（本金 = BET_UNIT * BET_MULTIPLE，默认即 1000）
- *   RECHARGE_AMOUNT=2000  每人充值金额（留够本金+缓冲）
- *   GAP_SEC=90       每人下注之间错开的秒数
- *   FIXED_PWD=qwer1234   新会员密码 / 老会员改密码后用的密码
+ *   OLD_COUNT=5                 要拉几个老会员
+ *   NEW_COUNT=15                要新注册几个会员
+ *   TIE_COUNT=                  并列组人数（留空 = 自动按 maxRank+2 计算）
+ *   RANDOM_MULTIPLIER_MAX=10    随机组目标有效投注相对于 minValidBetAmount 的倍数上限
+ *   RANDOM_STEP=50              随机组金额取整步长
+ *   BET_UNIT=100                下注接口的单注基础金额（amount），本金 = amount * betMultiple
+ *   BET_SAFE_RATIO=0.95         反推下注本金时用的保守换算系数（故意比真实系数小，留安全余量）
+ *   EST_VALID_BET_RATIO=0.98    预估"预计有效投注"展示值用的系数（仅用于打印预计榜单，不影响下注）
+ *   RECHARGE_AMOUNT=2000        每人充值金额下限（若按本金算出来的需求更高会自动调大）
+ *   GAP_SEC=90                  每人下注之间错开的秒数
+ *   FIXED_PWD=qwer1234          新会员密码 / 老会员改密码后用的密码
  *
  * 重要：这是"单VU单迭代、顺序执行"脚本，不是压测，不要加并发。20人 × GAP_SEC 间隔，
  * 跑完大约需要 (20 * GAP_SEC + 注册充值耗时) 秒，GAP_SEC=90 时约 35~40 分钟，请预留时间。
  *
+ * 跑完后控制台会打印一份「预计榜单」：按本脚本自己生成的目标有效投注 + 下注完成时间，在本地
+ * 模拟一次业务排序规则（有效投注降序 → 结算时间升序 → 会员ID字符串倒序），截取前 maxRank 名，
+ * 方便你实时去后台查 GetUserRankRealTimeList 时直接对照名次是否一致。脚本结尾也会自己查一次
+ * 实时榜并逐条标出"预计rank vs 真实rank 是否一致"。
+ * 注意：「预计有效投注」是按 EST_VALID_BET_RATIO 估算的展示值，不是真实值，真实 validBetAmount
+ * 以后台查询为准（可能有游戏赔率/结算细节导致的微小差异），但只要换算系数方向一致，排序顺序
+ * 理论上应该和预计榜单一致。
+ *
  * 跑完后把控制台完整输出保存一份（比如 `k6 run ... *>&1 | Tee-Object seed-log.txt`），
- * 里面有「20人完整清单」(含userId/account/下注顺序/下注时间)，供人工核对用；
- * 本脚本本身不落地文件（k6沙箱限制），落地文件的是同目录 snapshotRealTimeRank.js。
+ * 里面有「20人完整清单」(含userId/account/分组/目标有效投注/下注时间) + 「预计榜单」，供人工
+ * 核对用；本脚本本身不落地文件（k6沙箱限制），落地文件的是同目录 snapshotRealTimeRank.js。
  */
 
 import { sleep, check } from 'k6';
 import { tenantAdminLogin, tenantRequest } from '../../../../../libs/http/tenantRequest.js';
-import { sendRequest } from '../../../common/request.js';
+import { sendRequest, sendQueryRequest } from '../../../common/request.js';
 import { registerAccountsForTenant } from '../../../../../services/registerService.js';
 import { manualRecharge } from '../../../recharge/manualRecharge.js';
 import { getFrontUserInfo } from '../../../user/userManagement.js';
@@ -36,7 +62,6 @@ import { loginWithPassword } from '../../../recharge/rechargeLevel.service.js';
 import { getBetToken } from '../../../runbet/betToken.js';
 import { betWingo } from '../../../runbet/bet.js';
 import { isBet } from '../../../runbet/issueNumber.js';
-import { getAccountBalance } from '../../../balance/balance.test.js';
 import { getCapableGames } from '../../../runbet/gameCapability.js';
 
 export const options = { vus: 1, iterations: 1 };
@@ -45,12 +70,55 @@ const TAG = 'TiebreakSeed';
 const TENANT_ID = __ENV.TENANT_ID || '3004';
 const OLD_COUNT = parseInt(__ENV.OLD_COUNT || '5', 10);
 const NEW_COUNT = parseInt(__ENV.NEW_COUNT || '15', 10);
+const TIE_COUNT_RAW = __ENV.TIE_COUNT || '';
+const RANDOM_MULTIPLIER_MAX = parseFloat(__ENV.RANDOM_MULTIPLIER_MAX || '10');
+const RANDOM_STEP = parseInt(__ENV.RANDOM_STEP || '50', 10);
 const BET_UNIT = parseInt(__ENV.BET_UNIT || '100', 10);
-const BET_MULTIPLE = parseInt(__ENV.BET_MULTIPLE || '10', 10);
-const RECHARGE_AMOUNT = parseInt(__ENV.RECHARGE_AMOUNT || '2000', 10);
+const BET_SAFE_RATIO = parseFloat(__ENV.BET_SAFE_RATIO || '0.95');
+const EST_VALID_BET_RATIO = parseFloat(__ENV.EST_VALID_BET_RATIO || '0.98');
+const RECHARGE_AMOUNT_BASE = parseInt(__ENV.RECHARGE_AMOUNT || '2000', 10);
 const GAP_SEC = parseInt(__ENV.GAP_SEC || '90', 10);
 const FIXED_PWD = __ENV.FIXED_PWD || 'qwer1234';
-const BET_TARGET = BET_UNIT * BET_MULTIPLE;
+
+/** 查日榜（rankType=1）配置，拿 minValidBetAmount + maxRank；查不到返回 null */
+function fetchRankConfig(adminToken) {
+    const api = '/api/Rank/GetUserRankConfigList';
+    try {
+        const r = sendQueryRequest({}, api, TAG, false, adminToken, true);
+        if (!r || r.msgCode !== 0) {
+            console.error(`[${TAG}] 查询排行榜配置失败: ${JSON.stringify(r)}`);
+            return null;
+        }
+        const list = (r.data && r.data.userRankConfigList) || r.userRankConfigList;
+        if (!list || !Array.isArray(list) || list.length === 0) {
+            console.error(`[${TAG}] userRankConfigList 为空`);
+            return null;
+        }
+        const dayConfigs = list.filter((c) => Number(c.rankType) === 1);
+        if (dayConfigs.length === 0) {
+            console.error(`[${TAG}] 没有 rankType=1（日榜）的配置`);
+            return null;
+        }
+        const now = Date.now();
+        const withTime = dayConfigs.map((c) => ({
+            c,
+            t: c.effectiveDate ? new Date(String(c.effectiveDate).replace(' ', 'T')).getTime() : 0,
+        }));
+        const eligible = withTime.filter((x) => !isNaN(x.t) && x.t <= now);
+        const picked = (eligible.length > 0 ? eligible : withTime).sort((a, b) => b.t - a.t)[0].c;
+        const minValidBetAmount = Number(picked.minValidBetAmount);
+        const maxRank = Number(picked.maxRank);
+        if (!minValidBetAmount || !maxRank) {
+            console.error(`[${TAG}] 日榜配置字段异常: ${JSON.stringify(picked)}`);
+            return null;
+        }
+        console.log(`[${TAG}] ✅ 查到日榜配置 id=${picked.id} minValidBetAmount=${minValidBetAmount} maxRank=${maxRank} effectiveDate=${picked.effectiveDate}`);
+        return { minValidBetAmount, maxRank };
+    } catch (e) {
+        console.error(`[${TAG}] 查询排行榜配置异常: ${e}`);
+        return null;
+    }
+}
 
 /** 拉 N 个真实老会员（userId+account），统一改密码，方便后面用已知密码登录前台 */
 function pickOldMembers(adminToken, count) {
@@ -95,8 +163,63 @@ function registerNewMembers(count) {
     return members;
 }
 
-/** 固定金额下注（照 inviteWheelRetention.day.js 的 betFixed 写法），返回实际下注完成时刻 */
-function betFixedAt(token) {
+/**
+ * 给每个会员分配分组（并列组/随机组）+ 目标有效投注 + 反推出的下注参数(amount/betMultiple)，
+ * 就地修改 members 数组（每个元素新增 group/targetValidBetAmount/amount/betMultiple/
+ * principal/estValidBetAmount 字段）
+ */
+function assignBetPlan(members, minValidBetAmount, maxRank) {
+    const total = members.length;
+    let tieCount = parseInt(TIE_COUNT_RAW, 10);
+    if (!tieCount || tieCount <= 0) {
+        tieCount = Math.min(total, maxRank + 2);
+    }
+    tieCount = Math.min(tieCount, total);
+    const randomCount = total - tieCount;
+
+    console.log(`[${TAG}] 分组方案：总人数=${total} 并列组(tie)=${tieCount}人(有效投注固定=${minValidBetAmount}) 随机组(random)=${randomCount}人(区间=[${minValidBetAmount}, ${minValidBetAmount * RANDOM_MULTIPLIER_MAX}])`);
+
+    const usedTargets = new Set();
+    const plans = [];
+
+    // 前面 randomCount 人：随机组，目标有效投注在[min, min*RANDOM_MULTIPLIER_MAX]区间按RANDOM_STEP取整随机，尽量各不相同
+    const steps = Math.max(1, Math.round((minValidBetAmount * (RANDOM_MULTIPLIER_MAX - 1)) / RANDOM_STEP));
+    for (let i = 0; i < randomCount; i++) {
+        let target;
+        let tries = 0;
+        do {
+            const r = Math.floor(Math.random() * (steps + 1));
+            target = minValidBetAmount + r * RANDOM_STEP;
+            tries++;
+        } while (usedTargets.has(target) && tries < 20);
+        usedTargets.add(target);
+        plans.push({ group: 'random', targetValidBetAmount: target });
+    }
+    // 后面 tieCount 人：并列组，固定等于门槛值
+    for (let i = 0; i < tieCount; i++) {
+        plans.push({ group: 'tie', targetValidBetAmount: minValidBetAmount });
+    }
+
+    // 反推下注参数：principal = ceil(target / BET_SAFE_RATIO)，amount 固定，betMultiple 向上取整，
+    // 保证换算后真实有效投注一定 >= 目标值（不会卡在门槛线以下）
+    for (const p of plans) {
+        const principal = Math.ceil(p.targetValidBetAmount / BET_SAFE_RATIO);
+        const betMultiple = Math.max(1, Math.ceil(principal / BET_UNIT));
+        const actualPrincipal = BET_UNIT * betMultiple;
+        p.amount = BET_UNIT;
+        p.betMultiple = betMultiple;
+        p.principal = actualPrincipal;
+        p.estValidBetAmount = Math.round(actualPrincipal * EST_VALID_BET_RATIO * 100) / 100;
+    }
+
+    for (let i = 0; i < members.length; i++) {
+        Object.assign(members[i], plans[i]);
+    }
+    return members;
+}
+
+/** 按给定 amount/betMultiple 下注（照 inviteWheelRetention.day.js 的 betFixed 写法），返回实际下注完成时刻 */
+function betFixedAt(token, amount, betMultiple) {
     const games = getCapableGames(TENANT_ID, ['WinGo_5M', 'WinGo_30S', 'TrxWinGo_10M']);
     const contents = ['BigSmall_Big', 'BigSmall_Small', 'Color_Green', 'Color_Red'];
     for (const gameCode of games) {
@@ -105,7 +228,7 @@ function betFixedAt(token) {
         const betInfo = isBet(tokenInfo.gameToken, gameCode, tokenInfo.gameBaseUrl);
         if (!betInfo || !betInfo.canBet) continue;
         const betContent = contents[Math.floor(Math.random() * contents.length)];
-        const r = betWingo(gameCode, BET_UNIT, BET_MULTIPLE, betContent, betInfo.issueNumber, tokenInfo.token, tokenInfo.gameBaseUrl);
+        const r = betWingo(gameCode, amount, betMultiple, betContent, betInfo.issueNumber, tokenInfo.token, tokenInfo.gameBaseUrl);
         if (r && r.code === 0 && r.msgCode === 0 && r.msg === 'Succeed') {
             return { ok: true, gameCode, betAt: Date.now() };
         }
@@ -113,8 +236,22 @@ function betFixedAt(token) {
     return { ok: false };
 }
 
+/**
+ * 本地模拟一次业务排序规则：预估有效投注降序 → betAt(结算时间)升序 → 会员ID字符串倒序，
+ * 给每人标出预计排名，并标注是否能进前 maxRank
+ */
+function buildExpectedRanking(results, maxRank) {
+    const okResults = results.filter((r) => r.betOk);
+    const sorted = okResults.slice().sort((a, b) => {
+        if (b.estValidBetAmount !== a.estValidBetAmount) return b.estValidBetAmount - a.estValidBetAmount;
+        if (a.betAt !== b.betAt) return a.betAt - b.betAt;
+        return String(b.userId).localeCompare(String(a.userId));
+    });
+    return sorted.map((r, idx) => ({ ...r, expectedRank: idx + 1, onBoard: idx < maxRank }));
+}
+
 export default function () {
-    console.log(`[${TAG}] ========== 开始造数：租户=${TENANT_ID} 老会员=${OLD_COUNT} 新会员=${NEW_COUNT} 本金=${BET_TARGET} 间隔=${GAP_SEC}s ==========`);
+    console.log(`[${TAG}] ========== 开始造数：租户=${TENANT_ID} 老会员=${OLD_COUNT} 新会员=${NEW_COUNT} 间隔=${GAP_SEC}s ==========`);
 
     const adminToken = tenantAdminLogin(TENANT_ID, true);
     if (!adminToken) {
@@ -122,6 +259,13 @@ export default function () {
         return;
     }
     console.log(`[${TAG}] ✅ 后台管理员登录成功`);
+
+    const rankConfig = fetchRankConfig(adminToken);
+    if (!rankConfig) {
+        console.error(`[${TAG}] ❌ 查不到日榜配置(minValidBetAmount/maxRank)，终止`);
+        return;
+    }
+    const { minValidBetAmount, maxRank } = rankConfig;
 
     const oldMembers = pickOldMembers(adminToken, OLD_COUNT);
     console.log(`[${TAG}] 老会员改密码完成：${oldMembers.length}/${OLD_COUNT}`);
@@ -141,41 +285,49 @@ export default function () {
     const newMembers = registerNewMembers(NEW_COUNT);
     console.log(`[${TAG}] 新会员注册完成：${newMembers.length}/${NEW_COUNT}`);
 
-    const allMembers = oldMembers.concat(newMembers).filter(m => m.token);
-    console.log(`[${TAG}] 最终参与造数的会员数: ${allMembers.length}（老${oldMembers.filter(m => m.token).length} + 新${newMembers.filter(m => m.token).length}）`);
+    const allMembers = oldMembers.concat(newMembers).filter((m) => m.token);
+    console.log(`[${TAG}] 最终参与造数的会员数: ${allMembers.length}（老${oldMembers.filter((m) => m.token).length} + 新${newMembers.filter((m) => m.token).length}）`);
 
     if (allMembers.length === 0) {
         console.error(`[${TAG}] ❌ 没有任何可用会员，终止`);
         return;
     }
 
-    // 依次：充值免打码 → 固定金额下注 → 记录下注顺序和时间 → 错开间隔
+    assignBetPlan(allMembers, minValidBetAmount, maxRank);
+
+    console.log(`[${TAG}] ---------- 造数计划明细（分组+目标有效投注+反推出的下注本金）----------`);
+    for (const m of allMembers) {
+        console.log(`[${TAG}]   userId=${m.userId} account=${m.account} 分组=${m.group} 目标有效投注=${m.targetValidBetAmount} 本金=${m.principal}(=${m.amount}×${m.betMultiple}) 预估有效投注=${m.estValidBetAmount}`);
+    }
+
+    // 依次：充值免打码 → 按分配好的本金下注 → 记录下注顺序和时间 → 错开间隔
     const results = [];
     for (let i = 0; i < allMembers.length; i++) {
         const m = allMembers[i];
-        console.log(`[${TAG}] ---------- 第 ${i + 1}/${allMembers.length} 个：userId=${m.userId} account=${m.account} type=${m.type} ----------`);
+        console.log(`[${TAG}] ---------- 第 ${i + 1}/${allMembers.length} 个：userId=${m.userId} account=${m.account} type=${m.type} 分组=${m.group} ----------`);
 
-        const rechargeResult = manualRecharge(adminToken, m.userId, RECHARGE_AMOUNT, 0, 'Tiebreak seed recharge', 3, true);
+        const rechargeAmount = Math.max(RECHARGE_AMOUNT_BASE, Math.ceil(m.principal * 1.5));
+        const rechargeResult = manualRecharge(adminToken, m.userId, rechargeAmount, 0, 'Tiebreak seed recharge', 3, true);
         const rechargeOk = !!(rechargeResult && (rechargeResult.msgCode === 0 || rechargeResult.code === 0));
         check(rechargeResult, { [`[${TAG}] userId=${m.userId} 充值应成功`]: () => rechargeOk });
         if (!rechargeOk) {
             console.error(`[${TAG}] userId=${m.userId} 充值失败，跳过本人: ${JSON.stringify(rechargeResult)}`);
-            results.push({ seq: i + 1, userId: m.userId, account: m.account, type: m.type, betOk: false, reason: 'recharge_failed' });
+            results.push({ seq: i + 1, userId: m.userId, account: m.account, type: m.type, group: m.group, betOk: false, reason: 'recharge_failed' });
             continue;
         }
         sleep(2); // 等充值到账
 
-        const betResult = betFixedAt(m.token);
+        const betResult = betFixedAt(m.token, m.amount, m.betMultiple);
         if (betResult.ok) {
-            console.log(`[${TAG}] ✅ userId=${m.userId} 下注成功 本金=${BET_TARGET} 游戏=${betResult.gameCode} betAt=${new Date(betResult.betAt).toISOString()}`);
+            console.log(`[${TAG}] ✅ userId=${m.userId} 下注成功 本金=${m.principal} 分组=${m.group} 游戏=${betResult.gameCode} betAt=${new Date(betResult.betAt).toISOString()}`);
             results.push({
-                seq: i + 1, userId: m.userId, account: m.account, type: m.type,
+                seq: i + 1, userId: m.userId, account: m.account, type: m.type, group: m.group,
                 betOk: true, gameCode: betResult.gameCode, betAt: betResult.betAt, betAtIso: new Date(betResult.betAt).toISOString(),
-                betAmount: BET_TARGET
+                betAmount: m.principal, targetValidBetAmount: m.targetValidBetAmount, estValidBetAmount: m.estValidBetAmount,
             });
         } else {
             console.error(`[${TAG}] ❌ userId=${m.userId} 下注失败`);
-            results.push({ seq: i + 1, userId: m.userId, account: m.account, type: m.type, betOk: false, reason: 'bet_failed' });
+            results.push({ seq: i + 1, userId: m.userId, account: m.account, type: m.type, group: m.group, betOk: false, reason: 'bet_failed' });
         }
 
         if (i < allMembers.length - 1) {
@@ -184,24 +336,37 @@ export default function () {
         }
     }
 
-    const okCount = results.filter(r => r.betOk).length;
+    const okCount = results.filter((r) => r.betOk).length;
     console.log(`[${TAG}] ========== 造数完成：成功下注 ${okCount}/${allMembers.length} ==========`);
+
+    const expectedRanking = buildExpectedRanking(results, maxRank);
+    console.log(`[${TAG}] ========== 预计榜单（本地模拟排序，供实时核对，不是真实查询结果）==========`);
+    console.log(`[${TAG}] 排序规则：预估有效投注降序 → 结算时间(betAt)升序 → 会员ID字符串倒序；只有前 ${maxRank} 名会上榜`);
+    for (const r of expectedRanking) {
+        const mark = r.onBoard ? `预计rank=${r.expectedRank}` : `预计落榜(第${r.expectedRank}名，超过maxRank=${maxRank})`;
+        console.log(`[${TAG}]   ${mark} userId=${r.userId} account=${r.account} 分组=${r.group} 预估有效投注=${r.estValidBetAmount} betAt=${r.betAtIso}`);
+    }
+
     console.log(`[${TAG}] ##TIEBREAK_SEED_RESULT##` + JSON.stringify({
-        tenantId: TENANT_ID, betTarget: BET_TARGET, gapSec: GAP_SEC, finishedAt: new Date().toISOString(),
-        members: results
+        tenantId: TENANT_ID, minValidBetAmount, maxRank, gapSec: GAP_SEC, finishedAt: new Date().toISOString(),
+        members: results, expectedRanking,
     }));
 
-    // 顺手查一次当前实时榜，把这批人命中的记录打出来，方便现场快速看一眼（不是正式验证，正式验证走 snapshotRealTimeRank.js + verifyAuditAgainstSnapshot.js）
+    // 顺手查一次当前实时榜，把这批人命中的记录打出来，并和预计榜单逐条对照（不是正式验证，正式验证走 snapshotRealTimeRank.js + verifyAuditAgainstSnapshot.js）
     sleep(5);
-    console.log(`[${TAG}] ---------- 顺手自检：查一次实时日榜 ----------`);
+    console.log(`[${TAG}] ---------- 顺手自检：查一次实时日榜，和预计榜单对照 ----------`);
     const rankR = tenantRequest('/api/Rank/GetUserRankRealTimeList', { rankType: 1, pageNo: 1, pageSize: 200, orderBy: 'Asc' }, { isDesk: false, tenantId: TENANT_ID, forceTenant: true, token: adminToken });
     if (rankR && rankR.msgCode === 0 && rankR.data && Array.isArray(rankR.data.list)) {
-        const seededUserIds = new Set(results.filter(r => r.betOk).map(r => String(r.userId)));
-        const hits = rankR.data.list.filter(item => seededUserIds.has(String(item.userId)));
+        const expectedByUserId = new Map(expectedRanking.map((r) => [String(r.userId), r]));
+        const seededUserIds = new Set(results.filter((r) => r.betOk).map((r) => String(r.userId)));
+        const hits = rankR.data.list.filter((item) => seededUserIds.has(String(item.userId)));
         console.log(`[${TAG}] 实时榜总人数(totalCount)=${rankR.data.totalCount}，本次造数的会员里命中榜单 ${hits.length}/${okCount} 个：`);
         hits.sort((a, b) => Number(a.rank) - Number(b.rank));
         for (const h of hits) {
-            console.log(`[${TAG}]   rank=${h.rank} userId=${h.userId} validBetAmount=${h.validBetAmount} calcTime=${h.calcTime}`);
+            const exp = expectedByUserId.get(String(h.userId));
+            const expDesc = exp ? `预计rank=${exp.expectedRank}${exp.onBoard ? '' : '(预计落榜!)'}` : '(不在预计名单里?)';
+            const match = exp && exp.onBoard && Number(exp.expectedRank) === Number(h.rank) ? '✅一致' : '⚠️不一致，请核对';
+            console.log(`[${TAG}]   真实rank=${h.rank} userId=${h.userId} validBetAmount=${h.validBetAmount} calcTime=${h.calcTime} | ${expDesc} ${match}`);
         }
     } else {
         console.error(`[${TAG}] 自检查询实时榜失败（不影响已造好的数据）: ${JSON.stringify(rankR)}`);
