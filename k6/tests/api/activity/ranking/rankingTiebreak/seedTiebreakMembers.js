@@ -3,18 +3,23 @@
  *
  * 背景：见同目录 rankingTiebreak.testcases.md。maxRank 已从 500 改成 10（12-30 生效）。
  *
- * 造数策略（12-30 按用户反馈重新设计，不再是「全员下同一笔固定金额」）：
+ * 造数策略（12-30 按用户两轮反馈迭代，不再是「全员下同一笔固定金额」）：
  *   先查后台真实配置 GetUserRankConfigList（rankType=1，日榜）拿到 minValidBetAmount（最小上榜
- *   有效投注门槛）和 maxRank（榜单最大人数），把本次造数的会员分成两组：
- *     1) 并列组（tie group）：TIE_COUNT 人，有效投注固定 = minValidBetAmount（刚好卡在上榜门槛
- *        上），依次下注、错开时间，制造"有效投注完全相同、靠结算时间早晚竞争边界名额"的场景。
- *     2) 随机组（random group）：剩余人数，有效投注在 [minValidBetAmount, minValidBetAmount*
- *        RANDOM_MULTIPLIER_MAX] 区间内随机分布、各不相同（按 RANDOM_STEP 取整），贴近真实业务里
- *        大部分会员金额各不相同、只有争夺边界名次时才会凑巧相同的分布，用来验证"没有同额时排名
- *        和原来一致"这条规则。
- *   TIE_COUNT 默认 = maxRank + 2（比如 maxRank=10 时默认 12 人），确保并列组里必然有一部分能进
- *   前 maxRank、一部分被挤出去，形成真实的边界竞争；随机组默认落在剩余人数（比如 20-12=8 人），
- *   普遍比门槛值大很多，占据前面名次。
+ *   有效投注门槛）和 maxRank（榜单最大人数），把本次造数的会员分成三组（人数优先级：边界并列组
+ *   > 前部并列组 > 纯随机组，人数不够时先紧着边界组、再降级前部并列组对数）：
+ *     1) 边界并列组（boundary-tie，本次测试重点）：TIE_COUNT 人，有效投注固定 = minValidBetAmount
+ *        （刚好卡在上榜门槛上），依次下注、错开时间，制造"有效投注完全相同、靠结算时间早晚竞争
+ *        边界名额"的场景——这是最后 1~2 名附近的争抢，优先级最高，必须保证样本数量。
+ *     2) 前部并列组（front-tie）：FRONT_TIE_PAIRS 对（每对 2 人），每对的有效投注相同、但明显
+ *        大于门槛值（区间 [minValidBetAmount*FRONT_TIE_MULTIPLIER_MIN, minValidBetAmount*
+ *        RANDOM_MULTIPLIER_MAX]），不同对之间互不相同，用来验证"不只是最后一名，所有有效投注
+ *        相同的排名都受这条规则影响"——这个场景覆盖的是前面名次（比如 1~8 名附近），优先级比
+ *        边界并列组低，剩余人数不够时会自动把对数降级。
+ *     3) 纯随机组（pure-random）：剩余人数，有效投注在 [minValidBetAmount, minValidBetAmount*
+ *        RANDOM_MULTIPLIER_MAX] 区间内随机分布、各不相同（按 RANDOM_STEP 取整），用来验证"没有
+ *        同额时排名和原来一致"这条规则。
+ *   TIE_COUNT 默认 = maxRank + 2（比如 maxRank=10 时默认 12 人），确保边界并列组里必然有一部分
+ *   能进前 maxRank、一部分被挤出，形成真实的边界竞争。
  *
  *   有效投注 ≈ 下注本金 × 0.98（经验系数，来自历史验证，非后端精确值）。为避免"卡在门槛线以
  *   下"，反推下注本金时按更保守的 BET_SAFE_RATIO=0.95 计算，再向上取整，确保换算后的真实有效
@@ -24,17 +29,19 @@
  *   k6 run -e TENANT_ID=3004 seedTiebreakMembers.js
  *
  * 可调参数（-e 传，不传用默认值）：
- *   OLD_COUNT=5                 要拉几个老会员
- *   NEW_COUNT=15                要新注册几个会员
- *   TIE_COUNT=                  并列组人数（留空 = 自动按 maxRank+2 计算）
- *   RANDOM_MULTIPLIER_MAX=10    随机组目标有效投注相对于 minValidBetAmount 的倍数上限
- *   RANDOM_STEP=50              随机组金额取整步长
- *   BET_UNIT=100                下注接口的单注基础金额（amount），本金 = amount * betMultiple
- *   BET_SAFE_RATIO=0.95         反推下注本金时用的保守换算系数（故意比真实系数小，留安全余量）
- *   EST_VALID_BET_RATIO=0.98    预估"预计有效投注"展示值用的系数（仅用于打印预计榜单，不影响下注）
- *   RECHARGE_AMOUNT=2000        每人充值金额下限（若按本金算出来的需求更高会自动调大）
- *   GAP_SEC=90                  每人下注之间错开的秒数
- *   FIXED_PWD=qwer1234          新会员密码 / 老会员改密码后用的密码
+ *   OLD_COUNT=5                     要拉几个老会员
+ *   NEW_COUNT=15                    要新注册几个会员
+ *   TIE_COUNT=                      边界并列组人数（留空 = 自动按 maxRank+2 计算，本次测试重点，优先级最高）
+ *   FRONT_TIE_PAIRS=2               前部并列组对数（每对2人），剩余人数不够时自动降级
+ *   FRONT_TIE_MULTIPLIER_MIN=2      前部并列组随机范围下限倍数（相对minValidBetAmount，确保明显大于边界组）
+ *   RANDOM_MULTIPLIER_MAX=10        随机范围相对于 minValidBetAmount 的倍数上限（纯随机组+前部并列组共用上限）
+ *   RANDOM_STEP=50                  随机金额取整步长
+ *   BET_UNIT=100                    下注接口的单注基础金额（amount），本金 = amount * betMultiple
+ *   BET_SAFE_RATIO=0.95             反推下注本金时用的保守换算系数（故意比真实系数小，留安全余量）
+ *   EST_VALID_BET_RATIO=0.98        预估"预计有效投注"展示值用的系数（仅用于打印预计榜单，不影响下注）
+ *   RECHARGE_AMOUNT=2000            每人充值金额下限（若按本金算出来的需求更高会自动调大）
+ *   GAP_SEC=90                      每人下注之间错开的秒数
+ *   FIXED_PWD=qwer1234              新会员密码 / 老会员改密码后用的密码
  *
  * 重要：这是"单VU单迭代、顺序执行"脚本，不是压测，不要加并发。20人 × GAP_SEC 间隔，
  * 跑完大约需要 (20 * GAP_SEC + 注册充值耗时) 秒，GAP_SEC=90 时约 35~40 分钟，请预留时间。
@@ -71,6 +78,8 @@ const TENANT_ID = __ENV.TENANT_ID || '3004';
 const OLD_COUNT = parseInt(__ENV.OLD_COUNT || '5', 10);
 const NEW_COUNT = parseInt(__ENV.NEW_COUNT || '15', 10);
 const TIE_COUNT_RAW = __ENV.TIE_COUNT || '';
+const FRONT_TIE_PAIRS_RAW = __ENV.FRONT_TIE_PAIRS || '';
+const FRONT_TIE_MULTIPLIER_MIN = parseFloat(__ENV.FRONT_TIE_MULTIPLIER_MIN || '2');
 const RANDOM_MULTIPLIER_MAX = parseFloat(__ENV.RANDOM_MULTIPLIER_MAX || '10');
 const RANDOM_STEP = parseInt(__ENV.RANDOM_STEP || '50', 10);
 const BET_UNIT = parseInt(__ENV.BET_UNIT || '100', 10);
@@ -163,10 +172,26 @@ function registerNewMembers(count) {
     return members;
 }
 
+/** 在 [minValidBetAmount*multiplierMin, minValidBetAmount*multiplierMax] 区间按 step 取整随机取一个值，和 usedTargets 里已有的尽量不重复 */
+function pickRandomTarget(minValidBetAmount, multiplierMin, multiplierMax, step, usedTargets) {
+    const lo = minValidBetAmount * multiplierMin;
+    const hiSteps = Math.max(0, Math.round((minValidBetAmount * multiplierMax - lo) / step));
+    let target;
+    let tries = 0;
+    do {
+        const r = Math.floor(Math.random() * (hiSteps + 1));
+        target = Math.round(lo + r * step);
+        tries++;
+    } while (usedTargets.has(target) && tries < 20);
+    usedTargets.add(target);
+    return target;
+}
+
 /**
- * 给每个会员分配分组（并列组/随机组）+ 目标有效投注 + 反推出的下注参数(amount/betMultiple)，
- * 就地修改 members 数组（每个元素新增 group/targetValidBetAmount/amount/betMultiple/
- * principal/estValidBetAmount 字段）
+ * 给每个会员分配分组（边界并列组/前部并列组/纯随机组）+ 目标有效投注 + 反推出的下注参数
+ * (amount/betMultiple)，就地修改 members 数组（每个元素新增 group/targetValidBetAmount/
+ * amount/betMultiple/principal/estValidBetAmount 字段）。
+ * 人数分配优先级：边界并列组(本次测试重点) > 前部并列组 > 纯随机组。
  */
 function assignBetPlan(members, minValidBetAmount, maxRank) {
     const total = members.length;
@@ -175,29 +200,43 @@ function assignBetPlan(members, minValidBetAmount, maxRank) {
         tieCount = Math.min(total, maxRank + 2);
     }
     tieCount = Math.min(tieCount, total);
-    const randomCount = total - tieCount;
+    const remaining = total - tieCount;
 
-    console.log(`[${TAG}] 分组方案：总人数=${total} 并列组(tie)=${tieCount}人(有效投注固定=${minValidBetAmount}) 随机组(random)=${randomCount}人(区间=[${minValidBetAmount}, ${minValidBetAmount * RANDOM_MULTIPLIER_MAX}])`);
+    let frontTiePairs = parseInt(FRONT_TIE_PAIRS_RAW, 10);
+    if (isNaN(frontTiePairs) || frontTiePairs < 0) frontTiePairs = 2;
+    const maxPairsAllowed = Math.floor(remaining / 2);
+    if (frontTiePairs > maxPairsAllowed) {
+        console.log(`[${TAG}] 剩余人数(${remaining})不足以安排 ${frontTiePairs} 对前部并列组，自动降级为 ${maxPairsAllowed} 对（边界并列组是本次测试重点，优先级更高，已优先保证）`);
+        frontTiePairs = maxPairsAllowed;
+    }
+    const frontTieCount = frontTiePairs * 2;
+    const pureRandomCount = remaining - frontTieCount;
+
+    console.log(`[${TAG}] 分组方案：总人数=${total}`);
+    console.log(`[${TAG}]   边界并列组(boundary-tie，本次测试重点)=${tieCount}人，有效投注固定=${minValidBetAmount}`);
+    console.log(`[${TAG}]   前部并列组(front-tie)=${frontTieCount}人/${frontTiePairs}对，每对2人有效投注相同(区间[${minValidBetAmount * FRONT_TIE_MULTIPLIER_MIN}, ${minValidBetAmount * RANDOM_MULTIPLIER_MAX}]随机)，不同对之间互不相同`);
+    console.log(`[${TAG}]   纯随机组(pure-random)=${pureRandomCount}人，有效投注各不相同(区间[${minValidBetAmount}, ${minValidBetAmount * RANDOM_MULTIPLIER_MAX}]随机)`);
 
     const usedTargets = new Set();
     const plans = [];
 
-    // 前面 randomCount 人：随机组，目标有效投注在[min, min*RANDOM_MULTIPLIER_MAX]区间按RANDOM_STEP取整随机，尽量各不相同
-    const steps = Math.max(1, Math.round((minValidBetAmount * (RANDOM_MULTIPLIER_MAX - 1)) / RANDOM_STEP));
-    for (let i = 0; i < randomCount; i++) {
-        let target;
-        let tries = 0;
-        do {
-            const r = Math.floor(Math.random() * (steps + 1));
-            target = minValidBetAmount + r * RANDOM_STEP;
-            tries++;
-        } while (usedTargets.has(target) && tries < 20);
-        usedTargets.add(target);
-        plans.push({ group: 'random', targetValidBetAmount: target });
+    // 1) 纯随机组：有效投注各不相同，区间下限=门槛值本身
+    for (let i = 0; i < pureRandomCount; i++) {
+        const target = pickRandomTarget(minValidBetAmount, 1, RANDOM_MULTIPLIER_MAX, RANDOM_STEP, usedTargets);
+        plans.push({ group: 'pure-random', targetValidBetAmount: target });
     }
-    // 后面 tieCount 人：并列组，固定等于门槛值
+
+    // 2) 前部并列组：每对2人有效投注相同，区间下限明显高于门槛值，对与对之间互不相同
+    for (let p = 0; p < frontTiePairs; p++) {
+        const target = pickRandomTarget(minValidBetAmount, FRONT_TIE_MULTIPLIER_MIN, RANDOM_MULTIPLIER_MAX, RANDOM_STEP, usedTargets);
+        const groupLabel = `front-tie-${p + 1}`;
+        plans.push({ group: groupLabel, targetValidBetAmount: target });
+        plans.push({ group: groupLabel, targetValidBetAmount: target });
+    }
+
+    // 3) 边界并列组：固定等于门槛值（本次测试重点，争抢榜单边界名额）
     for (let i = 0; i < tieCount; i++) {
-        plans.push({ group: 'tie', targetValidBetAmount: minValidBetAmount });
+        plans.push({ group: 'boundary-tie', targetValidBetAmount: minValidBetAmount });
     }
 
     // 反推下注参数：principal = ceil(target / BET_SAFE_RATIO)，amount 固定，betMultiple 向上取整，
