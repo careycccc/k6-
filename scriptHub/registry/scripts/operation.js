@@ -19,7 +19,7 @@
 // 脚本，补了flutterAppLoginVerify.js作为入口(验证码自动登录/注册+密码登录
 // 负向路径)，这里注册表条目指向这个新脚本，不再是runnable:false。
 
-const TENANT_OPTS = ['3001', '3002', '3003', '3004', '3005', '3006', '3007', '3101'];
+const TENANT_OPTS = ['3001', '3002', '3003', '3004', '3005', '3006', '3007', '3008', '3101'];
 const CHANNEL_DIR = 'k6/tests/api/channel';
 const FIREBASE_DIR = 'k6/tests/api/activity/firebase';
 const PLAYWRITH_DIR = 'k6/playwrith';

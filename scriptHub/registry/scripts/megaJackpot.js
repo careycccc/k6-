@@ -2,7 +2,7 @@
 // (会调UpdateJackpotConfig/BigJackpot/Add/UpdateState)，不是只读的——
 // 之前以为这个目录全是只读验证，实读盘点后纠正了这个误判。
 
-const TENANT_OPTS = ['3001', '3002', '3003', '3004', '3005', '3006', '3007', '3101'];
+const TENANT_OPTS = ['3001', '3002', '3003', '3004', '3005', '3006', '3007', '3008', '3101'];
 const DIR = 'k6/tests/api/activity/MegaJackpot';
 
 module.exports = [

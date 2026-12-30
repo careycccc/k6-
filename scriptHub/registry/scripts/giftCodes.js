@@ -3,7 +3,7 @@
 // (queryGiftcodes，无 export default，不是独立可执行入口)，不登记为条目；
 // 如实只登记创建类这一条。
 
-const TENANT_OPTS = ['3001', '3002', '3003', '3004', '3005', '3006', '3007', '3101'];
+const TENANT_OPTS = ['3001', '3002', '3003', '3004', '3005', '3006', '3007', '3008', '3101'];
 const DIR = 'k6/tests/api/activity/GiftCodes';
 
 module.exports = [

@@ -1,7 +1,7 @@
 // 财务(finance)：自动出款/提现安全/IFSC银行校验/拉单黑名单，均为只读或
 // 安全边界探测类验证脚本，没有"创建活动"概念(不是运营活动)。
 
-const TENANT_OPTS = ['3001', '3002', '3003', '3004', '3005', '3006', '3007', '3101'];
+const TENANT_OPTS = ['3001', '3002', '3003', '3004', '3005', '3006', '3007', '3008', '3101'];
 const WITHDRAW_DIR = 'k6/tests/api/withdraw';
 const IFSC_DIR = 'k6/tests/api/withdraw/ifscSuite';
 const RECHARGE_DIR = 'k6/tests/api/recharge';

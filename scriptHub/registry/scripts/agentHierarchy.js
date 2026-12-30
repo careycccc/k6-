@@ -1,6 +1,6 @@
 // 代理层级(agentHierarchy)：纯只读验证，不造数、不改数据，没有创建/执行类脚本。
 
-const TENANT_OPTS = ['3001', '3002', '3003', '3004', '3005', '3006', '3007', '3101'];
+const TENANT_OPTS = ['3001', '3002', '3003', '3004', '3005', '3006', '3007', '3008', '3101'];
 const DIR = 'k6/tests/api/agentHierarchy';
 
 module.exports = [

@@ -3,7 +3,7 @@
 // 从未被注册进任何registry文件——脚本本身和配套的TESTCASES.md都真实存在、
 // 且已实跑过全部P0用例(见项目memory)，只是没人把它接进scriptHub。
 
-const TENANT_OPTS = ['3001', '3002', '3003', '3004', '3005', '3006', '3007', '3101'];
+const TENANT_OPTS = ['3001', '3002', '3003', '3004', '3005', '3006', '3007', '3008', '3101'];
 const BLACKLIST_DIR = 'k6/tests/api/user/blacklistDeviceSuite';
 
 module.exports = [

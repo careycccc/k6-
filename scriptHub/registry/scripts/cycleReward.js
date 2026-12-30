@@ -1,7 +1,7 @@
 // 充值循环奖励(rechargeCycleReward)：实读盘点后发现没有专门的"创建活动"脚本，
 // 本模块只有执行/造数和验证两段。
 
-const TENANT_OPTS = ['3001', '3002', '3003', '3004', '3005', '3006', '3007', '3101'];
+const TENANT_OPTS = ['3001', '3002', '3003', '3004', '3005', '3006', '3007', '3008', '3101'];
 const DIR = 'k6/tests/api/rechargeCycleReward';
 
 module.exports = [

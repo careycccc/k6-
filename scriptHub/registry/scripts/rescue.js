@@ -3,7 +3,7 @@
 // export default/options)，不单独注册；rescue.test.js也是可被其它文件import
 // 的辅助模块，没有自己的export default，同样不注册。
 
-const TENANT_OPTS = ['3001', '3002', '3003', '3004', '3005', '3006', '3007', '3101'];
+const TENANT_OPTS = ['3001', '3002', '3003', '3004', '3005', '3006', '3007', '3008', '3101'];
 const DIR = 'k6/tests/api/activity/rescue';
 
 module.exports = [

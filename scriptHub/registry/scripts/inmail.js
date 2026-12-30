@@ -6,7 +6,7 @@
 // dispatch看起来更完整（自动登录+自动上传兜底），但不能排除 test_createInmail
 // 仍在被人单独使用；因此两个都登记，并在各自description里如实写明这一点。
 
-const TENANT_OPTS = ['3001', '3002', '3003', '3004', '3005', '3006', '3007', '3101'];
+const TENANT_OPTS = ['3001', '3002', '3003', '3004', '3005', '3006', '3007', '3008', '3101'];
 const DIR = 'k6/tests/api/activity/inmail';
 
 module.exports = [

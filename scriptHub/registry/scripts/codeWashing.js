@@ -3,7 +3,7 @@
 // 洗码活动记录的接口。另有codeWashing.verify只读验证脚本，按VIP洗码费率×当日
 // 有效投注核对账变记录，验证金额正确性/范围正确性(体育不洗码)/频次正确性(一天一笔)。
 
-const TENANT_OPTS = ['3001', '3002', '3003', '3004', '3005', '3006', '3007', '3101'];
+const TENANT_OPTS = ['3001', '3002', '3003', '3004', '3005', '3006', '3007', '3008', '3101'];
 const DIR = 'k6/tests/api/activity/codeWashing';
 
 module.exports = [

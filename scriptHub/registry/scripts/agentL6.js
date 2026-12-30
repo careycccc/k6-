@@ -20,7 +20,7 @@
 // 而不是做成一个带select的卡片——因为3种ACTION各自需要的参数字段完全不同
 // (放一个表单里会让人搞不清哪些字段对哪个场景生效)，用locked锁死ACTION更清楚。
 
-const TENANT_OPTS = ['3001', '3002', '3003', '3004', '3005', '3006', '3007', '3101'];
+const TENANT_OPTS = ['3001', '3002', '3003', '3004', '3005', '3006', '3007', '3008', '3101'];
 const SIXEARN_DIR = 'k6/tests/api/sixearn';
 
 // 16(+1)种REBATE_MODE模式速查(摘自 sixearn/REBATE_MODE_GUIDE.md 的"模式速查表")，

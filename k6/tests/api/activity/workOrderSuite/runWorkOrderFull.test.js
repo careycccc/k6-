@@ -524,13 +524,29 @@ function _createWorkOrderType(config, adminToken, forceTenant = false) {
         return;
     }
 
-    const buildFields = (lang) => (config.fields || []).map((field) => ({
-        id: 0,
-        name: { id: 0, text: lang === 'en' ? field.nameEn : (lang === 'es' ? (field.nameEs || field.nameEn) : '') },
-        type: field.type,
-        isRequired: 1,
-        isDefault: true,
-    }));
+    const buildFields = (lang) => (config.fields || []).map((field) => {
+        let fieldName;
+        if (lang === 'en') {
+            fieldName = field.nameEn;
+        } else if (lang === 'es') {
+            fieldName = field.nameEs || field.nameEn;
+        } else if (lang === 'bn') {
+            fieldName = field.nameBn || field.nameEn;
+        } else if (lang === 'ur') {
+            fieldName = field.nameUr || field.nameEn;
+        } else if (lang === 'id') {
+            fieldName = field.nameId || field.nameEn;
+        } else {
+            fieldName = field.nameEn;
+        }
+        return {
+            id: 0,
+            name: { id: 0, text: fieldName },
+            type: field.type,
+            isRequired: 1,
+            isDefault: true,
+        };
+    });
 
     const buildOutLinks = (lang) => {
         if ((config.type || 1) === 1 && (lang === 'en' || lang === 'es')) {

@@ -6,7 +6,7 @@
 // 的跳转入口类型），跳过的pageType"不触碰"其现有后台记录（不新增也不更新），
 // 不传则按 systemJumpType 全量清单逐个处理。
 
-const TENANT_OPTS = ['3001', '3002', '3003', '3004', '3005', '3006', '3007', '3101'];
+const TENANT_OPTS = ['3001', '3002', '3003', '3004', '3005', '3006', '3007', '3008', '3101'];
 const DIR = 'k6/tests/api/activity/systemActive';
 
 module.exports = [

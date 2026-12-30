@@ -1,7 +1,7 @@
 // 幸运加倍活动(luckyDoubleBonus)：实读盘点后发现只有创建类脚本，
 // 没有对应的只读验证脚本——该目录没有查询报表类的库文件。
 
-const TENANT_OPTS = ['3001', '3002', '3003', '3004', '3005', '3006', '3007', '3101'];
+const TENANT_OPTS = ['3001', '3002', '3003', '3004', '3005', '3006', '3007', '3008', '3101'];
 const DIR = 'k6/tests/api/activity/luckyDoubleBonus';
 
 module.exports = [

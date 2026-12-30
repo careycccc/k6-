@@ -3,7 +3,7 @@
 // runPartnerBonusLimit.test.js其实完全不读任何__ENV(zero __ENV引用，固定跑
 // 默认商户3004，由AdminLogin(true)内部走集团路由解析)。
 
-const TENANT_OPTS = ['3001', '3002', '3003', '3004', '3005', '3006', '3007', '3101'];
+const TENANT_OPTS = ['3001', '3002', '3003', '3004', '3005', '3006', '3007', '3008', '3101'];
 const DIR = 'k6/tests/api/activity/partnerBonus';
 
 module.exports = [
