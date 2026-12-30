@@ -25,6 +25,22 @@
  *   下"，反推下注本金时按更保守的 BET_SAFE_RATIO=0.95 计算，再向上取整，确保换算后的真实有效
  *   投注一定 ≥ 目标值。
  *
+ * 执行节奏（12-30 第三轮反馈改为"集中投注"，不再是逐人充值下注交替）：
+ *   第一阶段【批量充值】：所有会员依次充值（每人间隔 RECHARGE_GAP_SEC，很短，只是防止接口被
+ *   打太快，不是业务节奏），充完后统一等待 RECHARGE_SETTLE_SEC 秒让全部充值到账。
+ *   第二阶段【集中依次下注】：充值全部确认到账后，才开始下注，每人间隔压到 GAP_SEC（默认
+ *   3 秒，很短），让 20 笔下注在很短的时间窗口内密集发生——这是本次要验证的真实场景（线上
+ *   用户不会乖乖按 90 秒节奏轮流下注，而是集中在一小段时间内涌入）。
+ *   这样做的直接后果，也是本次想验证的重点：`WinGo_5M`/`TrxWinGo_10M` 这类游戏一期是
+ *   5~10 分钟，20 人 × 几秒间隔的下注窗口（几十秒到1~2分钟）大概率会落在同一期彩票里。
+ *   如果后台排行榜用的"结算时间"字段（疑似 calcTime，见 testcases.md）是按"期"批量赋值
+ *   的，这批人会连有效投注相同时的"结算时间"也相同，必须进一步按会员ID字符串倒序才能分出
+ *   名次——这正好是需求原文"结算时间也相同时按会员ID倒序"这条兜底规则的真实触发场景，比
+ *   人为制造的理论场景更有说服力。如果 calcTime 其实是按笔单独记录处理时刻，这批人之间
+ *   还是会有细微但真实的早晚差异，同样能验证"按结算时间早晚排序"这条主规则。
+ *   **两种结果都是有效的验证产出，不是脚本 bug**——calcTime 到底是哪种实现，本来就是这次
+ *   造数要摸清楚的未知数。
+ *
  * 跑法（PowerShell，租户 3004）：
  *   k6 run -e TENANT_ID=3004 seedTiebreakMembers.js
  *
@@ -40,19 +56,24 @@
  *   BET_SAFE_RATIO=0.95             反推下注本金时用的保守换算系数（故意比真实系数小，留安全余量）
  *   EST_VALID_BET_RATIO=0.98        预估"预计有效投注"展示值用的系数（仅用于打印预计榜单，不影响下注）
  *   RECHARGE_AMOUNT=2000            每人充值金额下限（若按本金算出来的需求更高会自动调大）
- *   GAP_SEC=90                      每人下注之间错开的秒数
+ *   RECHARGE_GAP_SEC=0.5            第一阶段批量充值时，每人之间的节流间隔（秒），纯粹防接口限流用
+ *   RECHARGE_SETTLE_SEC=5           批量充值全部做完后，统一等待到账的秒数，再进入下注阶段
+ *   GAP_SEC=3                       第二阶段集中下注时，每人之间错开的秒数（本次改为"几秒"级别，制造"集中投注"场景）
  *   FIXED_PWD=qwer1234              新会员密码 / 老会员改密码后用的密码
  *
- * 重要：这是"单VU单迭代、顺序执行"脚本，不是压测，不要加并发。20人 × GAP_SEC 间隔，
- * 跑完大约需要 (20 * GAP_SEC + 注册充值耗时) 秒，GAP_SEC=90 时约 35~40 分钟，请预留时间。
+ * 重要：这是"单VU单迭代、顺序执行"脚本，不是压测，不要加并发。20人分两阶段，大约
+ * 20*RECHARGE_GAP_SEC + RECHARGE_SETTLE_SEC + 20*GAP_SEC + 注册耗时，默认参数下约 1~2 分钟
+ * （比旧版 GAP_SEC=90 的 35~40 分钟快得多，这是本次改造的直接目的之一）。
  *
  * 跑完后控制台会打印一份「预计榜单」：按本脚本自己生成的目标有效投注 + 下注完成时间，在本地
  * 模拟一次业务排序规则（有效投注降序 → 结算时间升序 → 会员ID字符串倒序），截取前 maxRank 名，
  * 方便你实时去后台查 GetUserRankRealTimeList 时直接对照名次是否一致。脚本结尾也会自己查一次
  * 实时榜并逐条标出"预计rank vs 真实rank 是否一致"。
- * 注意：「预计有效投注」是按 EST_VALID_BET_RATIO 估算的展示值，不是真实值，真实 validBetAmount
- * 以后台查询为准（可能有游戏赔率/结算细节导致的微小差异），但只要换算系数方向一致，排序顺序
- * 理论上应该和预计榜单一致。
+ * **重要提醒（集中投注场景下尤其要注意）**：「预计有效投注」是按 EST_VALID_BET_RATIO 估算的
+ * 展示值，不是真实值；「预计rank」是用脚本本地的"下注完成时刻"(betAt)模拟"结算时间"算出来的，
+ * 如果这批人真的落进了同一期彩票、且后台 calcTime 是按期赋值，那预计rank 和真实rank 对不上是
+ * 正常现象（说明 calcTime 按期赋值，不是脚本或后台的 bug），要看的是"预计落榜 vs 真实上榜"这类
+ * 结构性差异，不要纠结具体名次数字。
  *
  * 跑完后把控制台完整输出保存一份（比如 `k6 run ... *>&1 | Tee-Object seed-log.txt`），
  * 里面有「20人完整清单」(含userId/account/分组/目标有效投注/下注时间) + 「预计榜单」，供人工
@@ -86,7 +107,9 @@ const BET_UNIT = parseInt(__ENV.BET_UNIT || '100', 10);
 const BET_SAFE_RATIO = parseFloat(__ENV.BET_SAFE_RATIO || '0.95');
 const EST_VALID_BET_RATIO = parseFloat(__ENV.EST_VALID_BET_RATIO || '0.98');
 const RECHARGE_AMOUNT_BASE = parseInt(__ENV.RECHARGE_AMOUNT || '2000', 10);
-const GAP_SEC = parseInt(__ENV.GAP_SEC || '90', 10);
+const RECHARGE_GAP_SEC = parseFloat(__ENV.RECHARGE_GAP_SEC || '0.5');
+const RECHARGE_SETTLE_SEC = parseInt(__ENV.RECHARGE_SETTLE_SEC || '5', 10);
+const GAP_SEC = parseFloat(__ENV.GAP_SEC || '3');
 const FIXED_PWD = __ENV.FIXED_PWD || 'qwer1234';
 
 /** 查日榜（rankType=1）配置，拿 minValidBetAmount + maxRank；查不到返回 null */
@@ -287,7 +310,7 @@ function betFixedAt(token, amount, betMultiple) {
         const betContent = contents[Math.floor(Math.random() * contents.length)];
         const r = betWingo(gameCode, amount, betMultiple, betContent, betInfo.issueNumber, tokenInfo.token, tokenInfo.gameBaseUrl);
         if (r && r.code === 0 && r.msgCode === 0 && r.msg === 'Succeed') {
-            return { ok: true, gameCode, betAt: Date.now() };
+            return { ok: true, gameCode, issueNumber: betInfo.issueNumber, betAt: Date.now() };
         }
     }
     return { ok: false };
@@ -357,29 +380,47 @@ export default function () {
         console.log(`[${TAG}]   userId=${m.userId} account=${m.account} 分组=${m.group} 目标有效投注=${m.targetValidBetAmount} 本金=${m.principal}(=${m.amount}×${m.betMultiple}) 预估有效投注=${m.estValidBetAmount}`);
     }
 
-    // 依次：充值免打码 → 按分配好的本金下注 → 记录下注顺序和时间 → 错开间隔
+    // ===== 第一阶段：批量充值（全部人充完、确认到账，再进入下注阶段）=====
+    console.log(`[${TAG}] ========== 第一阶段：批量充值（${allMembers.length}人，每人间隔${RECHARGE_GAP_SEC}s）==========`);
+    for (let i = 0; i < allMembers.length; i++) {
+        const m = allMembers[i];
+        const rechargeAmount = Math.max(RECHARGE_AMOUNT_BASE, Math.ceil(m.principal * 1.5));
+        const rechargeResult = manualRecharge(adminToken, m.userId, rechargeAmount, 0, 'Tiebreak seed recharge', 3, true);
+        const rechargeOk = !!(rechargeResult && (rechargeResult.msgCode === 0 || rechargeResult.code === 0));
+        check(rechargeResult, { [`[${TAG}] userId=${m.userId} 充值应成功`]: () => rechargeOk });
+        m.rechargeOk = rechargeOk;
+        m.rechargeAmount = rechargeAmount;
+        if (!rechargeOk) {
+            console.error(`[${TAG}] ❌ [${i + 1}/${allMembers.length}] userId=${m.userId} 充值失败: ${JSON.stringify(rechargeResult)}`);
+        } else {
+            console.log(`[${TAG}] ✅ [${i + 1}/${allMembers.length}] userId=${m.userId} 充值成功 金额=${rechargeAmount}`);
+        }
+        if (i < allMembers.length - 1) sleep(RECHARGE_GAP_SEC);
+    }
+    console.log(`[${TAG}] 批量充值完成，等待 ${RECHARGE_SETTLE_SEC}s 让全部充值到账...`);
+    sleep(RECHARGE_SETTLE_SEC);
+
+    // ===== 第二阶段：集中依次下注（间隔压到 GAP_SEC 秒，模拟真实"集中投注"场景）=====
+    console.log(`[${TAG}] ========== 第二阶段：集中依次下注（${allMembers.length}人，每人间隔${GAP_SEC}s）==========`);
     const results = [];
     for (let i = 0; i < allMembers.length; i++) {
         const m = allMembers[i];
         console.log(`[${TAG}] ---------- 第 ${i + 1}/${allMembers.length} 个：userId=${m.userId} account=${m.account} type=${m.type} 分组=${m.group} ----------`);
 
-        const rechargeAmount = Math.max(RECHARGE_AMOUNT_BASE, Math.ceil(m.principal * 1.5));
-        const rechargeResult = manualRecharge(adminToken, m.userId, rechargeAmount, 0, 'Tiebreak seed recharge', 3, true);
-        const rechargeOk = !!(rechargeResult && (rechargeResult.msgCode === 0 || rechargeResult.code === 0));
-        check(rechargeResult, { [`[${TAG}] userId=${m.userId} 充值应成功`]: () => rechargeOk });
-        if (!rechargeOk) {
-            console.error(`[${TAG}] userId=${m.userId} 充值失败，跳过本人: ${JSON.stringify(rechargeResult)}`);
+        if (!m.rechargeOk) {
+            console.error(`[${TAG}] userId=${m.userId} 充值未成功，跳过下注`);
             results.push({ seq: i + 1, userId: m.userId, account: m.account, type: m.type, group: m.group, betOk: false, reason: 'recharge_failed' });
+            if (i < allMembers.length - 1) sleep(GAP_SEC);
             continue;
         }
-        sleep(2); // 等充值到账
 
         const betResult = betFixedAt(m.token, m.amount, m.betMultiple);
         if (betResult.ok) {
-            console.log(`[${TAG}] ✅ userId=${m.userId} 下注成功 本金=${m.principal} 分组=${m.group} 游戏=${betResult.gameCode} betAt=${new Date(betResult.betAt).toISOString()}`);
+            console.log(`[${TAG}] ✅ userId=${m.userId} 下注成功 本金=${m.principal} 分组=${m.group} 游戏=${betResult.gameCode} issue=${betResult.issueNumber || 'N/A'} betAt=${new Date(betResult.betAt).toISOString()}`);
             results.push({
                 seq: i + 1, userId: m.userId, account: m.account, type: m.type, group: m.group,
-                betOk: true, gameCode: betResult.gameCode, betAt: betResult.betAt, betAtIso: new Date(betResult.betAt).toISOString(),
+                betOk: true, gameCode: betResult.gameCode, issueNumber: betResult.issueNumber,
+                betAt: betResult.betAt, betAtIso: new Date(betResult.betAt).toISOString(),
                 betAmount: m.principal, targetValidBetAmount: m.targetValidBetAmount, estValidBetAmount: m.estValidBetAmount,
             });
         } else {
@@ -388,8 +429,21 @@ export default function () {
         }
 
         if (i < allMembers.length - 1) {
-            console.log(`[${TAG}] 等待 ${GAP_SEC}s 再下一个人...`);
             sleep(GAP_SEC);
+        }
+    }
+
+    // 集中投注的直接后果：如果这批人大概率落进了同一期（同一个 issueNumber），下面打印出来
+    // 提醒一下，方便你对照后台 calcTime 是否也趋同（这正是本次要验证的点，见脚本头部注释）
+    const issueCounts = {};
+    for (const r of results) {
+        if (r.betOk && r.issueNumber) issueCounts[r.issueNumber] = (issueCounts[r.issueNumber] || 0) + 1;
+    }
+    const issueEntries = Object.entries(issueCounts).sort((a, b) => b[1] - a[1]);
+    if (issueEntries.length > 0) {
+        console.log(`[${TAG}] 本次下注落入 ${issueEntries.length} 个不同期号，分布：${issueEntries.map(([issue, cnt]) => `${issue}×${cnt}人`).join('、')}`);
+        if (issueEntries[0][1] >= allMembers.length * 0.5) {
+            console.log(`[${TAG}] ⚠️ 超过一半的人落在同一期(${issueEntries[0][0]})，如果后台calcTime按期赋值，这批人的"结算时间"很可能相同，重点关注这批人最终是否按会员ID字符串倒序决出名次`);
         }
     }
 
