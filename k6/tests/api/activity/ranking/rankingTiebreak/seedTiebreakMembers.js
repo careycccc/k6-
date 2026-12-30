@@ -31,15 +31,22 @@
  *   第二阶段【集中依次下注】：充值全部确认到账后，才开始下注，每人间隔压到 GAP_SEC（默认
  *   3 秒，很短），让 20 笔下注在很短的时间窗口内密集发生——这是本次要验证的真实场景（线上
  *   用户不会乖乖按 90 秒节奏轮流下注，而是集中在一小段时间内涌入）。
- *   这样做的直接后果，也是本次想验证的重点：`WinGo_5M`/`TrxWinGo_10M` 这类游戏一期是
- *   5~10 分钟，20 人 × 几秒间隔的下注窗口（几十秒到1~2分钟）大概率会落在同一期彩票里。
- *   如果后台排行榜用的"结算时间"字段（疑似 calcTime，见 testcases.md）是按"期"批量赋值
- *   的，这批人会连有效投注相同时的"结算时间"也相同，必须进一步按会员ID字符串倒序才能分出
- *   名次——这正好是需求原文"结算时间也相同时按会员ID倒序"这条兜底规则的真实触发场景，比
- *   人为制造的理论场景更有说服力。如果 calcTime 其实是按笔单独记录处理时刻，这批人之间
- *   还是会有细微但真实的早晚差异，同样能验证"按结算时间早晚排序"这条主规则。
- *   **两种结果都是有效的验证产出，不是脚本 bug**——calcTime 到底是哪种实现，本来就是这次
- *   造数要摸清楚的未知数。
+ *
+ *   游戏选择（12-30 第四轮反馈修复：原先 betFixedAt 对所有人都按 getCapableGames 固定顺序
+ *   遍历候选，不随机、不分组区别对待，实战验证发现前几个候选当时普遍投不进去，导致 20 人
+ *   全部收敛到同一个候选游戏(TrxWinGo_5M)上——不只是 boundary-tie(这组本就该同游戏验证
+ *   "结算时间也相同")，连 front-tie(金额相同、理应验证"结算时间早晚排序"的分组)也被意外
+ *   卷入同一期，导致规则①(按结算时间早晚排序)在第一轮数据里从未被真正独立验证到，只验证
+ *   了规则②(ID倒序兜底)。现按分组区别对待）：
+ *     - boundary-tie：固定用 CORE_GAME_CODE(TrxWinGo_5M)，故意让这组同游戏同期，制造
+ *       "有效投注相同、结算时间也相同"的场景，这是验证规则②按ID倒序兜底的核心场景，不变。
+ *     - front-tie-N：组内 2 人在 assignBetPlan 阶段就显式分配 2 个不同的游戏(从
+ *       capableGames 打乱后各取1个)，保证"金额相同、游戏不同→结算时间自然分散"，才能真正
+ *       验证规则①(谁结算早谁排前)，而不是退化成规则②。
+ *     - pure-random：候选游戏打乱顺序遍历(不强制互斥)，降低意外全员撞到同一游戏的概率。
+ *   betFixedAt 支持 forcedGameCode 参数：传入时优先尝试该游戏，失败再降级到打乱后的其余
+ *   候选，不会因为这一个候选暂时投不进去(如"The current period is settled")就直接判定
+ *   下注失败。
  *
  * 跑法（PowerShell，租户 3004）：
  *   k6 run -e TENANT_ID=3004 seedTiebreakMembers.js
@@ -111,6 +118,16 @@ const RECHARGE_GAP_SEC = parseFloat(__ENV.RECHARGE_GAP_SEC || '0.5');
 const RECHARGE_SETTLE_SEC = parseInt(__ENV.RECHARGE_SETTLE_SEC || '5', 10);
 const GAP_SEC = parseFloat(__ENV.GAP_SEC || '3');
 const FIXED_PWD = __ENV.FIXED_PWD || 'qwer1234';
+
+// 12-30 修复：之前 betFixedAt 对所有人都按 getCapableGames 固定顺序遍历候选游戏（不随机、
+// 不区分分组），实战验证发现前几个候选在当时普遍投不进去，导致 20 人全部收敛到同一个候选
+// 游戏（TrxWinGo_5M）上——不只是 boundary-tie（这组本就该同游戏验证"结算时间也相同"），
+// 连 front-tie 这种"金额相同、理应用不同游戏验证结算时间早晚排序"的分组也被卷入同一期，
+// 导致规则①(按结算时间早晚排序)在第一轮数据里从未被真正独立验证到，只验证了规则②(ID倒序)。
+// 现在按分组区别对待：boundary-tie 固定用 CORE_GAME_CODE（保留验证规则②的场景）；
+// front-tie-N 组内 2 人显式分配 2 个不同的游戏（保证金额相同但结算时间自然分散，才能验证
+// 规则①）；pure-random 走打乱后的随机遍历（降低意外撞到同一游戏的概率）。
+const CORE_GAME_CODE = 'TrxWinGo_5M';
 
 /** 查日榜（rankType=1）配置，拿 minValidBetAmount + maxRank；查不到返回 null */
 function fetchRankConfig(adminToken) {
@@ -228,13 +245,22 @@ function pickRandomTarget(minValidBetAmount, multiplierMin, multiplierMax, step,
     return target;
 }
 
+function shuffle(arr) {
+    const a = arr.slice();
+    for (let i = a.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [a[i], a[j]] = [a[j], a[i]];
+    }
+    return a;
+}
+
 /**
  * 给每个会员分配分组（边界并列组/前部并列组/纯随机组）+ 目标有效投注 + 反推出的下注参数
  * (amount/betMultiple)，就地修改 members 数组（每个元素新增 group/targetValidBetAmount/
  * amount/betMultiple/principal/estValidBetAmount 字段）。
  * 人数分配优先级：边界并列组(本次测试重点) > 前部并列组 > 纯随机组。
  */
-function assignBetPlan(members, minValidBetAmount, maxRank) {
+function assignBetPlan(members, minValidBetAmount, maxRank, capableGames) {
     const total = members.length;
     let tieCount = parseInt(TIE_COUNT_RAW, 10);
     if (!tieCount || tieCount <= 0) {
@@ -261,23 +287,30 @@ function assignBetPlan(members, minValidBetAmount, maxRank) {
     const usedTargets = new Set();
     const plans = [];
 
-    // 1) 纯随机组：有效投注各不相同，区间下限=门槛值本身
+    // 1) 纯随机组：有效投注各不相同；游戏也走打乱后的随机遍历（不强制互斥，但降低
+    // 意外全员撞到同一候选游戏的概率——该组本意就是完全独立随机，不该人为雷同）
     for (let i = 0; i < pureRandomCount; i++) {
         const target = pickRandomTarget(minValidBetAmount, 1, RANDOM_MULTIPLIER_MAX, RANDOM_STEP, usedTargets);
-        plans.push({ group: 'pure-random', targetValidBetAmount: target });
+        plans.push({ group: 'pure-random', targetValidBetAmount: target, forcedGameCode: null });
     }
 
-    // 2) 前部并列组：每对2人有效投注相同，区间下限明显高于门槛值，对与对之间互不相同
+    // 2) 前部并列组：每对2人有效投注相同，区间下限明显高于门槛值，对与对之间互不相同。
+    // 关键修复点：组内2人必须显式分配2个不同的游戏，否则"金额相同"这个场景会因为
+    // 全员同游戏同期而意外退化成只能验证规则②(ID倒序)，验证不到规则①(结算时间早晚排序)。
     for (let p = 0; p < frontTiePairs; p++) {
         const target = pickRandomTarget(minValidBetAmount, FRONT_TIE_MULTIPLIER_MIN, RANDOM_MULTIPLIER_MAX, RANDOM_STEP, usedTargets);
         const groupLabel = `front-tie-${p + 1}`;
-        plans.push({ group: groupLabel, targetValidBetAmount: target });
-        plans.push({ group: groupLabel, targetValidBetAmount: target });
+        const pairGames = shuffle(capableGames).slice(0, 2);
+        const gameA = pairGames[0] || null;
+        const gameB = pairGames[1] || gameA; // capableGames 不足2个的极端兜底，退化成和gameA一样(走随机遍历)
+        plans.push({ group: groupLabel, targetValidBetAmount: target, forcedGameCode: gameA });
+        plans.push({ group: groupLabel, targetValidBetAmount: target, forcedGameCode: gameB });
     }
 
-    // 3) 边界并列组：固定等于门槛值（本次测试重点，争抢榜单边界名额）
+    // 3) 边界并列组：固定等于门槛值 + 固定同一个游戏(CORE_GAME_CODE)，本次测试重点，
+    // 就是要故意制造"有效投注相同、结算时间也相同"的场景，验证规则②按ID倒序兜底。
     for (let i = 0; i < tieCount; i++) {
-        plans.push({ group: 'boundary-tie', targetValidBetAmount: minValidBetAmount });
+        plans.push({ group: 'boundary-tie', targetValidBetAmount: minValidBetAmount, forcedGameCode: CORE_GAME_CODE });
     }
 
     // 反推下注参数：principal = ceil(target / BET_SAFE_RATIO)，amount 固定，betMultiple 向上取整，
@@ -298,9 +331,15 @@ function assignBetPlan(members, minValidBetAmount, maxRank) {
     return members;
 }
 
-/** 按给定 amount/betMultiple 下注（照 inviteWheelRetention.day.js 的 betFixed 写法），返回实际下注完成时刻 */
-function betFixedAt(token, amount, betMultiple) {
-    const games = getCapableGames(TENANT_ID, ['WinGo_5M', 'WinGo_30S', 'TrxWinGo_10M']);
+/**
+ * 按给定 amount/betMultiple 下注（照 inviteWheelRetention.day.js 的 betFixed 写法），返回实际下注完成时刻
+ * @param {string|null} forcedGameCode - 若非空，优先尝试这个游戏；失败再降级到其余候选(打乱顺序)，
+ *   不会因为这一个候选暂时投不进去就直接判定下注失败。传 null/undefined 则所有候选打乱顺序遍历。
+ */
+function betFixedAt(token, amount, betMultiple, forcedGameCode) {
+    const allGames = getCapableGames(TENANT_ID, ['WinGo_5M', 'WinGo_30S', 'TrxWinGo_10M']);
+    const shuffledRest = shuffle(allGames.filter((g) => g !== forcedGameCode));
+    const games = forcedGameCode ? [forcedGameCode, ...shuffledRest] : shuffledRest;
     const contents = ['BigSmall_Big', 'BigSmall_Small', 'Color_Green', 'Color_Red'];
     for (const gameCode of games) {
         const tokenInfo = getBetToken(token, gameCode);
@@ -373,7 +412,9 @@ export default function () {
         return;
     }
 
-    assignBetPlan(allMembers, minValidBetAmount, maxRank);
+    const capableGames = getCapableGames(TENANT_ID, ['WinGo_5M', 'WinGo_30S', 'TrxWinGo_10M']);
+    console.log(`[${TAG}] 真实可投游戏列表(${capableGames.length}个): ${capableGames.join(', ')}`);
+    assignBetPlan(allMembers, minValidBetAmount, maxRank, capableGames);
 
     console.log(`[${TAG}] ---------- 造数计划明细（分组+目标有效投注+反推出的下注本金）----------`);
     for (const m of allMembers) {
@@ -418,7 +459,7 @@ export default function () {
             continue;
         }
 
-        const betResult = betFixedAt(m.token, m.amount, m.betMultiple);
+        const betResult = betFixedAt(m.token, m.amount, m.betMultiple, m.forcedGameCode);
         if (betResult.ok) {
             console.log(`[${TAG}] ✅ userId=${m.userId} 下注成功 本金=${m.principal} 分组=${m.group} 游戏=${betResult.gameCode} issue=${betResult.issueNumber || 'N/A'} betAt=${new Date(betResult.betAt).toISOString()}`);
             results.push({
