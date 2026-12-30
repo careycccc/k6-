@@ -386,7 +386,11 @@ export default function () {
         const m = allMembers[i];
         const rechargeAmount = Math.max(RECHARGE_AMOUNT_BASE, Math.ceil(m.principal * 1.5));
         const rechargeResult = manualRecharge(adminToken, m.userId, rechargeAmount, 0, 'Tiebreak seed recharge', 3, true);
-        const rechargeOk = !!(rechargeResult && (rechargeResult.msgCode === 0 || rechargeResult.code === 0));
+        // manualRecharge 内部已经统一封装成 { success: true/false, ... }，不会透出原始
+        // msgCode/code 字段（见 manualRecharge.js），必须用 .success 判断，不能照抄别处
+        // "判断msgCode"的写法——这是本函数自己的返回契约，和 sendRequest/sendQueryRequest
+        // 的解包规则是两回事。
+        const rechargeOk = !!(rechargeResult && rechargeResult.success);
         check(rechargeResult, { [`[${TAG}] userId=${m.userId} 充值应成功`]: () => rechargeOk });
         m.rechargeOk = rechargeOk;
         m.rechargeAmount = rechargeAmount;
@@ -463,15 +467,22 @@ export default function () {
         members: results, expectedRanking,
     }));
 
-    // 顺手查一次当前实时榜，把这批人命中的记录打出来，并和预计榜单逐条对照（不是正式验证，正式验证走 snapshotRealTimeRank.js + verifyAuditAgainstSnapshot.js）
-    sleep(5);
-    console.log(`[${TAG}] ---------- 顺手自检：查一次实时日榜，和预计榜单对照 ----------`);
+    // 顺手查一次当前实时榜，把这批人命中的记录打出来，并和预计榜单逐条对照（不是正式验证，正式验证走 snapshotRealTimeRank.js + verifyAuditAgainstSnapshot.js）。
+    // 注意：这里只是"顺手"等了很短的时间，注单从提交到计入排行榜(validBetAmount/calcTime落库)
+    // 需要该期彩票结算完成（WinGo_5M 等 5 分钟一期），这个等待时间不够长是正常的——如果下面
+    // 查到 0 个命中或 totalCount 偏小，大概率是本次造数这一期（或刚好跨到下一期的那部分人）
+    // 还没结算，不代表数据没造好，过几分钟（等到期号开奖）用下面手动命令再查一次即可。
+    sleep(10);
+    console.log(`[${TAG}] ---------- 顺手自检：查一次实时日榜，和预计榜单对照（命中0个大概率是还没结算，不是失败，过几分钟再查一次） ----------`);
     const rankR = tenantRequest('/api/Rank/GetUserRankRealTimeList', { rankType: 1, pageNo: 1, pageSize: 200, orderBy: 'Asc' }, { isDesk: false, tenantId: TENANT_ID, forceTenant: true, token: adminToken });
     if (rankR && rankR.msgCode === 0 && rankR.data && Array.isArray(rankR.data.list)) {
         const expectedByUserId = new Map(expectedRanking.map((r) => [String(r.userId), r]));
         const seededUserIds = new Set(results.filter((r) => r.betOk).map((r) => String(r.userId)));
         const hits = rankR.data.list.filter((item) => seededUserIds.has(String(item.userId)));
         console.log(`[${TAG}] 实时榜总人数(totalCount)=${rankR.data.totalCount}，本次造数的会员里命中榜单 ${hits.length}/${okCount} 个：`);
+        if (hits.length === 0) {
+            console.log(`[${TAG}] ⏳ 命中0个，大概率是这批人的注单还没结算（尤其是跨到下一期的那部分），不是脚本bug。等几分钟（到该期彩票开奖）后，用下面命令手动查一次：k6 run -e TENANT_ID=${TENANT_ID} snapshotRealTimeRank.js`);
+        }
         hits.sort((a, b) => Number(a.rank) - Number(b.rank));
         for (const h of hits) {
             const exp = expectedByUserId.get(String(h.userId));
