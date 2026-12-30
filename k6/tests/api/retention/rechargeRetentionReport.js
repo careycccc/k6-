@@ -117,7 +117,7 @@ function notFuture(dateStr, today) {
 
 
 /** 查某时间范围内所有 Payed 充值订单（全站、不限渠道，dateType=1 按成功时间，翻页 + orderNo 去重） */
-function fetchPayedOrders(adminToken, startTime, endTime) {
+export function fetchPayedOrders(adminToken, startTime, endTime) {
     const api = '/api/RechargeOrder/GetRechargeOrderPageList';
     const byOrderNo = {};
     let pageNo = 1;
@@ -135,7 +135,7 @@ function fetchPayedOrders(adminToken, startTime, endTime) {
 }
 
 /** 查某时间范围内注册的玩家 userId（Users/GetPageList 按注册时间，翻页） */
-function fetchRegisteredUserIds(adminToken, startTime, endTime) {
+export function fetchRegisteredUserIds(adminToken, startTime, endTime) {
     const api = '/api/Users/GetPageList';
     const set = {};
     let pageNo = 1;
@@ -154,7 +154,7 @@ function fetchRegisteredUserIds(adminToken, startTime, endTime) {
 }
 
 /** userId → 首充时间(firstRechargeTime, 毫秒)；未充值返回 0 */
-function getFirstRechargeTime(adminToken, userId) {
+export function getFirstRechargeTime(adminToken, userId) {
     const res = sendRequest({ userId }, '/api/Users/GetUserDetail', TAG, false, adminToken, true);
     const d = (res && res.userDepositWithdrawInfo) ? res : (res && res.data ? res.data : null);
     if (!d || !d.userDepositWithdrawInfo) return 0;

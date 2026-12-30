@@ -1,0 +1,339 @@
+/**
+ * 首充分析扩展(STORY #2377)专用公共逻辑
+ * 被 day1Seed.js / dayNRecharge.js 复用
+ *
+ * 人群构成（用户明确要求）：
+ *   - 40个全新注册会员：模拟"注册日=首充日"场景
+ *   - 40个VIP0老会员（vipLevel=0，从会员列表里筛）：模拟"注册日≠首充日"场景
+ *     VIP0 不做 firstRechargeTime 事前剔除（用户明确要求"不剔除"）——这意味着
+ *     这40人里可能混入"早就充过值、只是金额不够VIP1门槛"的老复充用户，他们今天
+ *     这笔会被后台判定为复充而不是首充。脚本不假装这种情况不存在，而是在造数完
+ *     立刻用 GetUserDetail.firstRechargeTime 独立核验每个人，把"今天这笔真实是
+ *     首充还是复充"打成标记(judgedAs)写进状态文件，后续报表按这个标记如实展示。
+ *
+ * 不测渠道来源（用户明确要求"渠道来源的不用管，我们就商户为区分就行了"）：
+ *   所有查询一律不传 channelPackageId，复用 rechargeRetentionReport.js 里
+ *   fetchPayedOrders 的"全站不限渠道"查法，而不是 retentionService.js /
+ *   rechargeRetentionApi.js 那套强制要求 CHANNEL_PACKAGE_ID 的查法。
+ *
+ * 多天执行方式（用户已确认"分天手动触发"）：
+ *   跟项目现有 day1_seed.test.js / dayN_recharge.test.js 的用法一致——今天跑
+ *   day1Seed.js 造种子，明天/后天手动跑 dayNRecharge.js 做复充+验证，不是脚本
+ *   内部 sleep 等待多天。
+ */
+import { sleep } from 'k6';
+import { sendRequest } from '../../common/request.js';
+import { extractList, extractTotalPage } from '../../../../libs/common/index.js';
+import { loginOrResetFished } from '../../groupRechargeWithdrawReport/oldMemberFisher.js';
+import { getTzOffset, getTzOffsetMs, getDayRange, formatTs } from '../../../../libs/common/time.js';
+// 没有直接 `export {...} from '../rechargeRetentionReport.js'`：那个文件是一个
+// 独立可执行的k6测试脚本(有自己的 export const options + 顶层 buildDayList
+// 等求值逻辑)，被当模块import会把它整个文件的顶层代码也求值一遍——虽然看过
+// 那些顶层语句本身不发HTTP请求、不抛异常，但为了不让day1Seed.js/dayNRecharge.js
+// 这条新链路背上对一个"测试脚本"的隐式依赖(以后对方随手加一行顶层副作用代码
+// 就可能悄悄拖累这边)，这两个函数的实现在下面逐字复制一份，跟
+// rechargeRetentionReport.js 里已 export 的同名函数保持完全一致(复制时间:
+// 本次改造)，以后两边任一处口径调整都要同步改，不能只改一处。
+
+export const TAG = 'FirstRechargeAmtExt';
+export const STANDARD_PASSWORD = 'qwer1234';
+
+// ================= 日期/时区工具 =================
+// 直接复用全项目统一的 libs/common/time.js，不再像早期草稿那样自己重新实现
+// dayRangeByDate/addDays/todayStr —— 那套写法只是复刻 rechargeRetentionReport.js
+// 里的局部实现，time.js 是后来才抽出来的项目公共库，覆盖范围更全(含 formatTs
+// 格式化展示用的"YYYY-MM-DD HH:mm:ss"，报表打印两张人工核对表需要)，没有理由
+// 重复造轮子。getDayRange(0, tenantId) 就是"今天"；getDayRange(1, tenantId)
+// 是"昨天"，以此类推。
+export { getTzOffset, getTzOffsetMs, getDayRange, formatTs };
+
+// ================= 数据拉取（全站、不限渠道） =================
+
+/** 查某时间范围内所有 Payed 充值订单（全站、不限渠道，dateType=1 按成功时间，翻页 + orderNo 去重）
+ *  —— 逐字复刻 rechargeRetentionReport.js 的 fetchPayedOrders，保持口径一致 */
+export function fetchPayedOrders(adminToken, startTime, endTime) {
+    const api = '/api/RechargeOrder/GetRechargeOrderPageList';
+    const byOrderNo = {};
+    let pageNo = 1;
+    while (true) {
+        const payload = { rechargeState: 'Payed', startTime, endTime, pageNo, pageSize: 2000, dateType: 1, orderBy: 'Desc' };
+        const res = sendRequest(payload, api, TAG, false, adminToken, true);
+        const list = extractList(res);
+        for (const o of list) { if (o.orderNo) byOrderNo[o.orderNo] = o; }
+        const totalPage = extractTotalPage(res);
+        if (pageNo >= totalPage || list.length === 0) break;
+        pageNo++;
+        sleep(0.3);
+    }
+    return Object.values(byOrderNo);
+}
+
+/** 查某时间范围内注册的玩家（Users/GetPageList 按注册时间，翻页），保留完整对象(含registerTime/account)。
+ *  跟 rechargeRetentionReport.js 的 fetchRegisteredUserIds 查法一致(同一个payload)，
+ *  区别只是这里保留完整对象而不是只要userId集合——"当日注册未首充"表要打印注册时间，
+ *  只有userId集合不够用。 */
+export function fetchRegisteredUsersFull(adminToken, startTime, endTime, forceTenant = true) {
+    const api = '/api/Users/GetPageList';
+    const byId = {};
+    let pageNo = 1;
+    while (true) {
+        const payload = { registerBeginTime: startTime, registerEndTime: endTime, pageNo, pageSize: 2000, orderBy: 'Desc' };
+        const res = sendRequest(payload, api, TAG, false, adminToken, forceTenant);
+        const list = extractList(res);
+        for (const u of list) { if (u.userId != null) byId[Number(u.userId)] = u; }
+        const totalPage = extractTotalPage(res);
+        if (pageNo >= totalPage || list.length === 0) break;
+        pageNo++;
+        sleep(0.3);
+    }
+    return Object.values(byId);
+}
+
+/** userId → 首充时间(firstRechargeTime, 毫秒)；未充值返回 0
+ *  —— 逐字复刻 rechargeRetentionReport.js 的 getFirstRechargeTime，保持口径一致 */
+export function getFirstRechargeTime(adminToken, userId) {
+    const res = sendRequest({ userId }, '/api/Users/GetUserDetail', TAG, false, adminToken, true);
+    const d = (res && res.userDepositWithdrawInfo) ? res : (res && res.data ? res.data : null);
+    if (!d || !d.userDepositWithdrawInfo) return 0;
+    return Number(d.userDepositWithdrawInfo.firstRechargeTime) || 0;
+}
+
+/** 拉取后台首充分析留存报表（GetUserRptFirstRechargeRetentionPageList），返回 list[0] 或 null */
+export function fetchFirstRechargeReport(adminToken, dateStr, forceTenant = true) {
+    const api = '/api/RptDataAnalysis/GetUserRptFirstRechargeRetentionPageList';
+    const payload = { startTime: dateStr, endTime: dateStr, pageNo: 1, pageSize: 20, orderBy: 'Desc' };
+    const res = sendRequest(payload, api, TAG, false, adminToken, forceTenant);
+    const list = extractList(res);
+    return (list && list.length) ? list[0] : null;
+}
+
+// ================= VIP0 老会员筛选 =================
+//
+// 没有直接用 oldMemberFisher.js 的 fishOldMembers：它内部查 GetPageList 后只
+// 保留 {userId, account, packageId, packageName}，把 registerTime 丢了——而
+// 报表要求的字段里有"注册日期时间"，VIP0老会员的注册时间是真实历史时间(不是
+// 今天)，必须从 GetPageList 原始记录里拿，不能靠猜 GetUserDetail 是否带这个
+// 字段(翻遍项目里所有调用处——usersBaseRsp/accountSummaryRsp/accountFundsRsp/
+// activeTodayRsp/userDepositWithdrawInfo/registerSourceRsp 六个子对象——都没
+// 人取过注册时间，风险太高，不如自己查一遍GetPageList把完整记录保留下来)。
+// 筛选逻辑(userType:[0]+脱敏跳过+随机打乱+排除已知账号)照抄 fishOldMembers，
+// 只是多保留了 registerTime 字段；登录/改密码仍复用现成的 loginOrResetFished。
+
+function listOf(res) {
+    if (res && res.list && Array.isArray(res.list)) return res.list;
+    if (res && res.data && Array.isArray(res.data.list)) return res.data.list;
+    return [];
+}
+
+/**
+ * 筛选 count 个 VIP0 老会员并登录，保留 registerTime。
+ * @param {string} adminToken
+ * @param {Set<string>|string[]} excludeAccounts - 排除的账号(含本次新注册的40人，避免挑到自己人)
+ * @param {number} count
+ * @param {boolean} [forceTenant=true]
+ * @returns {Array<{userId, account, registerTime, vipLevel, userToken, passwordWasReset}>}
+ */
+export function fetchVip0OldMembers(adminToken, excludeAccounts, count, forceTenant = true) {
+    const excludeSet = excludeAccounts instanceof Set ? excludeAccounts : new Set(excludeAccounts);
+    const candidates = [];
+    const maxPages = 15;
+    for (let page = 1; page <= maxPages && candidates.length < count * 3; page++) {
+        const payload = { userType: [0], vipLevel: [0], pageNo: page, pageSize: 100, orderBy: 'Desc' };
+        const res = sendRequest(payload, '/api/Users/GetPageList', TAG, false, adminToken, forceTenant);
+        const list = listOf(res);
+        if (!list.length) break;
+        for (const u of list) {
+            if (!u.account || String(u.account).includes('*')) continue;
+            const account = String(u.account);
+            if (excludeSet.has(account)) continue;
+            candidates.push({ userId: u.userId, account, registerTime: Number(u.registerTime) || 0, vipLevel: u.vipLevel });
+        }
+        sleep(0.5);
+    }
+
+    for (let i = candidates.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [candidates[i], candidates[j]] = [candidates[j], candidates[i]];
+    }
+    const picked = candidates.slice(0, count);
+    console.log(`[${TAG}] VIP0老会员候选${candidates.length}个(已排除${excludeSet.size}个已知账号)，本次抽到${picked.length}/${count}个`);
+
+    const result = [];
+    for (const u of picked) {
+        const { token, passwordWasReset } = loginOrResetFished(adminToken, u.account, u.userId, forceTenant);
+        if (!token) {
+            console.error(`[${TAG}] VIP0老会员 userId=${u.userId}(${u.account}) 登录失败，跳过`);
+            continue;
+        }
+        result.push({ userId: u.userId, account: u.account, registerTime: u.registerTime, vipLevel: u.vipLevel, userToken: token, passwordWasReset });
+        sleep(0.5);
+    }
+    console.log(`[${TAG}] VIP0老会员筛选+登录完成: ${result.length}/${picked.length}（目标${count}）`);
+    return result;
+}
+
+// ================= 状态落盘约定（k6 沙箱无法写文件，真正落盘由 Node Runner 完成） =================
+
+/**
+ * k6 VU 运行时没有文件系统写入能力（沙箱限制，照抄项目里 seedAccounts.js /
+ * accountSeedRunner.js 已验证过的范式，不重新发明）：
+ *   - day1Seed.js 只管把每个账号的完整记录 JSON.stringify 后
+ *     `console.log('##ACCT##' + JSON.stringify(record))`。
+ *   - day1SeedRunner.js(Node) spawn k6 子进程，逐行用
+ *     libs/common/ndjsonStore.js 的 extractTaggedRecord(line,'ACCT') 提取，
+ *     收集后 saveStore 写入 state/accounts_<TENANT_ID>.ndjson（真正落盘）。
+ *   - dayNRecharge.js 要在 init 阶段(模块顶层，不能在 default() 函数体内)用
+ *     `open('./state/accounts_<TENANT_ID>.ndjson')` 读回这批账号，复充后同样
+ *     打印 ##ACCT## 更新行；dayNRechargeRunner.js(Node) 用 loadStore+
+ *     upsertRecord(浅合并，保留 dailyLog 历史) 再 saveStore 写回。
+ *
+ * 记录结构：
+ * {
+ *   userId, account, role: 'newReg'|'vip0Old', tenantId, seedDate,
+ *   registerTime,                      // 毫秒时间戳，GetPageList 返回
+ *   dailyLog: [
+ *     { date, action: 'firstCharge'|'recharge', amount, success,
+ *       judgedAs: 'firstCharge'|'repeatCharge'|'failed' }
+ *       // judgedAs 来自造数后 GetUserDetail.firstRechargeTime 的独立核验：
+ *       // 'firstCharge' = 这笔确实是后台认定的人生首充；
+ *       // 'repeatCharge' = 这个VIP0老会员其实早就充过值(只是没到VIP1门槛)，
+ *       //   今天这笔后台会判定成复充——用户已确认VIP0不做事前剔除，这个标记
+ *       //   就是用来如实记录这种情况，不是脚本的bug；
+ *       // 'failed' = 充值没有生效(firstRechargeTime仍为0)。
+ *   ]
+ * }
+ */
+export const STATE_TAG = 'ACCT';
+
+/** 打印一条状态记录（供 Node Runner 的 extractTaggedRecord(line,'ACCT') 提取） */
+export function emitAccountRecord(record) {
+    console.log(`##${STATE_TAG}##${JSON.stringify(record)}`);
+}
+
+// ================= 两张人工核对表 =================
+// 用户原话："这样我就可以手动下载excel表和打印出的表进行人工验证"——这两张表
+// 的作用是给人工核对用的清单，不是脚本自己断言PASS/FAIL，所以只负责查全站数据+
+// 打印，不做任何"跟后台报表接口比对"的自动断言。
+
+/** 订单按 userId 计数 → { userId: count }（逐字复刻 rechargeRetentionReport.js 的 countByUser） */
+export function countByUser(orders) {
+    const map = {};
+    for (const o of orders) {
+        const uid = Number(o.userId);
+        map[uid] = (map[uid] || 0) + 1;
+    }
+    return map;
+}
+
+/**
+ * 表①"当日注册未首充"：某天范围内注册、但 firstRechargeTime 仍为0的人（全站扫描，
+ * 不限于本次造的80人——用户原话"你可以自己再后台的会员列表里面找到今天注册的人"）。
+ * @returns {Array<{userId, registerTime}>}
+ */
+export function computeDayRegisterNoFirst(adminToken, dRange, forceTenant = true) {
+    const regUsers = fetchRegisteredUsersFull(adminToken, dRange.startTime, dRange.endTime, forceTenant);
+    console.log(`[${TAG}] 当日注册玩家 ${regUsers.length} 人，逐个核验首充状态...`);
+    const result = [];
+    for (let i = 0; i < regUsers.length; i++) {
+        const u = regUsers[i];
+        const frt = getFirstRechargeTime(adminToken, u.userId);
+        if (frt === 0) result.push({ userId: u.userId, registerTime: Number(u.registerTime) || 0 });
+        if ((i + 1) % 20 === 0) console.log(`[${TAG}]   ...已核验 ${i + 1}/${regUsers.length}`);
+        sleep(0.2);
+    }
+    return result;
+}
+
+/** userId → registerTime(毫秒)；查不到返回0。GetPageList 支持按 userId 精确查单条
+ *  (payload只传{userId,pageNo:1,pageSize:1})——项目里 multiChannelAudienceBuilder.js/
+ *  MegaJackpot/megaJackpotVerify.js 等多处已验证过的写法，不是本次新发现。 */
+export function getUserRegisterTime(adminToken, userId, forceTenant = true) {
+    const res = sendRequest({ userId, pageNo: 1, pageSize: 1, orderBy: 'Desc' }, '/api/Users/GetPageList', TAG, false, adminToken, forceTenant);
+    const list = listOf(res);
+    return (list && list.length) ? (Number(list[0].registerTime) || 0) : 0;
+}
+
+/**
+ * 表②"当日无复充"：某天范围内首充、但当天没有发生第2笔充值的人（全站扫描）。
+ * 口径＝ rechargeRetentionReport.js 的"当日无复充"（dNoRepayIds），用户已通过
+ * AskUserQuestion 确认选用这个口径，不是"历史首充、今天没复充"的广义口径。
+ * @returns {Array<{userId, firstRechargeTime, firstRechargeAmount, registerTime}>}
+ */
+export function computeDayNoRepay(adminToken, dRange, forceTenant = true) {
+    const dOrders = fetchPayedOrders(adminToken, dRange.startTime, dRange.endTime);
+    const dCount = countByUser(dOrders);
+    const dPayers = Object.keys(dCount).map(Number);
+    console.log(`[${TAG}] 当日充值玩家 ${dPayers.length} 人（订单 ${dOrders.length} 笔），逐个核验首充时间...`);
+
+    const firstRt = {};
+    for (let i = 0; i < dPayers.length; i++) {
+        firstRt[dPayers[i]] = getFirstRechargeTime(adminToken, dPayers[i]);
+        if ((i + 1) % 20 === 0) console.log(`[${TAG}]   ...已核验 ${i + 1}/${dPayers.length}`);
+        sleep(0.2);
+    }
+
+    const isFirstInD = (uid) => {
+        const t = firstRt[uid] || 0;
+        return t >= dRange.startTime && t <= dRange.endTime;
+    };
+    const firstPayers = dPayers.filter(uid => isFirstInD(uid));
+    const sameDayRepaySet = new Set(firstPayers.filter(uid => (dCount[uid] || 0) >= 2));
+    const noRepayIds = firstPayers.filter(uid => !sameDayRepaySet.has(uid));
+
+    // 首充金额：取该用户当天最早一笔(按成功时间)Payed订单的amount——noRepay分支下
+    // 当天最多只有1笔，这就是首充那一笔；万一有边界情况(同一毫秒并发等)也只是取
+    // 最早那笔做近似，不影响"这人确实首充了"这个事实。
+    const firstOrderByUser = {};
+    for (const o of dOrders) {
+        const uid = Number(o.userId);
+        const t = Number(o.rechargeSuccessTime) || Number(o.createTime) || 0;
+        const existing = firstOrderByUser[uid];
+        const existingT = existing ? (Number(existing.rechargeSuccessTime) || Number(existing.createTime) || 0) : Infinity;
+        if (!existing || t < existingT) firstOrderByUser[uid] = o;
+    }
+
+    console.log(`[${TAG}] 当日无复充候选 ${noRepayIds.length} 人，逐个补查注册时间...`);
+    const result = [];
+    for (let i = 0; i < noRepayIds.length; i++) {
+        const uid = noRepayIds[i];
+        const registerTime = getUserRegisterTime(adminToken, uid, forceTenant);
+        result.push({
+            userId: uid,
+            firstRechargeTime: firstRt[uid],
+            firstRechargeAmount: firstOrderByUser[uid] ? Number(firstOrderByUser[uid].amount) || 0 : null,
+            registerTime
+        });
+        sleep(0.2);
+    }
+    return result;
+}
+
+/** 把"当日注册未首充"明细打印成人工核对用的文本表格(含总计行) */
+export function printRegisterNoFirstTable(rows, tzOffsetMs) {
+    const lines = [];
+    lines.push('');
+    lines.push('【报表①】当日注册未首充 —— 会员ID | 注册日期时间');
+    lines.push('─'.repeat(60));
+    for (const r of rows) {
+        lines.push(`${String(r.userId).padEnd(14)}| ${formatTs(r.registerTime, tzOffsetMs)}`);
+    }
+    lines.push('─'.repeat(60));
+    lines.push(`总计: ${rows.length} 人`);
+    lines.push('');
+    console.log(lines.join('\n'));
+}
+
+/** 把"当日无复充"明细打印成人工核对用的文本表格(含总计行) */
+export function printNoRepayTable(rows, tzOffsetMs) {
+    const lines = [];
+    lines.push('');
+    lines.push('【报表②】当日无复充 —— 会员ID | 首充日期 | 首充金额 | 注册日期时间');
+    lines.push('─'.repeat(90));
+    for (const r of rows) {
+        lines.push(`${String(r.userId).padEnd(14)}| ${formatTs(r.firstRechargeTime, tzOffsetMs).padEnd(22)}| ${String(r.firstRechargeAmount).padEnd(10)}| ${formatTs(r.registerTime, tzOffsetMs)}`);
+    }
+    lines.push('─'.repeat(90));
+    lines.push(`总计: ${rows.length} 人`);
+    lines.push('');
+    console.log(lines.join('\n'));
+}

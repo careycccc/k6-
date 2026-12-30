@@ -81,6 +81,9 @@ k6/tests/api/arupi/state/
 k6/tests/api/groupRechargeWithdrawReport/state/
 k6/tests/api/activity/signin/freeWeeklySuite/state/
 
+# 首充分析扩展(STORY #2377) Day1造数/DayN复充的本地状态(含真实手机号，不提交)
+k6/tests/api/retention/firstRechargeAmountExtension/state/
+
 # 压测脚本的真实账号池(k6 SharedArray 从这里读账号/密码)，只提交 accounts.sample.csv
 # 这个假数据占位文件，真实数据用 -e ACCOUNTS_CSV=真实文件路径 指向，不要直接覆盖
 # accounts.sample.csv 本身——锚定具体文件名，不要再犯裸写目录名误伤整个目录的错误
