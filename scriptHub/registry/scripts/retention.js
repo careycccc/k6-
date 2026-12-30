@@ -111,4 +111,50 @@ module.exports = [
             { key: 'tenant', label: '租户ID', type: 'select', default: '3004', options: TENANT_OPTS },
         ],
     },
+
+    // ------------------- 首充分析扩展(STORY #2377) -------------------
+    // 独立子目录(firstRechargeAmountExtension/)，跟上面那套老的留存统计脚本
+    // 不是同一批，id/scriptPath都用自己的命名避免跟上面冲突。
+    {
+        id: 'retention.firstRechargeAmtExtDay1Seed',
+        menu: ['report', 'retention'],
+        kind: 'seed',
+        title: '首充分析扩展-①Day1造数(新注册+VIP0老会员)',
+        description: '新注册会员(注册日=首充日)+VIP0老会员(注册日≠首充日)混合充值造数，为"首充分析扩展"新增的充值金额/金额留存率字段提供反例数据。',
+        scriptPath: `${DIR}/firstRechargeAmountExtension/day1Seed.js`,
+        params: [
+            { key: 'TENANT_ID', label: '租户ID', type: 'select', required: true, default: '3004', options: TENANT_OPTS },
+            { key: 'NEW_REG_COUNT', label: '全新注册会员数量', type: 'text', default: '40' },
+            { key: 'VIP0_COUNT', label: 'VIP0老会员数量', type: 'text', default: '40' },
+            { key: 'PACKAGE_TYPE', label: '埋点包类型(留空=用租户专属配置)', type: 'text' },
+            { key: 'INVITE_CODE', label: '邀请码(留空=用配置文件默认值)', type: 'text' },
+            { key: 'COUNTRY_CODE', label: '手机号区号', type: 'text', default: '91' },
+        ],
+    },
+    {
+        id: 'retention.firstRechargeAmtExtDayNRecharge',
+        menu: ['report', 'retention'],
+        kind: 'seed',
+        title: '首充分析扩展-②DayN复充(级联概率)',
+        description: '对Day1造数落盘的账号按参与率执行复充(级联：参与率充第1笔→50%再充第2笔→20%再充第3笔)，须先跑①Day1造数。',
+        scriptPath: `${DIR}/firstRechargeAmountExtension/dayNRecharge.js`,
+        params: [
+            { key: 'TENANT_ID', label: '租户ID', type: 'select', required: true, default: '3004', options: TENANT_OPTS },
+            { key: 'DAYS_AGO', label: 'Day1(首充那天)距今天数', type: 'text', default: '1' },
+            { key: 'PARTICIPATION_RATE', label: '参与复充概率', type: 'text', default: '0.8' },
+        ],
+    },
+    {
+        id: 'retention.firstRechargeAmtExtDailyReportVerify',
+        menu: ['report', 'retention'],
+        kind: 'verify',
+        title: '首充分析扩展-③日报表验证(多日期范围)',
+        description: '独立验证脚本，不依赖①②的造数流程：只传商户号+日期范围即可对任意历史日期反复核验。按天打印留存报表原始JSON+「当日注册未首充」「当日无复充」两张人工核对表+独立核验对比表(用全站订单+逐用户首充时间重新计算，核对报表的当日首充/复充人数、金额、留存率是否算对)。',
+        scriptPath: `${DIR}/firstRechargeAmountExtension/dailyReportVerify.js`,
+        params: [
+            { key: 'TENANT_ID', label: '租户ID', type: 'select', required: true, default: '3004', options: TENANT_OPTS },
+            { key: 'START_DATE', label: '范围起始日期(留空=今天)', type: 'date' },
+            { key: 'END_DATE', label: '范围结束日期(留空=今天)', type: 'date' },
+        ],
+    },
 ];
