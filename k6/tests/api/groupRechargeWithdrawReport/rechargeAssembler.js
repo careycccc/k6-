@@ -68,35 +68,40 @@ function rechargeClassicOnce(userToken, adminToken, userId, category, amount, op
         console.warn(`[RechargeAssembler] ${rechargeType}充值msgCode=${response.msgCode}(临时性错误)，${waitSec}s后重试(${attempt}/3)`);
         sleep(waitSec);
     }
-    if (!response) return { success: false, reason: '充值请求无响应' };
-    if (response.msgCode === 10049) return { success: false, reason: 'GOODS_MODE', msgCode: 10049 };
-
-    const isApiSuccess = (response.code === 0 || response.msg === 'Sorry, The system is busy, please try again later! code: 10003');
-    if (!isApiSuccess) return { success: false, reason: `code=${response.code} msgCode=${response.msgCode} msg=${response.msg}` };
-
     const rechargeRequestTime = Date.now();
-    const orderNo = response.data && response.data.orderNo;
-    const orderCreateTime = response.data && response.data.createTime;
-    if (!orderNo || !orderCreateTime) return { success: false, reason: '响应缺少orderNo/createTime' };
+    if (response && response.msgCode === 10049) return { success: false, reason: 'GOODS_MODE', msgCode: 10049 };
 
-    if (rechargeType === 'LocalUSDT') {
-        sleep(1);
-        const cert = submitCertificate(userToken, orderNo, orderCreateTime, generateUsdtTransactionId(), 1);
-        if (!cert || (cert.code !== 0 && cert.msgCode !== 0)) return { success: false, reason: 'USDT凭证提交失败' };
-    } else if (rechargeType === 'LocalEWallet') {
-        sleep(1);
-        const cert = submitCertificate(userToken, orderNo, orderCreateTime, '', 2);
-        if (!cert || (cert.code !== 0 && cert.msgCode !== 0)) return { success: false, reason: 'EWallet凭证提交失败' };
-    } else if (rechargeType === 'LocalBankCard' || rechargeType === 'LocalBankQR') {
-        // LocalBankQR 没有被任何现成代码(包括rechargeService.js的frontendRecharge)
-        // 处理过，2026-10-26从用户抓包的真实订单customerInfoDto.transactionId格式
-        // (纯数字/数字字母混合)判断和LocalBankCard一样，复用同款凭证提交方式——
-        // 这是防御性兜底，还没有实测验证经典模式真的会选中这个类型。
-        sleep(1);
-        let txId = '';
-        for (let i = 0; i < 12; i++) txId += Math.floor(Math.random() * 10);
-        const cert = submitCertificate(userToken, orderNo, orderCreateTime, txId, 1);
-        if (!cert || (cert.code !== 0 && cert.msgCode !== 0)) return { success: false, reason: `${rechargeType}凭证提交失败` };
+    // 测试环境约定：前台返回的错误信息(甚至完全无响应)都不可信，真正判断"是否
+    // 发起成功"的唯一依据是后台是否真的创建了订单——isApiSuccess只决定"要不要
+    // 先提交凭证"，不再决定要不要去pollAndAudit核实后台订单。
+    const isApiSuccess = !!response && (response.code === 0 || response.msg === 'Sorry, The system is busy, please try again later! code: 10003');
+    if (!isApiSuccess) {
+        console.warn(`[RechargeAssembler] ${rechargeType}前台返回异常(${response ? `code=${response.code} msgCode=${response.msgCode} msg=${response.msg}` : '无响应'})，不代表未发起，继续核实后台订单`);
+    }
+
+    const orderNo = response && response.data && response.data.orderNo;
+    const orderCreateTime = response && response.data && response.data.createTime;
+
+    if (isApiSuccess && orderNo && orderCreateTime) {
+        if (rechargeType === 'LocalUSDT') {
+            sleep(1);
+            const cert = submitCertificate(userToken, orderNo, orderCreateTime, generateUsdtTransactionId(), 1);
+            if (!cert || (cert.code !== 0 && cert.msgCode !== 0)) console.warn(`[RechargeAssembler] ${rechargeType}凭证提交失败，继续靠后台核实订单`);
+        } else if (rechargeType === 'LocalEWallet') {
+            sleep(1);
+            const cert = submitCertificate(userToken, orderNo, orderCreateTime, '', 2);
+            if (!cert || (cert.code !== 0 && cert.msgCode !== 0)) console.warn(`[RechargeAssembler] ${rechargeType}凭证提交失败，继续靠后台核实订单`);
+        } else if (rechargeType === 'LocalBankCard' || rechargeType === 'LocalBankQR') {
+            // LocalBankQR 没有被任何现成代码(包括rechargeService.js的frontendRecharge)
+            // 处理过，2026-10-26从用户抓包的真实订单customerInfoDto.transactionId格式
+            // (纯数字/数字字母混合)判断和LocalBankCard一样，复用同款凭证提交方式——
+            // 这是防御性兜底，还没有实测验证经典模式真的会选中这个类型。
+            sleep(1);
+            let txId = '';
+            for (let i = 0; i < 12; i++) txId += Math.floor(Math.random() * 10);
+            const cert = submitCertificate(userToken, orderNo, orderCreateTime, txId, 1);
+            if (!cert || (cert.code !== 0 && cert.msgCode !== 0)) console.warn(`[RechargeAssembler] ${rechargeType}凭证提交失败，继续靠后台核实订单`);
+        }
     }
 
     return pollAndAudit(adminToken, userId, rechargeType, amount, rechargeRequestTime, orderNo, opts);
@@ -120,6 +125,8 @@ function pollAndAudit(adminToken, userId, rechargeType, amount, rechargeRequestT
     const audit = !opts || opts.audit !== false;
     const forceTenant = !!(opts && opts.forceTenant);
     const isLocal = isLocalRechargeType(rechargeType);
+    let auditedAmount = 0;
+    let lastMatched = null;
     for (let retry = 0; retry < 5; retry++) {
         if (retry > 0) console.log(`[RechargeAssembler] 第${retry}次重试后台审核...`);
         sleep(3);
@@ -127,17 +134,40 @@ function pollAndAudit(adminToken, userId, rechargeType, amount, rechargeRequestT
             ? (getLocalRechargeOrderPageList(adminToken, userId, rechargeRequestTime - 60000, Date.now() + 60000, forceTenant) || [])
             : (getRechargeOrderPageList(adminToken, userId, 'ThirdRecharge', forceTenant) || []);
         orders.sort((a, b) => b.createTime - a.createTime);
-        const target = orders.find(o => (expectOrderNo ? o.orderNo === expectOrderNo : o.amount === amount) && o.createTime >= (rechargeRequestTime - 120000));
-        if (target) {
-            if (target.rechargeState === 'Payed') return { success: true, orderNo: target.orderNo, rechargeType, amount, createTime: target.createTime };
-            if (!audit) {
+        const candidates = orders.filter(o => (expectOrderNo ? o.orderNo === expectOrderNo : o.amount === amount) && o.createTime >= (rechargeRequestTime - 120000));
+
+        if (!audit) {
+            // 故意不审核(多天衰减系列专用)：查到一笔匹配订单就返回，不调用审核
+            // 接口、不等待状态变化——这个分支本来就不涉及"要不要凑够金额"。
+            const target = candidates[0];
+            if (target) {
                 console.log(`[RechargeAssembler] 订单${target.orderNo}已发起(状态=${target.rechargeState})，故意不审核，留给明天补单`);
                 return { success: true, pending: true, orderNo: target.orderNo, rechargeType, amount, createTime: target.createTime };
             }
+            continue;
+        }
+
+        // 测试环境一次发起可能被后台生成不止一笔候选订单：遍历本次时间窗口内
+        // 全部匹配订单逐笔确认补单，按目标amount累计凑够就停，不要只处理
+        // 第一笔就退出(否则剩下的会一直挂Wait/Cancel，留成脏订单)。
+        for (const order of candidates) {
+            if (auditedAmount >= amount) break;
+            if (order.rechargeState === 'Payed') {
+                auditedAmount += Number(order.amount) || 0;
+                lastMatched = order;
+                continue;
+            }
             const ok = isLocal
-                ? manualAuditLocalRechargeOrder(adminToken, target.orderNo, userId, target.createTime, amount, 'auto-audit', forceTenant)
-                : manualAuditRechargeOrder(adminToken, target.orderNo, userId, target.createTime, amount, 'auto-audit', forceTenant);
-            if (ok) return { success: true, orderNo: target.orderNo, rechargeType, amount, createTime: target.createTime };
+                ? manualAuditLocalRechargeOrder(adminToken, order.orderNo, userId, order.createTime, order.amount, 'auto-audit', forceTenant)
+                : manualAuditRechargeOrder(adminToken, order.orderNo, userId, order.createTime, order.amount, 'auto-audit', forceTenant);
+            if (ok) {
+                auditedAmount += Number(order.amount) || 0;
+                lastMatched = order;
+                console.log(`[RechargeAssembler] ✅ 确认补单 ${order.orderNo}(${order.amount})，累计 ${auditedAmount}/${amount}`);
+            }
+        }
+        if (auditedAmount >= amount && lastMatched) {
+            return { success: true, orderNo: lastMatched.orderNo, rechargeType, amount, createTime: lastMatched.createTime };
         }
     }
     return { success: false, reason: '后台审核失败或订单未匹配到' };
@@ -174,11 +204,15 @@ function rechargeGoodsOnce(userToken, adminToken, userId, targetAmount, typeFilt
             console.warn(`[RechargeAssembler] 商品${amount}(${cat.rechargeType})msgCode=13频率限制，${waitSec}s后重试(${attempt}/3)`);
             sleep(waitSec);
         }
-        if (!depositResp || (depositResp.code !== 0 && depositResp.msgCode !== 0)) {
-            console.warn(`[RechargeAssembler] 商品${amount}(${cat.rechargeType})发起请求本身就失败: ${JSON.stringify(depositResp)}，换下一个商品(不浪费时间轮询)`);
-            continue;
+        // 测试环境约定：前台返回的错误信息(甚至完全无响应)都不可信，不再因
+        // 发起请求报错就continue跳过——继续去pollAndAudit核实这个商品/渠道
+        // 这次是否其实已经在后台创建了订单。
+        const isApiSuccess = !!depositResp && (depositResp.code === 0 || depositResp.msgCode === 0);
+        if (!isApiSuccess) {
+            console.warn(`[RechargeAssembler] 商品${amount}(${cat.rechargeType})发起请求异常: ${JSON.stringify(depositResp)}，不代表未发起，继续核实后台订单`);
+        } else {
+            console.log(`[RechargeAssembler] 商品充值 amt=${amount} goodsId=${goods.id} catId=${cat.id}(${cat.rechargeType})`);
         }
-        console.log(`[RechargeAssembler] 商品充值 amt=${amount} goodsId=${goods.id} catId=${cat.id}(${cat.rechargeType})`);
 
         const result = pollAndAudit(adminToken, userId, cat.rechargeType, amount, rechargeRequestTime, null, opts);
         if (result.success) return result;

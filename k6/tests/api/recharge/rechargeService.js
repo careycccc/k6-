@@ -110,32 +110,38 @@ export function frontendRecharge(userToken, adminToken, userId, targetAmount, fo
             const code = response.code;
             const msgCode = response.msgCode;
             const msg = response.msg || "";
+            // 测试环境约定：前台返回的错误信息不可信（用户原话"不管前台的充值的结果是
+            // 报的什么错误，都应该先忽略，先去对应的商户后台查询充值订单是否有这个
+            // 发起充值的订单，只要发起了订单就代表成功"）——isApiSuccess 只影响"要不要
+            // 先提交凭证"，不再决定要不要去后台核实，报错也照样往下走。
             const isApiSuccess = (code === 0 || msg === "Sorry, The system is busy, please try again later! code: 10003");
-
             if (!isApiSuccess) {
-                console.warn(`[FrontRecharge] LocalUSDT 充值返回错误 (code: ${code}, msgCode: ${msgCode}, msg: ${msg})，尝试下一个`);
-                continue;
+                console.warn(`[FrontRecharge] LocalUSDT 前台返回异常 (code: ${code}, msgCode: ${msgCode}, msg: ${msg})，不代表未发起，继续核实后台订单`);
             }
 
             const rechargeRequestTime = Date.now();
             const orderNo = response.data?.orderNo;
             const orderCreateTime = response.data?.createTime;
-            console.log(`[FrontRecharge] LocalUSDT 订单号: ${orderNo}`);
+            console.log(`[FrontRecharge] LocalUSDT 订单号: ${orderNo || '(前台未返回，待后台核实)'}`);
 
-            if (orderNo && orderCreateTime) {
+            if (isApiSuccess && orderNo && orderCreateTime) {
                 sleep(1);
                 const txId = generateUsdtTransactionId();
                 const certResult = submitCertificate(userToken, orderNo, orderCreateTime, txId, 1);
                 if (certResult && (certResult.code === 0 || certResult.msgCode === 0)) {
                     console.log(`[FrontRecharge] ✅ LocalUSDT 凭证提交成功`);
                 } else {
-                    console.warn(`[FrontRecharge] ⚠️ LocalUSDT 凭证提交失败: ${JSON.stringify(certResult)}`);
-                    continue;
+                    console.warn(`[FrontRecharge] ⚠️ LocalUSDT 凭证提交失败: ${JSON.stringify(certResult)}，继续靠后台核实订单`);
                 }
             }
 
-            // 后台审核（本地订单）
+            // 后台审核（本地订单）——不强依赖 orderNo，按金额+时间窗口兜底匹配，
+            // 前台没返回订单号（报错场景）也照样能核实到后台是否真的创建了订单。
+            // 测试环境一次发起可能被后台生成不止一笔候选订单：遍历本次时间窗口内全部
+            // 匹配的未到账订单逐笔确认补单，累计金额凑够这次要充的 amount 就停，不要
+            // 只处理第一笔就退出（否则剩下的会一直挂 Wait，留成脏订单）。
             let auditSuccess = false;
+            let auditedAmount = 0;
             for (let retry = 0; retry < 5; retry++) {
                 if (retry > 0) console.log(`[FrontRecharge] LocalUSDT 第${retry}次重试后台审核...`);
                 sleep(3);
@@ -145,9 +151,16 @@ export function frontendRecharge(userToken, adminToken, userId, targetAmount, fo
                 if (orders && orders.length > 0) {
                     orders.sort((a, b) => b.createTime - a.createTime);
                     for (let order of orders) {
-                        if (order.orderNo === orderNo && (order.rechargeState === 'Wait' || order.rechargeState === 'PendingReview')) {
+                        if (auditedAmount >= amount) break;
+                        const matched = (orderNo && order.orderNo === orderNo) ||
+                            (order.amount === amount && order.createTime >= (rechargeRequestTime - 120000));
+                        if (matched && (order.rechargeState === 'Wait' || order.rechargeState === 'PendingReview')) {
                             const auditRes = manualAuditLocalRechargeOrder(adminToken, order.orderNo, userId, order.createTime, order.amount, 'auto-audit', forceTenant);
-                            if (auditRes) { auditSuccess = true; break; }
+                            if (auditRes) {
+                                auditSuccess = true;
+                                auditedAmount += Number(order.amount) || 0;
+                                console.log(`[FrontRecharge] LocalUSDT ✅ 确认补单 ${order.orderNo}(${order.amount})，累计 ${auditedAmount}/${amount}`);
+                            }
                         }
                     }
                 }
@@ -220,162 +233,161 @@ export function frontendRecharge(userToken, adminToken, userId, targetAmount, fo
         console.log(`[FrontRecharge]   - msg: ${msg}`);
         //console.log(`[FrontRecharge]   - 完整响应: ${JSON.stringify(response)}`);
 
-        // 充值成功的条件
+        // 测试环境约定：前台返回的错误信息不可信，只认后台是否真的创建了充值订单
+        // （用户原话"不管前台的充值的结果是报的什么错误，都应该先忽略，先去对应的
+        // 商户后台查询充值订单是否有这个发起充值的订单，只要发起了订单就代表成功"）。
+        // isApiSuccess 只决定"要不要先提交凭证"，不再决定要不要去后台核实。
         const isApiSuccess = (code === 0 || msg === "Sorry, The system is busy, please try again later! code: 10003");
 
-        console.log(`[FrontRecharge]   - 是否判定为成功: ${isApiSuccess}`);
+        console.log(`[FrontRecharge]   - 前台是否判定为成功: ${isApiSuccess}${isApiSuccess ? '' : '（不代表未发起，继续核实后台订单）'}`);
 
-        if (isApiSuccess) {
-            console.log(`[FrontRecharge] ✅ 充值受理成功! 通道: ${name}, 金额: ${amount}`);
+        // 记录充值请求的时间戳作为基准
+        const rechargeRequestTime = Date.now();
+        console.log(`[FrontRecharge] 充值请求时间: ${new Date(rechargeRequestTime).toISOString()}`);
 
-            // 记录充值请求的时间戳作为基准
-            const rechargeRequestTime = Date.now();
-            console.log(`[FrontRecharge] 充值请求时间: ${new Date(rechargeRequestTime).toISOString()}`);
+        // 从响应中提取订单信息（前台报错时可能拿不到，不影响后续按金额+时间窗口核实）
+        const orderNo = response.data?.orderNo;
+        const orderCreateTime = response.data?.createTime;
 
-            // 从响应中提取订单信息
-            const orderNo = response.data?.orderNo;
-            const orderCreateTime = response.data?.createTime;
+        console.log(`[FrontRecharge] 订单号: ${orderNo || '(前台未返回，待后台核实)'}, 订单创建时间: ${orderCreateTime || '-'}`);
 
-            console.log(`[FrontRecharge] 订单号: ${orderNo}, 订单创建时间: ${orderCreateTime}`);
+        // LocalEWallet / LocalBankCard 需要先提交凭证——只有前台判定成功且拿到订单号
+        // 才提交；凭证提交失败也不再 continue，只是打警告，照样走后台核实订单。
+        if (isApiSuccess && rechargeType === 'LocalEWallet' && orderNo && orderCreateTime) {
+            console.log(`[FrontRecharge] LocalEWallet 充值，先提交凭证...`);
+            sleep(1);
 
-            // LocalEWallet / LocalBankCard 需要先提交凭证
-            if (rechargeType === 'LocalEWallet' && orderNo && orderCreateTime) {
-                console.log(`[FrontRecharge] LocalEWallet 充值，先提交凭证...`);
-                sleep(1);
+            const certResult = submitCertificate(userToken, orderNo, orderCreateTime, "", 2);
+            if (certResult && (certResult.code === 0 || certResult.msgCode === 0)) {
+                console.log(`[FrontRecharge] ✅ 凭证提交成功`);
+            } else {
+                console.warn(`[FrontRecharge] ⚠️ 凭证提交失败: ${JSON.stringify(certResult)}，继续靠后台核实订单`);
+            }
+        }
 
-                const certResult = submitCertificate(userToken, orderNo, orderCreateTime, "", 2);
-                if (certResult && (certResult.code === 0 || certResult.msgCode === 0)) {
-                    console.log(`[FrontRecharge] ✅ 凭证提交成功`);
-                } else {
-                    console.warn(`[FrontRecharge] ⚠️ 凭证提交失败: ${JSON.stringify(certResult)}`);
-                    continue;
-                }
+        if (isApiSuccess && rechargeType === 'LocalBankCard' && orderNo && orderCreateTime) {
+            console.log(`[FrontRecharge] LocalBankCard 充值，提交凭证...`);
+            sleep(1);
+
+            let txId = '';
+            for (let i = 0; i < 12; i++) txId += Math.floor(Math.random() * 10);
+            const certResult = submitCertificate(userToken, orderNo, orderCreateTime, txId, 1);
+            if (certResult && (certResult.code === 0 || certResult.msgCode === 0)) {
+                console.log(`[FrontRecharge] ✅ LocalBankCard 凭证提交成功`);
+            } else {
+                console.warn(`[FrontRecharge] ⚠️ LocalBankCard 凭证提交失败: ${JSON.stringify(certResult)}，继续靠后台核实订单`);
+            }
+        }
+
+        // 后台审核轮询（增加重试次数和等待时间）——不管前台 isApiSuccess 真假都执行：
+        // 测试环境只认后台是否真的发起了订单，前台报错不代表订单没创建。
+        // 测试环境一次发起可能被后台生成不止一笔候选订单：遍历本次时间窗口内全部
+        // 匹配的未到账订单逐笔确认补单，按这次要充的 amount 累计金额、凑够就停，
+        // 不要只处理第一笔就退出（否则剩下的会一直挂 Wait，留成脏订单）。
+        let auditSuccess = false;
+        let auditedAmount = 0;
+
+        for (let retry = 0; retry < 5; retry++) {
+            if (retry > 0) {
+                console.log(`[FrontRecharge] 第${retry}次重试后台审核...`);
             }
 
-            if (rechargeType === 'LocalBankCard' && orderNo && orderCreateTime) {
-                console.log(`[FrontRecharge] LocalBankCard 充值，提交凭证...`);
-                sleep(1);
+            sleep(3);
 
-                let txId = '';
-                for (let i = 0; i < 12; i++) txId += Math.floor(Math.random() * 10);
-                const certResult = submitCertificate(userToken, orderNo, orderCreateTime, txId, 1);
-                if (certResult && (certResult.code === 0 || certResult.msgCode === 0)) {
-                    console.log(`[FrontRecharge] ✅ LocalBankCard 凭证提交成功`);
-                } else {
-                    console.warn(`[FrontRecharge] ⚠️ LocalBankCard 凭证提交失败: ${JSON.stringify(certResult)}`);
-                    continue;
-                }
-            }
+            console.log(`[FrontRecharge] DEBUG: rechargeType = "${rechargeType}", 类型: ${typeof rechargeType}`);
 
-            // 后台审核轮询（增加重试次数和等待时间）
-            let auditSuccess = false;
+            if (rechargeType === 'LocalEWallet' || rechargeType === 'LocalBankCard') {
+                // 查询本地订单（使用固定的时间基准）
+                const queryTime = Date.now();
+                const startTime = rechargeRequestTime - (1 * 60 * 1000);  // 充值请求前1分钟
+                const endTime = queryTime + (1 * 60 * 1000);              // 当前查询时间后1分钟
 
-            for (let retry = 0; retry < 5; retry++) {
-                if (retry > 0) {
-                    console.log(`[FrontRecharge] 第${retry}次重试后台审核...`);
-                }
+                console.log(`[FrontRecharge] 查询订单时间范围: ${new Date(startTime).toISOString()} ~ ${new Date(endTime).toISOString()}`);
 
-                sleep(3);
+                const orders = getLocalRechargeOrderPageList(adminToken, userId, startTime, endTime, forceTenant);
+                let matchedCount = 0;
 
-                console.log(`[FrontRecharge] DEBUG: rechargeType = "${rechargeType}", 类型: ${typeof rechargeType}`);
+                if (orders && orders.length > 0) {
+                    console.log(`[FrontRecharge] 查询到 ${orders.length} 个本地订单`);
 
-                if (rechargeType === 'LocalEWallet' || rechargeType === 'LocalBankCard') {
-                    // 查询本地订单（使用固定的时间基准）
-                    const queryTime = Date.now();
-                    const startTime = rechargeRequestTime - (1 * 60 * 1000);  // 充值请求前1分钟
-                    const endTime = queryTime + (1 * 60 * 1000);              // 当前查询时间后1分钟
+                    // 按创建时间倒序排序，优先匹配最新订单
+                    orders.sort((a, b) => b.createTime - a.createTime);
 
-                    console.log(`[FrontRecharge] 查询订单时间范围: ${new Date(startTime).toISOString()} ~ ${new Date(endTime).toISOString()}`);
+                    for (let order of orders) {
+                        if (auditedAmount >= amount) break; // 已凑够这次要充的金额，不再多同意
 
-                    const orders = getLocalRechargeOrderPageList(adminToken, userId, startTime, endTime, forceTenant);
-                    let targetOrder = null;
+                        console.log(`[FrontRecharge]   订单: ${order.orderNo}, 金额: ${order.amount}, 状态: ${order.rechargeState}, 创建时间: ${new Date(order.createTime).toISOString()}`);
 
-                    if (orders && orders.length > 0) {
-                        console.log(`[FrontRecharge] 查询到 ${orders.length} 个本地订单`);
-
-                        // 按创建时间倒序排序，优先匹配最新订单
-                        orders.sort((a, b) => b.createTime - a.createTime);
-
-                        for (let order of orders) {
-                            console.log(`[FrontRecharge]   订单: ${order.orderNo}, 金额: ${order.amount}, 状态: ${order.rechargeState}, 创建时间: ${new Date(order.createTime).toISOString()}`);
-
-                            // 匹配条件：金额相同 + 订单创建时间在充值请求前最多120秒内 + 状态为 Wait 或 PendingReview
-                            // 注意：服务器生成订单的时间通常早于本地收到响应后的时间，且可能有服务器时间误差，因此要留有时间余量
-                            if (order.amount === amount &&
-                                order.createTime >= (rechargeRequestTime - 120000) &&
-                                (order.rechargeState === 'Wait' || order.rechargeState === 'PendingReview')) {
-                                targetOrder = order;
-                                console.log(`[FrontRecharge] ✅ 匹配到目标订单: ${order.orderNo}`);
-                                break;
+                        // 匹配条件：orderNo 一致，或金额相同+订单创建时间在充值请求前最多120秒内
+                        // （前台报错拿不到 orderNo 时靠金额+时间窗口兜底）+ 状态为 Wait 或 PendingReview
+                        // 注意：服务器生成订单的时间通常早于本地收到响应后的时间，且可能有服务器时间误差，因此要留有时间余量
+                        const matched = (orderNo && order.orderNo === orderNo) ||
+                            (order.amount === amount && order.createTime >= (rechargeRequestTime - 120000));
+                        if (matched && (order.rechargeState === 'Wait' || order.rechargeState === 'PendingReview')) {
+                            matchedCount++;
+                            console.log(`[FrontRecharge] ✅ 匹配到候选订单: ${order.orderNo}，确认补单`);
+                            const auditRes = manualAuditLocalRechargeOrder(adminToken, order.orderNo, userId, order.createTime, order.amount, 'auto-audit', forceTenant);
+                            if (auditRes) {
+                                auditSuccess = true;
+                                auditedAmount += Number(order.amount) || 0;
+                                console.log(`[FrontRecharge] ✅ 本地订单审核成功 ${order.orderNo}(${order.amount})，累计 ${auditedAmount}/${amount}`);
                             }
                         }
-                    } else {
-                        console.warn(`[FrontRecharge] 第${retry + 1}次查询未找到任何本地订单`);
                     }
-
-                    if (targetOrder) {
-                        console.log(`[FrontRecharge] 匹配到本地订单 ${targetOrder.orderNo}，开始审核`);
-                        const auditRes = manualAuditLocalRechargeOrder(adminToken, targetOrder.orderNo, userId, targetOrder.createTime, amount, 'auto-audit', forceTenant);
-                        if (auditRes) {
-                            auditSuccess = true;
-                            console.log(`[FrontRecharge] ✅ 本地订单审核成功`);
-                            break;
-                        }
-                    } else {
-                        console.warn(`[FrontRecharge] 第${retry + 1}次查询未匹配到本地订单，订单数: ${orders ? orders.length : 0}`);
+                    if (matchedCount === 0) {
+                        console.warn(`[FrontRecharge] 第${retry + 1}次查询未匹配到本地订单，订单数: ${orders.length}`);
                     }
-
                 } else {
-                    // 查询三方订单（使用固定的时间基准）
-                    const orders = getRechargeOrderPageList(adminToken, userId, "ThirdRecharge", forceTenant);
-                    let targetOrder = null;
+                    console.warn(`[FrontRecharge] 第${retry + 1}次查询未找到任何本地订单`);
+                }
 
-                    if (orders && orders.length > 0) {
-                        console.log(`[FrontRecharge] 查询到 ${orders.length} 个三方订单`);
+            } else {
+                // 查询三方订单（使用固定的时间基准）
+                const orders = getRechargeOrderPageList(adminToken, userId, "ThirdRecharge", forceTenant);
+                let matchedCount = 0;
 
-                        // 按创建时间倒序排序，优先匹配最新订单
-                        orders.sort((a, b) => b.createTime - a.createTime);
+                if (orders && orders.length > 0) {
+                    console.log(`[FrontRecharge] 查询到 ${orders.length} 个三方订单`);
 
-                        for (let order of orders) {
-                            console.log(`[FrontRecharge]   订单: ${order.orderNo}, 金额: ${order.amount}, 创建时间: ${new Date(order.createTime).toISOString()}`);
+                    // 按创建时间倒序排序，优先匹配最新订单
+                    orders.sort((a, b) => b.createTime - a.createTime);
 
-                            // 匹配条件：金额相同 + 订单创建时间在充值请求前最多120秒内
-                            if (order.amount === amount &&
-                                order.createTime >= (rechargeRequestTime - 120000)) {
-                                targetOrder = order;
-                                console.log(`[FrontRecharge] ✅ 匹配到目标三方订单: ${order.orderNo}`);
-                                break;
+                    for (let order of orders) {
+                        if (auditedAmount >= amount) break; // 已凑够这次要充的金额，不再多同意
+
+                        console.log(`[FrontRecharge]   订单: ${order.orderNo}, 金额: ${order.amount}, 创建时间: ${new Date(order.createTime).toISOString()}`);
+
+                        // 匹配条件：orderNo 一致，或金额相同+订单创建时间在充值请求前最多120秒内
+                        const matched = (orderNo && order.orderNo === orderNo) ||
+                            (order.amount === amount && order.createTime >= (rechargeRequestTime - 120000));
+                        if (matched) {
+                            matchedCount++;
+                            console.log(`[FrontRecharge] ✅ 匹配到候选三方订单: ${order.orderNo}，确认补单`);
+                            const auditRes = manualAuditRechargeOrder(adminToken, order.orderNo, userId, order.createTime, order.amount, 'auto-audit', forceTenant);
+                            if (auditRes) {
+                                auditSuccess = true;
+                                auditedAmount += Number(order.amount) || 0;
+                                console.log(`[FrontRecharge] ✅ 三方订单审核成功 ${order.orderNo}(${order.amount})，累计 ${auditedAmount}/${amount}`);
                             }
                         }
-                    } else {
-                        console.warn(`[FrontRecharge] 第${retry + 1}次查询未找到任何三方订单`);
                     }
-
-                    if (targetOrder) {
-                        console.log(`[FrontRecharge] 匹配到三方订单 ${targetOrder.orderNo}，开始审核`);
-                        const auditRes = manualAuditRechargeOrder(adminToken, targetOrder.orderNo, userId, targetOrder.createTime, amount, 'auto-audit', forceTenant);
-                        if (auditRes) {
-                            auditSuccess = true;
-                            break;
-                        }
-                    } else {
+                    if (matchedCount === 0) {
                         console.warn(`[FrontRecharge] 第${retry + 1}次查询未匹配到三方订单`);
                     }
+                } else {
+                    console.warn(`[FrontRecharge] 第${retry + 1}次查询未找到任何三方订单`);
                 }
             }
 
-            if (auditSuccess) {
-                console.log(`[FrontRecharge] ✅ 前台充值完整流程成功，金额: ${amount}, 通道: ${name}`);
-                return { success: true, amount: amount, method: 'frontend', message: `通道: ${name}` };
-            } else {
-                console.warn(`[FrontRecharge] 后台审核失败（可能订单未生成或匹配失败），尝试下一个通道`);
-                continue;
-            }
+            if (auditSuccess) break;
+        }
 
-        } else if (msgCode === 10001) {
-            console.warn(`[FrontRecharge] 充值通道不存在 (msgCode: 10001)，尝试下一个`);
+        if (auditSuccess) {
+            console.log(`[FrontRecharge] ✅ 前台充值完整流程成功，金额: ${amount}, 通道: ${name}`);
+            return { success: true, amount: amount, method: 'frontend', message: `通道: ${name}` };
         } else {
-            console.warn(`[FrontRecharge] 充值返回错误 (code: ${code}, msgCode: ${msgCode}, msg: ${msg})，尝试下一个`);
+            console.warn(`[FrontRecharge] 后台核实无匹配订单（前台${isApiSuccess ? '判定成功但未查到订单' : `报错 code=${code} msgCode=${msgCode}，后台也确实没有发起`}），尝试下一个通道`);
+            continue;
         }
     }
 

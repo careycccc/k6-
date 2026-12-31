@@ -104,116 +104,114 @@ export function runFrontendRechargeFlow(session, targetAmount) {
 
         // 发起充值请求 (前台)，前台只发一次，不在前台做循环
         const response = depositRecharge(userToken, payload);
-        if (!response) {
-            console.warn(`[${tag}] 前台发起充值无响应，继续尝试下一个通道...`);
-            continue;
-        }
 
-        const code = response.code;
-        const msgCode = response.msgCode;
-        const msg = response.msg || "";
+        const code = response ? response.code : undefined;
+        const msgCode = response ? response.msgCode : undefined;
+        const msg = (response && response.msg) || "";
 
         console.log(`[${tag}] 响应 => code: ${code}, msgCode: ${msgCode}, msg: "${msg}"`);
 
         // 充值成功的条件有两个：
         // 1. code === 0
         // 2. msg === "Sorry, The system is busy, please try again later! code: 10003"
-        const isApiSuccess = (code === 0 || msg === "Sorry, The system is busy, please try again later! code: 10003");
+        const isApiSuccess = !!response && (code === 0 || msg === "Sorry, The system is busy, please try again later! code: 10003");
 
+        // 测试环境约定：前台返回的报错信息(甚至完全无响应)都不可信，真正判断
+        // "是否发起成功"的唯一依据是后台是否真的创建了订单——isApiSuccess只
+        // 影响日志提示，不再决定要不要去后台核实，报错/无响应也照样往下走。
         if (isApiSuccess) {
             console.log(`[${tag}] ✅ 充值受理成功! 通道: ${name}(${rechargeType}), 金额: ${amount}`);
+        } else {
+            console.warn(`[${tag}] 充值返回异常(无响应或 code=${code} msgCode=${msgCode} msg="${msg}")，不代表未发起，继续核实后台订单`);
+        }
 
-            // 开始对后台审核逻辑做轮询
-            let auditSuccess = false;
+        // 开始对后台审核逻辑做轮询——不管前台isApiSuccess真假都执行：测试环境
+        // 只认后台是否真的发起了订单，前台报错不代表订单没创建。
+        // 测试环境一次发起可能被后台生成不止一笔候选订单：遍历全部匹配的未
+        // 到账订单逐笔确认补单，按这次要充的amount累计凑够就停，不要只处理
+        // 第一笔就退出(否则剩下的会一直挂Wait，留成脏订单)。
+        let auditedAmount = 0;
 
-            for (let retry = 0; retry < 2; retry++) {
-                if (retry > 0) {
-                    console.log(`[${tag}] 第${retry}次未能在后台匹配到订单，等待后发起重试...`);
-                }
-
-                // 等待一会儿以确保订单写入数据库
-                sleep(2);
-
-                if (rechargeType === 'LocalEWallet') {
-                    // 查询本地订单
-                    const now = Date.now();
-                    const startTime = now - (60 * 60 * 1000); // 过去1小时
-                    const endTime = now + (60 * 60 * 1000);
-
-                    const orders = getLocalRechargeOrderPageList(adminToken, userId, startTime, endTime);
-                    let targetOrder = null;
-
-                    if (orders && orders.length > 0) {
-                        for (let order of orders) {
-                            if (order.amount === amount && (order.rechargeState === 'Wait' || order.rechargeState === 'PendingReview')) {
-                                targetOrder = order;
-                                break;
-                            }
-                        }
-                    }
-
-                    if (targetOrder) {
-                        console.log(`[${tag}] ✅ 后台匹配到本地充值订单 ${targetOrder.orderNo}，准备人工审核`);
-                        const auditRes = manualAuditLocalRechargeOrder(adminToken, targetOrder.orderNo, userId, targetOrder.createTime, amount);
-                        if (auditRes) {
-                            auditSuccess = true;
-                            // 提交凭证，支持重试（第一次失败后会使用12位随机数字作为 transactionId）
-                            const certResult = submitCertificate(userToken, targetOrder.orderNo, targetOrder.createTime, "", 2);
-                            if (certResult && (certResult.code === 0 || certResult.msgCode === 0)) {
-                                console.log(`[${tag}] ✅ 提交凭证成功`);
-                            } else {
-                                console.warn(`[${tag}] ⚠️ 提交凭证失败，但审核已完成`);
-                            }
-                            break;
-                        } else {
-                            console.warn(`[${tag}] ⚠️ 后台人工审核接口失败`);
-                        }
-                    } else {
-                        console.warn(`[${tag}] ⚠️ 后台订单列表中未匹配到金额为 ${amount} 且状态为 Wait 的订单`);
-                    }
-
-                } else {
-                    // 查询三方订单
-                    const orders = getRechargeOrderPageList(adminToken, userId, "ThirdRecharge");
-                    let targetOrder = null;
-
-                    if (orders && orders.length > 0) {
-                        for (let order of orders) {
-                            // 金额匹配即可
-                            if (order.amount === amount) {
-                                targetOrder = order;
-                                break;
-                            }
-                        }
-                    }
-
-                    if (targetOrder) {
-                        console.log(`[${tag}] ✅ 后台匹配到三方订单 ${targetOrder.orderNo}，准备人工审核`);
-                        const auditRes = manualAuditRechargeOrder(adminToken, targetOrder.orderNo, userId, targetOrder.createTime, amount);
-                        if (auditRes) {
-                            auditSuccess = true;
-                            break;
-                        } else {
-                            console.warn(`[${tag}] ⚠️ 后台人工审核三方接口失败`);
-                        }
-                    } else {
-                        console.warn(`[${tag}] ⚠️ 后台订单列表中未匹配到金额为 ${amount} 的三方订单`);
-                    }
-                }
-            } // end of backend retry
-
-            if (auditSuccess) {
-                isSuccess = true;
-                break; // 如果这整个通道成功审核，跳出所有通道的遍历
-            } else {
-                console.error(`[${tag}] ❌ 后台查找订单并审核经过重试仍然失败，跳过该账号/通道`);
-                continue; // 失败则继续下一个通道
+        for (let retry = 0; retry < 2; retry++) {
+            if (retry > 0) {
+                console.log(`[${tag}] 第${retry}次未能在后台匹配到订单，等待后发起重试...`);
             }
 
-        } else if (msgCode === 10001) {
-            console.warn(`[${tag}] 充值通道不存在 (msgCode: 10001)，继续尝试下一个...`);
+            // 等待一会儿以确保订单写入数据库
+            sleep(2);
+
+            if (rechargeType === 'LocalEWallet') {
+                // 查询本地订单
+                const now = Date.now();
+                const startTime = now - (60 * 60 * 1000); // 过去1小时
+                const endTime = now + (60 * 60 * 1000);
+
+                const orders = getLocalRechargeOrderPageList(adminToken, userId, startTime, endTime);
+
+                if (orders && orders.length > 0) {
+                    for (let order of orders) {
+                        if (auditedAmount >= amount) break;
+                        if (order.amount === amount && (order.rechargeState === 'Wait' || order.rechargeState === 'PendingReview')) {
+                            console.log(`[${tag}] ✅ 后台匹配到本地充值订单 ${order.orderNo}，准备人工审核`);
+                            const auditRes = manualAuditLocalRechargeOrder(adminToken, order.orderNo, userId, order.createTime, order.amount);
+                            if (auditRes) {
+                                auditedAmount += Number(order.amount) || 0;
+                                console.log(`[${tag}] ✅ 确认补单 ${order.orderNo}(${order.amount})，累计 ${auditedAmount}/${amount}`);
+                                // 提交凭证，支持重试（第一次失败后会使用12位随机数字作为 transactionId）
+                                const certResult = submitCertificate(userToken, order.orderNo, order.createTime, "", 2);
+                                if (certResult && (certResult.code === 0 || certResult.msgCode === 0)) {
+                                    console.log(`[${tag}] ✅ 提交凭证成功`);
+                                } else {
+                                    console.warn(`[${tag}] ⚠️ 提交凭证失败，但审核已完成`);
+                                }
+                            } else {
+                                console.warn(`[${tag}] ⚠️ 后台人工审核接口失败`);
+                            }
+                        }
+                    }
+                    if (auditedAmount === 0) {
+                        console.warn(`[${tag}] ⚠️ 后台订单列表中未匹配到金额为 ${amount} 且状态为 Wait 的订单`);
+                    }
+                } else {
+                    console.warn(`[${tag}] ⚠️ 后台未查到任何本地订单`);
+                }
+
+            } else {
+                // 查询三方订单
+                const orders = getRechargeOrderPageList(adminToken, userId, "ThirdRecharge");
+
+                if (orders && orders.length > 0) {
+                    for (let order of orders) {
+                        if (auditedAmount >= amount) break;
+                        // 金额匹配即可
+                        if (order.amount === amount) {
+                            console.log(`[${tag}] ✅ 后台匹配到三方订单 ${order.orderNo}，准备人工审核`);
+                            const auditRes = manualAuditRechargeOrder(adminToken, order.orderNo, userId, order.createTime, order.amount);
+                            if (auditRes) {
+                                auditedAmount += Number(order.amount) || 0;
+                                console.log(`[${tag}] ✅ 确认补单 ${order.orderNo}(${order.amount})，累计 ${auditedAmount}/${amount}`);
+                            } else {
+                                console.warn(`[${tag}] ⚠️ 后台人工审核三方接口失败`);
+                            }
+                        }
+                    }
+                    if (auditedAmount === 0) {
+                        console.warn(`[${tag}] ⚠️ 后台订单列表中未匹配到金额为 ${amount} 的三方订单`);
+                    }
+                } else {
+                    console.warn(`[${tag}] ⚠️ 后台未查到任何三方订单`);
+                }
+            }
+
+            if (auditedAmount >= amount) break;
+        } // end of backend retry
+
+        if (auditedAmount >= amount) {
+            isSuccess = true;
+            break; // 如果这整个通道成功审核，跳出所有通道的遍历
         } else {
-            console.warn(`[${tag}] 充值返回其他错误，继续尝试下一个...`);
+            console.error(`[${tag}] ❌ 后台查找订单并审核经过重试仍然失败，跳过该账号/通道`);
+            continue; // 失败则继续下一个通道
         }
     }
 
