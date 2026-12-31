@@ -371,7 +371,12 @@ export function computeDayNoRepay(adminToken, dRange, forceTenant = true) {
     };
 }
 
-/** 把"独立核算"与"报表接口返回值"逐项比对，打印✅/❌清单（不做自洽性检查，两边是完全独立的数据路径） */
+/**
+ * 把"独立核算"与"报表接口返回值"逐项比对，打印✅/❌清单（不做自洽性检查，两边是完全独立的数据路径）。
+ * @returns {Array<[string, *, *, string]>} [字段名, 报表值, 独立统计值, 核验结果文案][]——
+ *   额外返回这份结构化数据(不改变上面既有的打印行为)，供调用方拼装 reportMarker.js 的
+ *   ##REPORT## 结构化报表用，避免在调用方重复计算一遍 match 判断逻辑。
+ */
 export function printReportCrossCheck(report, stats) {
     const items = [
         ['当日首充人数', report ? report.dayFirstRechargeUserCount : null, stats.firstRechargeUserCount],
@@ -384,13 +389,16 @@ export function printReportCrossCheck(report, stats) {
     const lines = [''];
     lines.push('【独立核验】报表接口字段 vs 脚本独立统计（订单表+逐用户firstRechargeTime重新计算，不调用报表接口本身）');
     lines.push('─'.repeat(70));
+    const rows = [];
     for (const [label, reportVal, calcVal] of items) {
         const match = reportVal === null ? '(报表无数据，跳过)' : (Math.abs(Number(reportVal) - Number(calcVal)) < 0.01 ? '✅ 一致' : '❌ 不一致');
         lines.push(`${label.padEnd(10)}| 报表=${String(reportVal).padEnd(12)}| 独立统计=${String(calcVal).padEnd(12)}| ${match}`);
+        rows.push([label, reportVal, calcVal, match]);
     }
     lines.push('─'.repeat(70));
     lines.push('');
     console.log(lines.join('\n'));
+    return rows;
 }
 
 /** 把"当日注册未首充"明细打印成人工核对用的文本表格(含总计行) */

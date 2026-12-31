@@ -251,6 +251,24 @@ body {
 
 .fallback-note { font-size: 12px; color: var(--warn); margin-bottom: 6px; }
 
+/* ---- "报表结果"按钮 + 抽屉内容：跟 .btn-view-log 同一套尺寸/布局，只换配色区分开 ---- */
+.btn-view-report {
+    background: #f6ffed;
+    border: 1px solid #b7eb8f;
+    border-radius: 6px;
+    color: #389e0d;
+    padding: 2px 10px;
+    font-size: 12px;
+    cursor: pointer;
+    margin-left: 10px;
+}
+.btn-view-report:hover { background: #d9f7be; }
+.report-block { margin-bottom: 18px; }
+.report-block-title { font-size: 14px; font-weight: 600; margin: 0 0 10px; color: var(--primary); }
+.report-block-divider { border-top: 1px dashed var(--border); margin: 18px 0; }
+.report-section-total { font-size: 12px; color: var(--text-2); margin-top: 4px; font-weight: 600; }
+.report-table td, .report-table th { white-space: normal; word-break: break-word; max-width: 240px; }
+
 .proxy-toggle-row { margin: 4px 0 10px; }
 .proxy-toggle-row label { font-size: 12px; color: var(--text-2); cursor: help; display: flex; align-items: center; gap: 6px; }
 .proxy-toggle-row input[type="checkbox"] { cursor: pointer; }

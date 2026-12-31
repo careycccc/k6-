@@ -29,6 +29,10 @@
  * 验证，用来证明报表新增的"当日首充/复充人数、金额、两个留存率"这几个核心字段
  * 算对了，不是简单地把报表JSON原样打印展示。
  *
+ * 上面(a)~(d)每天还会额外打一条 ##REPORT## 结构化 marker(reportMarker.js)，内容
+ * 跟 console.log 完全一致，供 scriptHub Web 面板"报表结果"按钮美观展示——用户原话
+ * "混在日志一起看着真的很难受"，不是本脚本新增的查询逻辑，纯粹是上报渠道的补充。
+ *
  * 使用方法：
  *   k6p -e TENANT_ID=3004 dailyReportVerify.js                                                 # 默认查"今天"
  *   k6p -e TENANT_ID=3004 -e START_DATE=2026-12-25 -e END_DATE=2026-12-30 dailyReportVerify.js  # 查一段范围，按天分隔打印
@@ -43,10 +47,12 @@
 import { tenantAdminLogin } from '../../../../libs/http/tenantRequest.js';
 import { ENV_CONFIG } from '../../../../config/envconfig.js';
 import { dateStartTs, dateEndTs } from '../../../../libs/common/time.js';
+import { reportResult } from '../../../../libs/reportMarker.js';
 import {
     TAG,
     getTzOffsetMs,
     getDayRange,
+    formatTs,
     fetchFirstRechargeReport,
     computeDayRegisterNoFirst,
     computeDayNoRepay,
@@ -154,7 +160,50 @@ export function teardown(data) {
         // 核心：不是把报表JSON原样打印就算验证完了——这里用独立于该报表接口的数据源
         // （全站Payed订单+逐用户GetUserDetail.firstRechargeTime重新算）跟报表的
         // "当日首充人数/金额、当日复充人数/金额、两个留存率"逐项比对，才是真正的验证。
-        printReportCrossCheck(report, dayStats);
+        const crossCheckRows = printReportCrossCheck(report, dayStats);
+
+        // 把本天的留存报表原始JSON + 两张人工核对表 + 独立核验对比表再打一条
+        // ##REPORT## 结构化 marker——内容跟上面的 console.log 完全一样，只是
+        // 多一份结构化数据，供 scriptHub Web 面板"报表结果"按钮美观展示，
+        // 不需要跟上面滚动的原始日志流混在一起看（用户原话"混在日志一起看着
+        // 真的很难受"）。按天各打一条，前端天然按天分块。
+        reportResult({
+            title: `${dateStr}（商户 ${tenantId}）`,
+            sections: [
+                {
+                    heading: '首充分析留存报表原始数据',
+                    kind: 'json',
+                    json: report || { note: '未查到该日期的记录——可能当天还没有首充数据，或者报表还没更新出来' },
+                },
+                {
+                    heading: '【报表①】当日注册未首充',
+                    kind: 'table',
+                    columns: ['会员ID', '注册日期时间'],
+                    rows: registerNoFirstRows.map((r) => [r.userId, formatTs(r.registerTime, tzOffsetMs)]),
+                    totalLabel: '总计',
+                    totalValue: `${registerNoFirstRows.length} 人`,
+                },
+                {
+                    heading: '【报表②】当日无复充',
+                    kind: 'table',
+                    columns: ['会员ID', '首充日期', '首充金额', '注册日期时间'],
+                    rows: dayStats.noRepayRows.map((r) => [
+                        r.userId,
+                        formatTs(r.firstRechargeTime, tzOffsetMs),
+                        r.firstRechargeAmount,
+                        formatTs(r.registerTime, tzOffsetMs),
+                    ]),
+                    totalLabel: '总计',
+                    totalValue: `${dayStats.noRepayRows.length} 人`,
+                },
+                {
+                    heading: '【独立核验】报表接口字段 vs 脚本独立统计',
+                    kind: 'table',
+                    columns: ['字段', '报表值', '独立统计值', '核验结果'],
+                    rows: crossCheckRows,
+                },
+            ],
+        });
     }
 
     console.log(`\n[${TAG}] ========== 全部 ${dateList.length} 天查询结束 ==========`);

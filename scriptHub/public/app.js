@@ -21,6 +21,14 @@ const logDrawerEl = document.getElementById('logDrawer');
 const logDrawerTitleEl = document.getElementById('logDrawerTitle');
 const logDrawerBodyEl = document.getElementById('logDrawerBody');
 const logDrawerCloseEl = document.getElementById('logDrawerClose');
+// "报表结果"抽屉：跟"查看日志"抽屉是同一套 DOM/CSS(log-mask/log-drawer)，只是
+// 另开一份 id——展示的是 ##REPORT## 这个独立 tag 的 markers(reportMarker.js)，
+// 不是原始 tailLines，俩抽屉各自独立开关，互不影响。
+const reportMaskEl = document.getElementById('reportMask');
+const reportDrawerEl = document.getElementById('reportDrawer');
+const reportDrawerTitleEl = document.getElementById('reportDrawerTitle');
+const reportDrawerBodyEl = document.getElementById('reportDrawerBody');
+const reportDrawerCloseEl = document.getElementById('reportDrawerClose');
 
 // scriptId -> 最近一次执行结果，供"查看日志"抽屉按需取用(result-panel 每次
 // 执行都会被整个重绘，按钮点击时已经拿不到当时渲染用的闭包变量，所以单独存一份)。
@@ -275,6 +283,8 @@ function pollInlineRun(s, runId, resultEl, statusEl) {
             resultEl.innerHTML = renderResult(finalResult);
             const logBtn = resultEl.querySelector('[data-log-for]');
             if (logBtn) logBtn.addEventListener('click', () => openLogDrawer(s.id, s.title));
+            const reportBtn = resultEl.querySelector('[data-report-for]');
+            if (reportBtn) reportBtn.addEventListener('click', () => openReportDrawer(s.id, s.title));
             resolve();
         }
         tick();
@@ -535,6 +545,8 @@ async function runScript(s) {
         resultEl.innerHTML = renderResult(result);
         const logBtn = resultEl.querySelector('[data-log-for]');
         if (logBtn) logBtn.addEventListener('click', () => openLogDrawer(s.id, s.title));
+        const reportBtn = resultEl.querySelector('[data-report-for]');
+        if (reportBtn) reportBtn.addEventListener('click', () => openReportDrawer(s.id, s.title));
     } catch (e) {
         statusEl.textContent = `执行失败：${e.message}`;
         resultEl.style.display = 'block';
@@ -597,8 +609,12 @@ function renderApiTable(apiTable) {
 }
 
 function renderMarkers(markers) {
-    if (!markers || markers.length === 0) return '';
-    const blocks = markers.map((m) => `
+    // ##REPORT## 这个 tag 单独走"报表结果"抽屉(renderReportButton/openReportDrawer)，
+    // 不在这里跟其它业务标记(比如 ##TESTCASE##)一起堆在主结果面板——这正是用户要求的
+    // "不然混在日志一起看着真的很难受"要解决的问题，报表内容不能再混进来。
+    const rest = (markers || []).filter((m) => m.tag !== 'REPORT');
+    if (rest.length === 0) return '';
+    const blocks = rest.map((m) => `
         <div class="marker-block"><span class="marker-tag">${escapeHtml(m.tag)}</span>${escapeHtml(JSON.stringify(m.data ?? m.raw, null, 2))}</div>`).join('');
     return `<div class="result-section"><h4>业务结论标记</h4>${blocks}</div>`;
 }
@@ -640,8 +656,16 @@ function renderLogButton(result) {
     return `<button class="btn-view-log" data-log-for="${escapeHtml(result.scriptId)}">查看日志</button>`;
 }
 
+// "报表结果"按钮跟"查看日志"不同：只有脚本真的打过 ##REPORT## marker 才露出
+// (大多数脚本不打这个 marker，没有内容可看时不应该出现一个点进去空空如也的按钮)。
+function renderReportButton(result) {
+    const hasReport = (result.markers || []).some((m) => m.tag === 'REPORT');
+    if (!hasReport) return '';
+    return `<button class="btn-view-report" data-report-for="${escapeHtml(result.scriptId)}">报表结果</button>`;
+}
+
 function renderResult(result) {
-    let html = `<div class="result-meta">运行ID ${escapeHtml(result.runId)} · 开始于 ${escapeHtml(result.startedAt)}${renderLogButton(result)}</div>`;
+    let html = `<div class="result-meta">运行ID ${escapeHtml(result.runId)} · 开始于 ${escapeHtml(result.startedAt)}${renderLogButton(result)}${renderReportButton(result)}</div>`;
     if (result.summaryReadError) {
         html += `<div class="fallback-note">未能读取 k6 汇总文件：${escapeHtml(result.summaryReadError)}</div>`;
     }
@@ -667,6 +691,7 @@ testcaseDrawerCloseEl.addEventListener('click', closeTestCasesDrawer);
 document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && testcaseDrawerEl.classList.contains('open')) closeTestCasesDrawer();
     if (e.key === 'Escape' && logDrawerEl.classList.contains('open')) closeLogDrawer();
+    if (e.key === 'Escape' && reportDrawerEl.classList.contains('open')) closeReportDrawer();
 });
 
 // ------------------------- 查看日志：右侧抽屉 -------------------------
@@ -698,6 +723,68 @@ function openLogDrawer(scriptId, scriptTitle) {
 
 logMaskEl.addEventListener('click', closeLogDrawer);
 logDrawerCloseEl.addEventListener('click', closeLogDrawer);
+
+// ------------------------- 报表结果：右侧抽屉 -------------------------
+//
+// 跟"查看日志"抽屉展示的是同一个 result.markers，区别只是只取 tag==='REPORT'
+// 的那部分，并且按脚本自己声明的 sections 结构(table/json/text)美观渲染，
+// 不是原始文本行——用户原话"需要把最后重要的报表能美观的展示出来"。
+
+function closeReportDrawer() {
+    reportMaskEl.classList.remove('open');
+    reportDrawerEl.classList.remove('open');
+}
+
+/** 渲染一个 kind='table' 的 section：columns+rows 拼成跟二期报告页同款的 agg-table，
+ *  totalLabel/totalValue(可选)渲染在表格下方，对应人工核对表的"总计"行。 */
+function renderReportTableSection(section) {
+    const cols = section.columns || [];
+    const rows = section.rows || [];
+    if (rows.length === 0) return `<div class="tc-empty">无数据</div>`;
+    const thead = `<tr>${cols.map((c) => `<th>${escapeHtml(c)}</th>`).join('')}</tr>`;
+    const tbody = rows.map((r) => `<tr>${r.map((cell) => `<td>${escapeHtml(cell === null || cell === undefined ? '' : String(cell))}</td>`).join('')}</tr>`).join('');
+    const totalLine = (section.totalLabel !== undefined && section.totalValue !== undefined)
+        ? `<div class="report-section-total">${escapeHtml(section.totalLabel)}: ${escapeHtml(String(section.totalValue))}</div>`
+        : '';
+    return `<table class="agg-table report-table">${thead}${tbody}</table>${totalLine}`;
+}
+
+/** section.kind 决定渲染方式：table 走表格，json 走格式化代码块，text(或未声明)原样兜底展示。 */
+function renderReportSection(section) {
+    let bodyHtml;
+    if (section.kind === 'table') {
+        bodyHtml = renderReportTableSection(section);
+    } else if (section.kind === 'json') {
+        bodyHtml = `<pre class="marker-block">${escapeHtml(JSON.stringify(section.json, null, 2))}</pre>`;
+    } else {
+        bodyHtml = `<div class="marker-block">${escapeHtml(section.text || '')}</div>`;
+    }
+    return `<div class="result-section"><h4>${escapeHtml(section.heading || '')}</h4>${bodyHtml}</div>`;
+}
+
+/** 多天查询时每天各打一条 ##REPORT## marker，这里按原始顺序逐块渲染，用分隔线隔开，
+ *  跟脚本"按天分隔打印"的习惯保持一致(用户原话"后面的报表部分就要用多天进行分隔打印出来")。 */
+function renderReportMarkers(markers) {
+    const reportMarkers = (markers || []).filter((m) => m.tag === 'REPORT');
+    if (reportMarkers.length === 0) return `<div class="tc-empty">本次运行没有报表结果</div>`;
+    return reportMarkers.map((m) => {
+        const data = m.data || {};
+        const sections = (data.sections || []).map(renderReportSection).join('');
+        return `<div class="report-block"><div class="report-block-title">${escapeHtml(data.title || '')}</div>${sections}</div>`;
+    }).join('<div class="report-block-divider"></div>');
+}
+
+function openReportDrawer(scriptId, scriptTitle) {
+    reportDrawerEl.dataset.openForScriptId = scriptId;
+    const result = lastResults.get(scriptId);
+    reportDrawerTitleEl.textContent = `报表结果 · ${scriptTitle}`;
+    reportDrawerBodyEl.innerHTML = result ? renderReportMarkers(result.markers) : `<div class="tc-empty">还没有可看的报表</div>`;
+    reportMaskEl.classList.add('open');
+    reportDrawerEl.classList.add('open');
+}
+
+reportMaskEl.addEventListener('click', closeReportDrawer);
+reportDrawerCloseEl.addEventListener('click', closeReportDrawer);
 
 function renderTestCaseField(f) {
     return `
