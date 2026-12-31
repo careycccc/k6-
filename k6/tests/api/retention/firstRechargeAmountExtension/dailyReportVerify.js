@@ -19,15 +19,18 @@
  * 查询范围跨多天时，下面(a)~(d)四样东西按天循环、逐天分隔打印，互不混杂（用户原话
  * "如果查询多天的情况下，后面的报表部分就要用多天进行分隔打印出来"）。
  *
- * 每天都打印四样东西（全部复用 common.js 现成函数，不重复实现查询/打印逻辑）：
+ * 每天都打印五样东西（全部复用 common.js 现成函数，不重复实现查询/打印逻辑）：
  *   (a) 首充分析留存报表原始JSON —— GetUserRptFirstRechargeRetentionPageList
  *   (b) 【报表①】当日注册未首充 —— 会员ID | 注册日期时间（含总计）
  *   (c) 【报表②】当日无复充 —— 会员ID | 首充日期 | 首充金额 | 注册日期时间（含总计）
- *   (d) 【独立核验】报表接口核心字段 vs 脚本独立统计(订单表+逐用户重算)的逐项对比
- * (b)(c) 是给人工核对用的清单(用户原话"这样我就可以手动下载excel表和打印出的表
- * 进行人工验证")，脚本本身不对(b)(c)做PASS/FAIL断言；(d)才是真正的独立数据源交叉
- * 验证，用来证明报表新增的"当日首充/复充人数、金额、两个留存率"这几个核心字段
- * 算对了，不是简单地把报表JSON原样打印展示。
+ *   (d) 【报表③】次日无复充 —— 会员ID | 首充日期 | 首充金额 | 注册日期时间（含总计）
+ *   (e) 【独立核验】报表接口核心字段 vs 脚本独立统计(订单表+逐用户重算)的逐项对比
+ * (b)(c)(d) 是给人工核对用的清单(用户原话"这样我就可以手动下载excel表和打印出的表
+ * 进行人工验证")，脚本本身不对(b)(c)(d)做PASS/FAIL断言；(e)才是真正的独立数据源
+ * 交叉验证，用来证明报表新增的"当日首充/复充人数、金额、两个留存率 + 次日复充/
+ * 无复充人数、金额、两个留存率"这11个核心字段算对了，不是简单地把报表JSON原样
+ * 打印展示——(d)(e)里的"次日"维度是2026-12-31用户反馈"这个验证的次日无复充没有
+ * 验证吧"后补充的，此前脚本只验证了"当日"维度。
  *
  * 上面(a)~(d)每天还会额外打一条 ##REPORT## 结构化 marker(reportMarker.js)，内容
  * 跟 console.log 完全一致，供 scriptHub Web 面板"报表结果"按钮美观展示——用户原话
@@ -56,8 +59,10 @@ import {
     fetchFirstRechargeReport,
     computeDayRegisterNoFirst,
     computeDayNoRepay,
+    computeNextDayRepay,
     printRegisterNoFirstTable,
     printNoRepayTable,
+    printNextDayNoRepayTable,
     printReportCrossCheck
 } from './common.js';
 
@@ -157,10 +162,17 @@ export function teardown(data) {
         const dayStats = computeDayNoRepay(adminToken, dRange, true);
         printNoRepayTable(dayStats.noRepayRows, tzOffsetMs);
 
+        // 次日维度(nextDayRecharge系列，等价于报表的isretention2)——2026-12-31用户
+        // 反馈"这个验证的次日无复充没有验证吧"后补充，复用 dayStats 里已经算出的
+        // D日首充用户群体(firstPayers)，不重新查一遍。
+        const nextDayStats = computeNextDayRepay(adminToken, dRange, dayStats, true);
+        printNextDayNoRepayTable(nextDayStats.nextDayNoRepayRows, tzOffsetMs);
+
         // 核心：不是把报表JSON原样打印就算验证完了——这里用独立于该报表接口的数据源
         // （全站Payed订单+逐用户GetUserDetail.firstRechargeTime重新算）跟报表的
-        // "当日首充人数/金额、当日复充人数/金额、两个留存率"逐项比对，才是真正的验证。
-        const crossCheckRows = printReportCrossCheck(report, dayStats);
+        // "当日首充人数/金额、当日复充人数/金额、两个留存率 + 次日复充人数/金额、
+        // 两个留存率、次日无复充人数"逐项比对，才是真正的验证。
+        const crossCheckRows = printReportCrossCheck(report, dayStats, nextDayStats);
 
         // 把本天的留存报表原始JSON + 两张人工核对表 + 独立核验对比表再打一条
         // ##REPORT## 结构化 marker——内容跟上面的 console.log 完全一样，只是
@@ -195,6 +207,19 @@ export function teardown(data) {
                     ]),
                     totalLabel: '总计',
                     totalValue: `${dayStats.noRepayRows.length} 人`,
+                },
+                {
+                    heading: '【报表③】次日无复充',
+                    kind: 'table',
+                    columns: ['会员ID', '首充日期', '首充金额', '注册日期时间'],
+                    rows: nextDayStats.nextDayNoRepayRows.map((r) => [
+                        r.userId,
+                        formatTs(r.firstRechargeTime, tzOffsetMs),
+                        r.firstRechargeAmount,
+                        formatTs(r.registerTime, tzOffsetMs),
+                    ]),
+                    totalLabel: '总计',
+                    totalValue: `${nextDayStats.nextDayNoRepayRows.length} 人`,
                 },
                 {
                     heading: '【独立核验】报表接口字段 vs 脚本独立统计',

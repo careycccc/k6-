@@ -287,7 +287,10 @@ export function getUserRegisterTime(adminToken, userId, forceTenant = true) {
  *   reRechargeUserCount: number,      // 独立统计的"当日复充人数"，核对报表 dayReRechargeUserCount
  *   reRechargeAmount: number,         // 复充用户群体当天全部充值总额(含首充本身)，核对报表 dayReRechargeAmount
  *   reRechargeRate: number,           // reRechargeUserCount/firstRechargeUserCount，核对报表 dayReRechargeRate
- *   reRechargeAmountRate: number      // reRechargeAmount/firstRechargeAmount，核对报表 dayReRechargeAmountRate
+ *   reRechargeAmountRate: number,     // reRechargeAmount/firstRechargeAmount，核对报表 dayReRechargeAmountRate
+ *   firstPayers: number[],            // D日首充用户群体(userId数组)，供 computeNextDayRepay 复用，避免重复查询
+ *   firstRechargeTimeByUser: Object<number,number>,   // userId -> firstRechargeTime(毫秒)，供次日无复充清单展示"首充日期"
+ *   firstRechargeAmountByUser: Object<number,number>  // userId -> 首充那一笔的金额(狭义口径)，供次日无复充清单展示"首充金额"
  * }}
  */
 export function computeDayNoRepay(adminToken, dRange, forceTenant = true) {
@@ -360,6 +363,11 @@ export function computeDayNoRepay(adminToken, dRange, forceTenant = true) {
         });
         sleep(0.2);
     }
+    const firstRechargeAmountByUser = {};
+    for (const uid of firstPayers) {
+        firstRechargeAmountByUser[uid] = firstOrderByUser[uid] ? orderAmount(firstOrderByUser[uid]) : 0;
+    }
+
     return {
         noRepayRows,
         firstRechargeUserCount,
@@ -367,17 +375,128 @@ export function computeDayNoRepay(adminToken, dRange, forceTenant = true) {
         reRechargeUserCount,
         reRechargeAmount,
         reRechargeRate,
-        reRechargeAmountRate
+        reRechargeAmountRate,
+        firstPayers,
+        firstRechargeTimeByUser: firstRt,
+        firstRechargeAmountByUser
+    };
+}
+
+/**
+ * 独立核算"次日复充/次日无复充"（报表页面"次日复充"/"次日无复充"列，原始JSON字段
+ * nextDayRechargeUserCount/nextDayRechargeAmount/nextDayRechargeRate/
+ * nextDayRechargeAmountRate/nextDayNoRechargeUserCount，等价于 isretention2 系列）。
+ *
+ * 用户反馈("这个验证的次日无复充没有验证吧，你这边看看呢")点出的覆盖缺口：
+ * computeDayNoRepay 只验证了"当日"维度6个字段，报表页面实际展示的"次日复充/次日
+ * 无复充"（以及isretention3~180更长周期留存）从未被独立核验过——2026-12-30实测
+ * (3004商户)已确认用户截图圈出的 nextDayNoRechargeUserCount=32 跟后台报表完全一致，
+ * 但这只是打印了报表JSON，不是独立数据源的交叉验证。
+ *
+ * 口径(2026-12-30实测反推确认，与"当日复充"对称但时间窗口不同)：
+ *   - firstPayers(D日首充用户群体，由 computeDayNoRepay 传入，避免重复查询)
+ *     在"次日"(D+1自然日)这一天内是否有任意一笔Payed订单——不要求>=2笔(次日是全新
+ *     一天，跟"当日复充"要求"同一天内第二笔及以后"不同，次日只要有一笔就算复充)。
+ *   - nextDayRechargeAmount 统计的是"次日复充用户群体在次日当天"的全部充值总额，
+ *     不是D日当天的金额、也不是"次日首充那一笔"——口径跟当日复充金额对称(群体
+ *     当天全部充值总额)。
+ *   - 两个留存率的分母固定用"D日(当日)首充人数/金额"(firstRechargeUserCount/
+ *     firstRechargeAmount，由 dayStats 传入)，不随N天变化——2026-12-30实测数据
+ *     反推验证：33/65=0.5077=nextDayRechargeRate，171549/288020=0.5956=
+ *     nextDayRechargeAmountRate，跟"当日复充"用的分母完全同源。
+ *   - 查询次日时间窗口直接用 dRange.startTime/endTime + 86400000(固定时区偏移下
+ *     等价于下一自然日的同一本地时间点)，不需要裁剪到当前时刻——若次日尚未开始
+ *     (查询"今天"的数据)，fetchPayedOrders 对未来时间天然返回空订单，不会报错。
+ *
+ * @param {string} adminToken
+ * @param {{startTime:number,endTime:number,dateStr:string}} dRange - D日(当日)的时间范围
+ * @param {{firstPayers:number[],firstRechargeUserCount:number,firstRechargeAmount:number,firstRechargeTimeByUser:Object,firstRechargeAmountByUser:Object}} dayStats - computeDayNoRepay 的返回值
+ * @param {boolean} [forceTenant=true]
+ * @returns {{
+ *   nextDayNoRepayRows: Array<{userId, firstRechargeTime, firstRechargeAmount, registerTime}>,
+ *   nextDayRechargeUserCount: number,
+ *   nextDayRechargeAmount: number,
+ *   nextDayRechargeRate: number,
+ *   nextDayRechargeAmountRate: number,
+ *   nextDayNoRechargeUserCount: number
+ * }}
+ */
+export function computeNextDayRepay(adminToken, dRange, dayStats, forceTenant = true) {
+    const { firstPayers, firstRechargeUserCount, firstRechargeAmount, firstRechargeTimeByUser, firstRechargeAmountByUser } = dayStats;
+
+    if (!firstPayers || firstPayers.length === 0) {
+        console.log(`[${TAG}] D日(${dRange.dateStr})首充用户为0人，次日复充核算直接跳过（全部字段为0）`);
+        return {
+            nextDayNoRepayRows: [],
+            nextDayRechargeUserCount: 0,
+            nextDayRechargeAmount: 0,
+            nextDayRechargeRate: 0,
+            nextDayRechargeAmountRate: 0,
+            nextDayNoRechargeUserCount: 0
+        };
+    }
+
+    const nextDayStart = dRange.startTime + 86400000;
+    const nextDayEnd = dRange.endTime + 86400000;
+    const nOrders = fetchPayedOrders(adminToken, nextDayStart, nextDayEnd);
+    console.log(`[${TAG}] 次日(${dRange.dateStr} 的下一自然日)充值订单 ${nOrders.length} 笔，核算次日复充...`);
+
+    const orderAmount = (o) => Number(o.actualAmount != null ? o.actualAmount : o.amount) || 0;
+    const nextDayAmountByUser = {};
+    for (const o of nOrders) {
+        const uid = Number(o.userId);
+        nextDayAmountByUser[uid] = (nextDayAmountByUser[uid] || 0) + orderAmount(o);
+    }
+
+    const nextDayRepaySet = new Set(firstPayers.filter(uid => nextDayAmountByUser[uid] != null));
+    const nextDayNoRepayIds = firstPayers.filter(uid => !nextDayRepaySet.has(uid));
+
+    let nextDayRechargeAmount = 0;
+    for (const uid of nextDayRepaySet) {
+        nextDayRechargeAmount += nextDayAmountByUser[uid] || 0;
+    }
+    const nextDayRechargeUserCount = nextDayRepaySet.size;
+    const nextDayRechargeRate = firstRechargeUserCount > 0 ? nextDayRechargeUserCount / firstRechargeUserCount : 0;
+    const nextDayRechargeAmountRate = firstRechargeAmount > 0 ? nextDayRechargeAmount / firstRechargeAmount : 0;
+
+    console.log(`[${TAG}] 次日无复充候选 ${nextDayNoRepayIds.length} 人，逐个补查注册时间...`);
+    const nextDayNoRepayRows = [];
+    for (let i = 0; i < nextDayNoRepayIds.length; i++) {
+        const uid = nextDayNoRepayIds[i];
+        const registerTime = getUserRegisterTime(adminToken, uid, forceTenant);
+        nextDayNoRepayRows.push({
+            userId: uid,
+            firstRechargeTime: firstRechargeTimeByUser[uid] || 0,
+            firstRechargeAmount: firstRechargeAmountByUser[uid] != null ? firstRechargeAmountByUser[uid] : null,
+            registerTime
+        });
+        sleep(0.2);
+    }
+
+    return {
+        nextDayNoRepayRows,
+        nextDayRechargeUserCount,
+        nextDayRechargeAmount,
+        nextDayRechargeRate,
+        nextDayRechargeAmountRate,
+        nextDayNoRechargeUserCount: nextDayNoRepayIds.length
     };
 }
 
 /**
  * 把"独立核算"与"报表接口返回值"逐项比对，打印✅/❌清单（不做自洽性检查，两边是完全独立的数据路径）。
+ *
+ * @param {*} report
+ * @param {*} stats - computeDayNoRepay 的返回值("当日"维度6项)
+ * @param {*} [nextDayStats] - computeNextDayRepay 的返回值("次日"维度5项)，不传则只比对"当日"的6项
+ *   (用户反馈"这个验证的次日无复充没有验证吧"后补充——isretention2 系列等价于"次日"，
+ *   报表对尚未到来的天数用 -1 占位(如2026-12-30实测 isretention3~180 全部是-1，因为
+ *   当前只过了1天)，不是"报表=-1 vs 独立统计=0"的真不一致，下面单独识别-1做跳过处理)。
  * @returns {Array<[string, *, *, string]>} [字段名, 报表值, 独立统计值, 核验结果文案][]——
  *   额外返回这份结构化数据(不改变上面既有的打印行为)，供调用方拼装 reportMarker.js 的
  *   ##REPORT## 结构化报表用，避免在调用方重复计算一遍 match 判断逻辑。
  */
-export function printReportCrossCheck(report, stats) {
+export function printReportCrossCheck(report, stats, nextDayStats = null) {
     const items = [
         ['当日首充人数', report ? report.dayFirstRechargeUserCount : null, stats.firstRechargeUserCount],
         ['当日首充金额', report ? report.dayFirstRechargeAmount : null, stats.firstRechargeAmount],
@@ -386,12 +505,30 @@ export function printReportCrossCheck(report, stats) {
         ['人数留存率', report ? report.dayReRechargeRate : null, Number(stats.reRechargeRate.toFixed(4))],
         ['金额留存率', report ? report.dayReRechargeAmountRate : null, Number(stats.reRechargeAmountRate.toFixed(4))]
     ];
+    if (nextDayStats) {
+        items.push(
+            ['次日复充人数', report ? report.nextDayRechargeUserCount : null, nextDayStats.nextDayRechargeUserCount],
+            ['次日复充金额', report ? report.nextDayRechargeAmount : null, nextDayStats.nextDayRechargeAmount],
+            ['次日人数留存率', report ? report.nextDayRechargeRate : null, Number(nextDayStats.nextDayRechargeRate.toFixed(4))],
+            ['次日金额留存率', report ? report.nextDayRechargeAmountRate : null, Number(nextDayStats.nextDayRechargeAmountRate.toFixed(4))],
+            ['次日无复充人数', report ? report.nextDayNoRechargeUserCount : null, nextDayStats.nextDayNoRechargeUserCount]
+        );
+    }
     const lines = [''];
     lines.push('【独立核验】报表接口字段 vs 脚本独立统计（订单表+逐用户firstRechargeTime重新计算，不调用报表接口本身）');
     lines.push('─'.repeat(70));
     const rows = [];
     for (const [label, reportVal, calcVal] of items) {
-        const match = reportVal === null ? '(报表无数据，跳过)' : (Math.abs(Number(reportVal) - Number(calcVal)) < 0.01 ? '✅ 一致' : '❌ 不一致');
+        let match;
+        if (reportVal === null) {
+            match = '(报表无数据，跳过)';
+        } else if (Number(reportVal) === -1) {
+            // 后端对尚未到来的留存天数用 -1 占位(该天还没过完/还没到)，不是真实的0，
+            // 不能跟独立统计的0直接比对判不一致。
+            match = '(次日未到/数据尚未产生，跳过)';
+        } else {
+            match = Math.abs(Number(reportVal) - Number(calcVal)) < 0.01 ? '✅ 一致' : '❌ 不一致';
+        }
         lines.push(`${label.padEnd(10)}| 报表=${String(reportVal).padEnd(12)}| 独立统计=${String(calcVal).padEnd(12)}| ${match}`);
         rows.push([label, reportVal, calcVal, match]);
     }
@@ -421,6 +558,22 @@ export function printNoRepayTable(rows, tzOffsetMs) {
     const lines = [];
     lines.push('');
     lines.push('【报表②】当日无复充 —— 会员ID | 首充日期 | 首充金额 | 注册日期时间');
+    lines.push('─'.repeat(90));
+    for (const r of rows) {
+        lines.push(`${String(r.userId).padEnd(14)}| ${formatTs(r.firstRechargeTime, tzOffsetMs).padEnd(22)}| ${String(r.firstRechargeAmount).padEnd(10)}| ${formatTs(r.registerTime, tzOffsetMs)}`);
+    }
+    lines.push('─'.repeat(90));
+    lines.push(`总计: ${rows.length} 人`);
+    lines.push('');
+    console.log(lines.join('\n'));
+}
+
+/** 把"次日无复充"明细打印成人工核对用的文本表格(含总计行)——跟"当日无复充"同样字段结构，
+ *  只是统计的是"D日首充用户里，次日(D+1自然日)没有再充值的人"（用户反馈补充的覆盖缺口）。 */
+export function printNextDayNoRepayTable(rows, tzOffsetMs) {
+    const lines = [];
+    lines.push('');
+    lines.push('【报表③】次日无复充 —— 会员ID | 首充日期 | 首充金额 | 注册日期时间');
     lines.push('─'.repeat(90));
     for (const r of rows) {
         lines.push(`${String(r.userId).padEnd(14)}| ${formatTs(r.firstRechargeTime, tzOffsetMs).padEnd(22)}| ${String(r.firstRechargeAmount).padEnd(10)}| ${formatTs(r.registerTime, tzOffsetMs)}`);
