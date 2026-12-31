@@ -405,8 +405,21 @@ export function computeDayNoRepay(adminToken, dRange, forceTenant = true) {
  *     反推验证：33/65=0.5077=nextDayRechargeRate，171549/288020=0.5956=
  *     nextDayRechargeAmountRate，跟"当日复充"用的分母完全同源。
  *   - 查询次日时间窗口直接用 dRange.startTime/endTime + 86400000(固定时区偏移下
- *     等价于下一自然日的同一本地时间点)，不需要裁剪到当前时刻——若次日尚未开始
- *     (查询"今天"的数据)，fetchPayedOrders 对未来时间天然返回空订单，不会报错。
+ *     等价于下一自然日的同一本地时间点)。
+ *   - 2026-12-31用户反馈("都是今天才进行首充的，都还没有到第二天呢")点出的真实bug：
+ *     若 D日=今天，"次日"(D+1自然日)这一天压根还没开始，fetchPayedOrders 查次日订单
+ *     天然返回空数组——若照常统计，会把 D日全体首充用户机械判成"次日无复充"，这是
+ *     假阳性(次日没开始≠发生了但没充值)。
+ *   - 判断边界是"次日是否已经开始"(nextDayStart)，不是"次日是否已经结束"(nextDayEnd)：
+ *     2026-12-31实测(3004商户D日=2026-12-30)证实，报表接口对"次日"字段是次日一旦
+ *     开始就实时滚动统计(跟文件头JSDoc"报表准实时更新，隔半小时即可见"完全吻合)，
+ *     不是等次日整天结束才产出最终值——若误用 nextDayEnd 判断，会把"次日已经开始、
+ *     报表已有真实数据(33/171549等)"的正常场景也误判成"次日未到"而跳过，反而制造
+ *     新的❌不一致。次日尚未开始(nextDayStart>当前时刻)时才跳过整个次日维度统计，
+ *     人数/金额字段返回-1、两个留存率字段返回0(对齐报表接口自己不统一的占位口径，
+ *     见下方实测反推的细节)，并显式返回 nextDayDataAvailable:false 供调用方判断
+ *     是否该展示清单；次日已开始(哪怕还没结束)则照常统计，这是预期内的实时滚动，
+ *     不是bug。
  *
  * @param {string} adminToken
  * @param {{startTime:number,endTime:number,dateStr:string}} dRange - D日(当日)的时间范围
@@ -418,11 +431,32 @@ export function computeDayNoRepay(adminToken, dRange, forceTenant = true) {
  *   nextDayRechargeAmount: number,
  *   nextDayRechargeRate: number,
  *   nextDayRechargeAmountRate: number,
- *   nextDayNoRechargeUserCount: number
+ *   nextDayNoRechargeUserCount: number,
+ *   nextDayDataAvailable: boolean  // false=次日尚未结束，以上数值全部是-1占位，不可信
  * }}
  */
 export function computeNextDayRepay(adminToken, dRange, dayStats, forceTenant = true) {
     const { firstPayers, firstRechargeUserCount, firstRechargeAmount, firstRechargeTimeByUser, firstRechargeAmountByUser } = dayStats;
+
+    const nextDayStart = dRange.startTime + 86400000;
+    const nextDayEnd = dRange.endTime + 86400000;
+
+    if (nextDayStart > Date.now()) {
+        console.log(`[${TAG}] 次日(${dRange.dateStr} 的下一自然日)尚未开始，次日复充/无复充暂不可核验，跳过（对齐报表占位口径）`);
+        // 2026-12-31实测(3101商户)发现：报表接口对"次日"维度的占位口径并不统一——
+        // 绝对值字段(人数/金额)用-1占位，但两个留存率字段用0占位(大概率因为后端
+        // 是"分子-1时直接算成0"而非显式-1)。这里必须逐项对齐报表的真实占位值，
+        // 否则 printReportCrossCheck 会把"报表=0 vs 独立统计=-1"误判成❌不一致。
+        return {
+            nextDayNoRepayRows: [],
+            nextDayRechargeUserCount: -1,
+            nextDayRechargeAmount: -1,
+            nextDayRechargeRate: 0,
+            nextDayRechargeAmountRate: 0,
+            nextDayNoRechargeUserCount: -1,
+            nextDayDataAvailable: false
+        };
+    }
 
     if (!firstPayers || firstPayers.length === 0) {
         console.log(`[${TAG}] D日(${dRange.dateStr})首充用户为0人，次日复充核算直接跳过（全部字段为0）`);
@@ -432,12 +466,11 @@ export function computeNextDayRepay(adminToken, dRange, dayStats, forceTenant = 
             nextDayRechargeAmount: 0,
             nextDayRechargeRate: 0,
             nextDayRechargeAmountRate: 0,
-            nextDayNoRechargeUserCount: 0
+            nextDayNoRechargeUserCount: 0,
+            nextDayDataAvailable: true
         };
     }
 
-    const nextDayStart = dRange.startTime + 86400000;
-    const nextDayEnd = dRange.endTime + 86400000;
     const nOrders = fetchPayedOrders(adminToken, nextDayStart, nextDayEnd);
     console.log(`[${TAG}] 次日(${dRange.dateStr} 的下一自然日)充值订单 ${nOrders.length} 笔，核算次日复充...`);
 
@@ -479,7 +512,8 @@ export function computeNextDayRepay(adminToken, dRange, dayStats, forceTenant = 
         nextDayRechargeAmount,
         nextDayRechargeRate,
         nextDayRechargeAmountRate,
-        nextDayNoRechargeUserCount: nextDayNoRepayIds.length
+        nextDayNoRechargeUserCount: nextDayNoRepayIds.length,
+        nextDayDataAvailable: true
     };
 }
 
@@ -569,10 +603,20 @@ export function printNoRepayTable(rows, tzOffsetMs) {
 }
 
 /** 把"次日无复充"明细打印成人工核对用的文本表格(含总计行)——跟"当日无复充"同样字段结构，
- *  只是统计的是"D日首充用户里，次日(D+1自然日)没有再充值的人"（用户反馈补充的覆盖缺口）。 */
-export function printNextDayNoRepayTable(rows, tzOffsetMs) {
+ *  只是统计的是"D日首充用户里，次日(D+1自然日)没有再充值的人"（用户反馈补充的覆盖缺口）。
+ *
+ *  @param {boolean} [dataAvailable=true] - false=次日尚未结束(D日是今天等近期日期)，此时
+ *    不打印"总计:0人"这种看似确定的结论，改为明确提示"次日未到，不可核验"——2026-12-31
+ *    用户反馈("都是今天才进行首充的，都还没有到第二天呢")点出：次日没发生≠无复充。 */
+export function printNextDayNoRepayTable(rows, tzOffsetMs, dataAvailable = true) {
     const lines = [];
     lines.push('');
+    if (!dataAvailable) {
+        lines.push('【报表③】次日无复充 —— 次日尚未结束，数据暂不可核验（跳过，不是"0人无复充"）');
+        lines.push('');
+        console.log(lines.join('\n'));
+        return;
+    }
     lines.push('【报表③】次日无复充 —— 会员ID | 首充日期 | 首充金额 | 注册日期时间');
     lines.push('─'.repeat(90));
     for (const r of rows) {

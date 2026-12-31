@@ -166,13 +166,36 @@ export function teardown(data) {
         // 反馈"这个验证的次日无复充没有验证吧"后补充，复用 dayStats 里已经算出的
         // D日首充用户群体(firstPayers)，不重新查一遍。
         const nextDayStats = computeNextDayRepay(adminToken, dRange, dayStats, true);
-        printNextDayNoRepayTable(nextDayStats.nextDayNoRepayRows, tzOffsetMs);
+        printNextDayNoRepayTable(nextDayStats.nextDayNoRepayRows, tzOffsetMs, nextDayStats.nextDayDataAvailable);
 
         // 核心：不是把报表JSON原样打印就算验证完了——这里用独立于该报表接口的数据源
         // （全站Payed订单+逐用户GetUserDetail.firstRechargeTime重新算）跟报表的
         // "当日首充人数/金额、当日复充人数/金额、两个留存率 + 次日复充人数/金额、
         // 两个留存率、次日无复充人数"逐项比对，才是真正的验证。
         const crossCheckRows = printReportCrossCheck(report, dayStats, nextDayStats);
+
+        // 次日(D+1自然日)尚未真正结束时，不展示"总计:X人"这种看似确定的表格——那是
+        // nextDayDataAvailable=false 时的假阳性(次日没发生≠无复充)，2026-12-31用户反馈
+        // 后已在 computeNextDayRepay 里修复；这里改用 kind='text' 的提示性section。
+        const nextDayNoRepaySection = nextDayStats.nextDayDataAvailable
+            ? {
+                heading: '【报表③】次日无复充',
+                kind: 'table',
+                columns: ['会员ID', '首充日期', '首充金额', '注册日期时间'],
+                rows: nextDayStats.nextDayNoRepayRows.map((r) => [
+                    r.userId,
+                    formatTs(r.firstRechargeTime, tzOffsetMs),
+                    r.firstRechargeAmount,
+                    formatTs(r.registerTime, tzOffsetMs),
+                ]),
+                totalLabel: '总计',
+                totalValue: `${nextDayStats.nextDayNoRepayRows.length} 人`,
+            }
+            : {
+                heading: '【报表③】次日无复充',
+                kind: 'text',
+                text: '次日尚未结束，数据暂不可核验（跳过，不是"0人无复充"）',
+            };
 
         // 把本天的留存报表原始JSON + 两张人工核对表 + 独立核验对比表再打一条
         // ##REPORT## 结构化 marker——内容跟上面的 console.log 完全一样，只是
@@ -208,19 +231,7 @@ export function teardown(data) {
                     totalLabel: '总计',
                     totalValue: `${dayStats.noRepayRows.length} 人`,
                 },
-                {
-                    heading: '【报表③】次日无复充',
-                    kind: 'table',
-                    columns: ['会员ID', '首充日期', '首充金额', '注册日期时间'],
-                    rows: nextDayStats.nextDayNoRepayRows.map((r) => [
-                        r.userId,
-                        formatTs(r.firstRechargeTime, tzOffsetMs),
-                        r.firstRechargeAmount,
-                        formatTs(r.registerTime, tzOffsetMs),
-                    ]),
-                    totalLabel: '总计',
-                    totalValue: `${nextDayStats.nextDayNoRepayRows.length} 人`,
-                },
+                nextDayNoRepaySection,
                 {
                     heading: '【独立核验】报表接口字段 vs 脚本独立统计',
                     kind: 'table',
