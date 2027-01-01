@@ -19,6 +19,7 @@
 import { sleep } from 'k6';
 import { tenantAdminLogin, tenantRequest } from '../../../../libs/http/tenantRequest.js';
 import { setupTestAccount } from './testAccountApi.js';
+import { phoneRegister } from '../../login/register.test.js';
 import { generateRandomPhone } from '../../../utils/accountGenerator.js';
 import { getWithdrawBasicInfo, getUserWithdrawWallet, setWithdrawPassword } from '../withdrawApi.js';
 import { manualRecharge } from '../../recharge/manualRecharge.js';
@@ -39,6 +40,10 @@ export const WITHDRAW_PASSWORD = '123456';
 export const WITHDRAW_TYPE = 'BankCard';
 export const RECHARGE_AMOUNT = 80000;
 export const ACCOUNT_TYPE_BLOCKED_MSG_CODE = 5061;
+// 2027-01-01实测确认(TC49)：批量手工回调订单列表里全部是测试账号订单时，提交接口
+// 在受理层面直接拒绝整个请求，msg原样就是「测试账号订单由系统自动处理」，不是只在
+// 前端展示的文案，也不会走到产生任何批量处理日志那一步。
+export const ALL_TEST_ACCOUNT_BATCH_BLOCKED_MSG_CODE = 3075;
 export const POLL_INTERVAL_SEC = 10;
 export const MAX_WAIT_SEC = 6 * 60; // 6分钟：覆盖需求稿"最迟5分钟"硬上限 + 余量，超过判超时
 
@@ -77,9 +82,23 @@ export function getCategoryId(basicInfo, withdrawType) {
     return hit ? hit.id : null;
 }
 
-export function pickWithdrawAmount(basicInfo, balance) {
-    const list = (basicInfo && basicInfo.withdrawAmountList) || [];
-    const valid = list.filter((n) => n <= balance).sort((a, b) => a - b);
+/**
+ * ⚠️ 2027-01-01 修复：原先读的字段名是 basicInfo.withdrawAmountList，但后台真实返回
+ * 的字段名是 fixedWithdrawAmountList——字段名一直没对上，导致这个函数从改造前到现在
+ * 从未真正从后台配置档位里选过值，所有调用方(TC02/04/05/06/07/08/54/55 + 本文件内
+ * submitFreshWithdrawOrder/submitFreshWithdrawOrderFormal)实际提现金额一直固定是
+ * 兜底值200，不是真正按配置动态选。
+ *
+ * 同时补上 minAmount 过滤(参考TC43/TC05b实测踩坑)：档位列表里的值不保证都≥该渠道
+ * minAmount(本环境BankCard实测minAmount=199)，选到小于它的档位会被后端拒绝
+ * (msgCode=10023 "Cannot less then min withdraw amount")。withdrawType 默认用本模块
+ * 的 WITHDRAW_TYPE 常量('BankCard')，和现有调用方完全一致，不需要改调用点代码。
+ */
+export function pickWithdrawAmount(basicInfo, balance, withdrawType = WITHDRAW_TYPE) {
+    const category = ((basicInfo && basicInfo.withdrawCategoryList) || []).find((c) => c.withdrawType === withdrawType);
+    const minAmount = category ? category.minAmount : 0;
+    const list = (basicInfo && basicInfo.fixedWithdrawAmountList) || [];
+    const valid = list.filter((n) => n <= balance && n >= minAmount).sort((a, b) => a - b);
     return valid.length > 0 ? valid[0] : 200;
 }
 
@@ -271,6 +290,88 @@ export function submitFreshWithdrawOrder(adminToken, forceTenant = false) {
 }
 
 /**
+ * 构造一个全新正式会员账号(userType:0)并走完整可提现链路：前台注册 + 充值免打码
+ * 余额 + 设提现密码 + 绑定银行卡。TC48需要"1笔正式账号订单"和测试账号订单对比，
+ * 与 makeWithdrawableTestAccount 的唯一区别是"创建账号"这一步——测试账号走后台
+ * AddUsers(userType:1)，这里走前台Register(userType:0，与改造前完全一致，参考
+ * cases/TC06_formalAccountRegression.js 已验证过的写法)。其余充值/设密码/绑卡逻辑
+ * 原样复用已验证过的 ensureSufficientBalance/setWithdrawPassword/getBankCode/
+ * addFrontBankCard，不重新实现。
+ *
+ * @param {boolean} [forceTenant=false] - 调用方用loginMerchantAdmin()拿商户token时必须传true
+ */
+export function makeWithdrawableFormalAccount(adminToken, forceTenant = false) {
+    const phone = generateRandomPhone('91');
+    const regRes = phoneRegister(phone, {}, MEMBER_PASSWORD, '');
+    const token = regRes && regRes.data && regRes.data.token;
+    if (!token) {
+        console.error(`[${TAG}] ❌ 正式会员注册失败: phone=${phone}`);
+        return null;
+    }
+
+    let userId = null;
+    for (let i = 0; i <= 4; i++) {
+        const pageResp = tenantRequest('/api/Users/GetPageList', { account: phone, pageNo: 1, pageSize: 10 }, { token: adminToken, isDesk: false, forceTenant });
+        userId = pageResp && pageResp.data && pageResp.data.list && pageResp.data.list[0] && pageResp.data.list[0].userId;
+        if (userId) break;
+        sleep(2);
+    }
+    if (!userId) {
+        console.error(`[${TAG}] ❌ 反查不到正式会员userId: phone=${phone}`);
+        return null;
+    }
+
+    if (!ensureSufficientBalance(adminToken, userId, token, RECHARGE_AMOUNT, forceTenant)) {
+        console.error(`[${TAG}] ❌ 正式会员充值失败: phone=${phone}`);
+        return null;
+    }
+
+    const pwdRes = setWithdrawPassword(token, WITHDRAW_PASSWORD);
+    const bankCode = getBankCode(adminToken, '1', forceTenant) || undefined;
+    if (!addFrontBankCard(token, bankCode)) {
+        console.error(`[${TAG}] ❌ 正式会员绑定银行卡失败: phone=${phone}`);
+        return null;
+    }
+
+    return { userId, token, account: phone, pwdRes, pwdMsgCode: pwdRes && pwdRes.msgCode };
+}
+
+/**
+ * 在正式会员基础上提交一笔提现，返回结构与 submitFreshWithdrawOrder 对齐(member/
+ * amount/submitOk/res/orderNo等)，供TC48构造"混合批量回调"里的"真实订单"一侧使用。
+ *
+ * ⚠️ 刻意不走 runBackendWithdrawApproval(锁定+确认直接到成功状态)——本函数提交后
+ * 订单停留在待审核(Wait)状态，留给"批量手工回调"接口去处理，这正是TC48/TC49要
+ * 验证的对象；如果提前把订单确认成功，批量回调接口就没有"待处理"的订单可以处理了。
+ *
+ * @param {boolean} [forceTenant=false]
+ */
+export function submitFreshWithdrawOrderFormal(adminToken, forceTenant = false) {
+    const member = makeWithdrawableFormalAccount(adminToken, forceTenant);
+    if (!member) return null;
+
+    const basicInfo = getWithdrawBasicInfo(member.token);
+    const walletId = getUserWithdrawWallet(member.token, WITHDRAW_TYPE);
+    const categoryId = getCategoryId(basicInfo, WITHDRAW_TYPE);
+    const amount = pickWithdrawAmount(basicInfo, RECHARGE_AMOUNT);
+    const balBefore = getAccountBalance(member.token);
+    const submitTime = Date.now();
+    const res = doWithdrawApply(member.token, amount, walletId, categoryId, WITHDRAW_TYPE);
+    if (!res || res.msgCode !== 0) return { member, amount, submitOk: false, res };
+
+    const balAfter = getAccountBalance(member.token);
+    const history = fetchWithdrawHistory(member.token, submitTime - 5000, Date.now() + 5000, 1, 10) || [];
+    const order = history.find((o) => Math.abs(amount - o.amount) < 0.01) || history[0] || null;
+
+    return {
+        member, amount, walletId, categoryId, submitTime, balBefore, submitOk: true, res,
+        balAfter,
+        orderNo: order ? order.orderNo : null,
+        orderState: order ? order.withdrawState : null,
+    };
+}
+
+/**
  * 轮询GetWithdrawHistory直到对应订单变Pass或超时，返回{finalState, elapsedSec, timedOut}。
  * "还在处理中"判定用Wait(不是Submitted，2026-12-31实测反查确认，见TC11用例文件注释)。
  */
@@ -423,6 +524,45 @@ export function cancelWithdrawOrderRaw(adminToken, userId, orderNo, createTime, 
 export function artificialConfirmWithdrawOrderRaw(adminToken, userId, orderNo, createTime, remark = 'TestAccountWithdraw-k6自动化', forceTenant = false) {
     return tenantRequest('/api/WithdrawOrder/ArtificialConfirmWithdrawOrder', {
         orderNo, userId, createTime, remark
+    }, { token: adminToken, isDesk: false, tenantId: TENANT_ID, forceTenant });
+}
+
+/**
+ * 批量手工回调(TC48/TC49，对应TESTCASES.md分组八、"开放问题"第3条，2027-01-01用户
+ * 提供真实接口)：/api/WithdrawOrder/SubmitArtificialBatchHandleWithdrawOrder。
+ *
+ * ⚠️ operationTypye(注意两个e)是后端真实字段名，用户抓包确认，不是拼写错误，照抄
+ * 不要"修正"成operationType。operationType="4"是用户给出的真实payload值。响应只是
+ * {"code":0,"msg":"Succeed","msgCode":0}这类"提交请求本身成功"的确认，不代表逐笔
+ * 订单的处理结果——逐笔结果要另外查 getArtificialBatchHandleLogRaw。
+ *
+ * @param {string[]} orderNoList - 要批量处理的订单号数组(可混合测试账号/正式账号订单)
+ * @param {string} [operationType='4'] - 对应payload里的operationTypye字段
+ * @param {boolean} [forceTenant=false]
+ */
+export function submitArtificialBatchHandleWithdrawOrderRaw(adminToken, orderNoList, operationType = '4', forceTenant = false) {
+    return tenantRequest('/api/WithdrawOrder/SubmitArtificialBatchHandleWithdrawOrder', {
+        operationTypye: operationType, orderNoList,
+    }, { token: adminToken, isDesk: false, tenantId: TENANT_ID, forceTenant });
+}
+
+/**
+ * 查询批量手工回调处理日志(TC48/TC49配套查询接口，2027-01-01用户提供)：
+ * /api/WithdrawOrder/GetPageListArtificialBatchHandleLog。
+ *
+ * ⚠️ 2027-01-01用户给出的真实响应示例里，同一个orderNo出现了两条历史记录
+ * (operationType分别是2和4、createTime不同)——说明这是"操作历史日志表"，不是订单
+ * 状态机，同一订单可能被记录多次。调用方应该按"本次提交批量回调的时间窗口
+ * (startTime取提交前的时刻) + operationType"过滤出本次操作产生的新记录，不要只按
+ * orderNo判断"有没有出现过"，否则会被历史上别的操作记录误判。
+ *
+ * @param {number} pageNo
+ * @param {number} pageSize
+ * @param {boolean} [forceTenant=false]
+ */
+export function getArtificialBatchHandleLogRaw(adminToken, startTime, endTime, pageNo = 1, pageSize = 20, forceTenant = false) {
+    return tenantRequest('/api/WithdrawOrder/GetPageListArtificialBatchHandleLog', {
+        startTime, endTime, pageNo, pageSize, orderBy: 'Desc',
     }, { token: adminToken, isDesk: false, tenantId: TENANT_ID, forceTenant });
 }
 
