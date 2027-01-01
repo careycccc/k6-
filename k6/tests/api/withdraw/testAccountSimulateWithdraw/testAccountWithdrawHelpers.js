@@ -129,13 +129,23 @@ export function fetchWithdrawHistory(token, startTime, endTime, pageNo = 1, page
 /**
  * 充值免打码余额到 minAmount 以上（人工充值"假成功"时自动降级到前台真实充值兜底，
  * 完整背景见 memory admin-add-wallet-silent-fail / usdtWithdrawLimitVerify.js 同款函数）
+ *
+ * ⚠️ 2027-01-01 踩坑修复(用户反馈TC21创建测试账号报13208"Account type does not
+ * match the admin site"后排查定位)：本函数内部调用 manualRecharge/frontendRecharge
+ * 时原来固定写死传 forceTenant=false，不管调用方传进来的 adminToken 到底是集团token
+ * (loginAdmin)还是商户token(loginMerchantAdmin)都一律按集团路由处理。商户token被
+ * resolveQueryRoute独立路由到集团域名时，后端认不出这个账号类型，就会报
+ * "Account type does not match the admin site"(这正是 libs/http/tenantRequest.js
+ * 顶部注释2026-11-07就记录过的已知坑，这次是新增的测试账号链路又没接住)。改为显式
+ * 接收 forceTenant 并透传，调用方(loginMerchantAdmin拿到商户token时)必须显式传true。
+ * @param {boolean} [forceTenant=false]
  */
-export function ensureSufficientBalance(adminToken, userId, token, minAmount) {
+export function ensureSufficientBalance(adminToken, userId, token, minAmount, forceTenant = false) {
     const bal = getAccountBalance(token);
     if (bal && bal.balance >= minAmount) return true;
 
     console.warn(`[${TAG}] 余额(${bal && bal.balance})不足${minAmount}，先尝试人工充值${RECHARGE_AMOUNT}(免打码,amountOfCode=0)`);
-    manualRecharge(adminToken, userId, RECHARGE_AMOUNT, 0, 'TestAccountWithdraw top-up', 3, false);
+    manualRecharge(adminToken, userId, RECHARGE_AMOUNT, 0, 'TestAccountWithdraw top-up', 3, forceTenant);
     sleep(2);
 
     const balAfterManual = getAccountBalance(token);
@@ -146,7 +156,7 @@ export function ensureSufficientBalance(adminToken, userId, token, minAmount) {
 
     console.warn(`[${TAG}] ⚠️ 人工充值后余额仍不足，疑似"假成功"已知问题，降级走前台真实充值兜底`);
     for (let i = 0; i < 5; i++) {
-        frontendRecharge(token, adminToken, userId, RECHARGE_AMOUNT, false);
+        frontendRecharge(token, adminToken, userId, RECHARGE_AMOUNT, forceTenant);
         sleep(2);
         const checkBal = getAccountBalance(token);
         if (checkBal && checkBal.balance >= minAmount) {
@@ -158,10 +168,15 @@ export function ensureSufficientBalance(adminToken, userId, token, minAmount) {
     return false;
 }
 
-/** 创建全新测试账号(仅创建+登录，不充值不绑卡不设密码) */
-export function createFreshTestAccount(adminToken) {
+/**
+ * 创建全新测试账号(仅创建+登录，不充值不绑卡不设密码)
+ * ⚠️ 2027-01-01 同上(见ensureSufficientBalance注释)：原来固定写死 forceTenant=false
+ * 传给 setupTestAccount，商户token(loginMerchantAdmin)调用方会被错误路由到集团域名。
+ * @param {boolean} [forceTenant=false]
+ */
+export function createFreshTestAccount(adminToken, forceTenant = false) {
     const account = uniqueAccount();
-    return setupTestAccount(adminToken, account, MEMBER_PASSWORD, '测试账号模拟提现-k6自动化', TENANT_ID, false);
+    return setupTestAccount(adminToken, account, MEMBER_PASSWORD, '测试账号模拟提现-k6自动化', TENANT_ID, forceTenant);
 }
 
 /**
@@ -174,16 +189,25 @@ export function createFreshTestAccount(adminToken) {
  * null——这正是本次需求待验证的核心点，要把真实结果透传给调用方的用例文件，不能在
  * helper 里就悄悄吞掉或预判。返回对象里的 pwdMsgCode 就是设密码这一步的真实 msgCode，
  * 由每条用例文件自己判断"入口放开了没有"。
+ *
+ * ⚠️ 2027-01-01 踩坑修复：原来内部调用 createFreshTestAccount/ensureSufficientBalance/
+ * getBankCode 时都固定写死 forceTenant=false，不管调用方(loginAdmin集团token还是
+ * loginMerchantAdmin商户token)实际拿到的是哪种token。TC21等35个用例文件(cases/目录
+ * TC21~TC55，除TC06/TC24不经过本函数)都是先loginMerchantAdmin()拿商户token，再直接
+ * 传给本函数——商户token被当成false(集团路由)处理，被resolveQueryRoute错误路由到
+ * 集团域名，创建测试账号这步直接报13208"Account type does not match the admin
+ * site"，后面流程全部无法继续。现在显式接收forceTenant并逐层透传。
+ * @param {boolean} [forceTenant=false] - 调用方用loginMerchantAdmin()拿到商户token时必须传true
  */
-export function makeWithdrawableTestAccount(adminToken) {
-    const member = createFreshTestAccount(adminToken);
+export function makeWithdrawableTestAccount(adminToken, forceTenant = false) {
+    const member = createFreshTestAccount(adminToken, forceTenant);
     if (!member.ok) {
         console.error(`[${TAG}] ❌ 创建测试账号失败，无法继续`);
         return null;
     }
     const { userId, token, account } = member;
 
-    if (!ensureSufficientBalance(adminToken, userId, token, RECHARGE_AMOUNT)) {
+    if (!ensureSufficientBalance(adminToken, userId, token, RECHARGE_AMOUNT, forceTenant)) {
         console.error(`[${TAG}] ❌ 测试账号充值失败: account=${account}`);
         return null;
     }
@@ -191,7 +215,7 @@ export function makeWithdrawableTestAccount(adminToken) {
     const pwdRes = setWithdrawPassword(token, WITHDRAW_PASSWORD);
     const pwdMsgCode = pwdRes && pwdRes.msgCode;
 
-    const bankCode = getBankCode(adminToken, '1', false) || undefined;
+    const bankCode = getBankCode(adminToken, '1', forceTenant) || undefined;
     if (!addFrontBankCard(token, bankCode)) {
         console.error(`[${TAG}] ❌ 测试账号绑定银行卡失败: account=${account}`);
         return null;
@@ -215,9 +239,14 @@ export function makeWithdrawableTestAccount(adminToken) {
  *   - orderState：反查到的订单状态(提交瞬间通常是Wait)。
  * 反查失败(查不到对应订单)时这三个字段都是 null，不影响 submitOk，调用方自己决定
  * 怎么展示"反查不到"这个异常情况。
+ *
+ * ⚠️ 2027-01-01 同上(见makeWithdrawableTestAccount注释)：新增forceTenant并透传，
+ * 调用方用loginMerchantAdmin()拿商户token时必须显式传true，否则创建测试账号这步
+ * 会被错误路由到集团域名报13208。
+ * @param {boolean} [forceTenant=false]
  */
-export function submitFreshWithdrawOrder(adminToken) {
-    const member = makeWithdrawableTestAccount(adminToken);
+export function submitFreshWithdrawOrder(adminToken, forceTenant = false) {
+    const member = makeWithdrawableTestAccount(adminToken, forceTenant);
     if (!member) return null;
 
     const basicInfo = getWithdrawBasicInfo(member.token);

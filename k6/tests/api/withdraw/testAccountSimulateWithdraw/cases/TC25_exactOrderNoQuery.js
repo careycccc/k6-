@@ -36,7 +36,7 @@ const expected = '能查到(只读)，与测试账号充值订单规则一致(�
 export default function () {
     const adminToken = loginMerchantAdmin();
 
-    const prepared = submitFreshWithdrawOrder(adminToken);
+    const prepared = submitFreshWithdrawOrder(adminToken, true); // forceTenant=true(商户token,2027-01-01修复)
     if (!prepared) {
         assertCase({ caseName, scenario, expected, actual: '测试账号充值/绑卡前置链路失败，无法继续', passed: null });
         return;

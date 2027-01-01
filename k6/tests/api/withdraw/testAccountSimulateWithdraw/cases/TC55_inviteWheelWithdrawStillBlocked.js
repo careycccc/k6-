@@ -39,7 +39,7 @@ const expected = '保持现状继续拦截(不是本次改造范围)';
 export default function () {
     const adminToken = loginMerchantAdmin();
 
-    const member = makeWithdrawableTestAccount(adminToken);
+    const member = makeWithdrawableTestAccount(adminToken, true); // forceTenant=true(商户token,2027-01-01修复)
     if (!member) {
         assertCase({ caseName, scenario, expected, actual: '测试账号充值/绑卡前置链路失败，无法继续', passed: null });
         return;

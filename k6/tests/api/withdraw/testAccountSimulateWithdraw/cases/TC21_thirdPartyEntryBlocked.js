@@ -42,7 +42,7 @@ export default function () {
     // TC06注释)，固定用商户自己的token，避免误把"集团账号无权限"当成"被正确拦截"
     const adminToken = loginMerchantAdmin();
 
-    const prepared = submitFreshWithdrawOrder(adminToken);
+    const prepared = submitFreshWithdrawOrder(adminToken, true); // forceTenant=true(商户token,2027-01-01修复)
     if (!prepared) {
         assertCase({ caseName, scenario, expected, actual: '测试账号充值/绑卡前置链路失败，无法继续', passed: null });
         return;

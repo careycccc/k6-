@@ -30,7 +30,7 @@ const expected = '这笔提现对应的扣款/冻结/解冻流水照常显示(�
 export default function () {
     const adminToken = loginMerchantAdmin();
 
-    const prepared = submitFreshWithdrawOrder(adminToken);
+    const prepared = submitFreshWithdrawOrder(adminToken, true); // forceTenant=true(商户token,2027-01-01修复)
     if (!prepared) {
         assertCase({ caseName, scenario, expected, actual: '测试账号充值/绑卡前置链路失败，无法继续', passed: null });
         return;
