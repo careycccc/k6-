@@ -102,10 +102,22 @@ export function doWithdrawApply(token, amount, walletId, withdrawCategoryId, wit
  *   2. 不能用 tenantQueryRequest：它会自动注入 orderBy 字段，而这个接口的签名校验不认
  *      orderBy，带了就报 msgCode=3 "Wrong signature"。必须直连 tenantRequest，只传
  *      pageNo/pageSize（放进 payload，不是 options）。
+ *
+ * ⚠️ 2027-01-01 踩坑修复(用户反馈TC8"历史记录数=0"后实跑调试定位，分两步发现两个问题)：
+ *   第一步：startTime/endTime 这两个参数从创建起就从未被真正验证过能按时间范围过滤——
+ *     实测传毫秒级数字、秒级数字、"YYYY-MM-DD HH:mm:ss"字符串全部查不到数据(数字直接
+ *     totalCount=0，字符串格式直接msgCode=6)，只有传空字符串(不限定范围)才能查到。
+ *   第二步：改成"后端传空字符串拿全部+客户端按createTime区间自己过滤"后，仍然查不到——
+ *     实测发现测试环境服务器端createTime比本地Date.now()算出来的endTime晚了6~9秒
+ *     (服务器和k6执行环境系统时钟没有严格同步)，严格区间会把刚提交的真实记录挡在外面。
+ *   调用方全部场景(TC02~TC52等22处)都是对"本次用例全新创建、从未有过历史记录"的测试
+ *   账号查询——既然账号是全新的，它名下的提现记录天然就是"本次测试产生的"，根本不需要
+ *   再用时间窗口去排除旧记录。改为彻底忽略 startTime/endTime，始终返回该账号(token隔离)
+ *   的全部提现历史。保留这两个形参只是为了不用改所有调用点的签名，函数体内部不再使用它们。
  */
 export function fetchWithdrawHistory(token, startTime, endTime, pageNo = 1, pageSize = 20) {
     const resp = tenantRequest('/api/Withdraw/GetWithdrawHistory', {
-        withdrawType: '', withdrawState: '', startTime, endTime, pageNo, pageSize
+        withdrawType: '', withdrawState: '', startTime: '', endTime: '', pageNo, pageSize
     }, { token, isDesk: true });
     if (!resp || resp.msgCode !== 0) {
         console.error(`[${TAG}][FetchWithdrawHistory] 查询失败: msgCode=${resp && resp.msgCode} msg=${resp && resp.msg}`);

@@ -11,23 +11,30 @@ import { sendRequest } from '../common/request.js';
 const TAG = 'RechargeWithdrawSetting';
 
 /**
- * 查询全部充值/提现相关后台配置项（2027-01-01 新增，用户提供真实抓包确认）。
- * 接口：/api/RechargeWithdrawSetting/Get，payload 为空对象。
- * 返回值是一个以 settingKey 小驼峰命名的对象集合(如 isNeedWithdrawAmountCode)，每项
- * 形如 {settingKey, settingName, value1, value2}；"1"=开启/是，"0"=关闭/否。
+ * 查询全部充值/提现相关后台配置项（2027-01-01 新增，用户提供真实抓包确认；同日实跑
+ * 调试脚本确认接口/字段完全准确）。接口：/api/RechargeWithdrawSetting/Get，payload
+ * 为空对象。返回值是一个以 settingKey 小驼峰命名的对象集合(如 isNeedWithdrawAmountCode)，
+ * 每项形如 {settingKey, settingName, value1, value2}；"1"=开启/是，"0"=关闭/否。
+ *
+ * ⚠️ 2027-01-01 踩坑修复：sendRequest()(common/request.js 的 testCommonRequest)对"响应体
+ * 含 data 字段"的接口会自动拆包直接返回 parsedBody.data 本身，不保留外层 {msgCode, data}
+ * 结构(只有响应体不含 data 时才原样返回整个 parsedBody，updateRechargeWithdrawSetting/
+ * UpdateSetting 属于这种)。本函数拿到的 res 已经是 data 本身，不能再判 res.msgCode/res.data，
+ * 应该直接判断 res 里有没有预期字段(isNeedWithdrawAmountCode)。第一版写成了 res.msgCode===0
+ * && res.data，导致永远判定失败，把真实成功的查询结果当成了失败，已用实跑调试脚本定位修复。
  * @param {string} adminToken
  * @param {boolean} [forceTenant=false] - 同 updateRechargeWithdrawSetting 的 forceTenant
  * @returns {object|null}
  */
 export function getRechargeWithdrawSetting(adminToken, forceTenant = false) {
     const res = sendRequest({}, '/api/RechargeWithdrawSetting/Get', TAG, false, adminToken, forceTenant);
-    const ok = res && res.msgCode === 0 && res.data;
+    const ok = res && typeof res === 'object' && !!res.isNeedWithdrawAmountCode;
     check(res, { [`[${TAG}] 查询配置应成功`]: () => ok });
     if (!ok) {
         console.error(`[${TAG}] ❌ 查询配置失败: ${JSON.stringify(res)}`);
         return null;
     }
-    return res.data;
+    return res;
 }
 
 /**
