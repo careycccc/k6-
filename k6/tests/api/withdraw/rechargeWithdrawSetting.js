@@ -10,6 +10,73 @@ import { sendRequest } from '../common/request.js';
 
 const TAG = 'RechargeWithdrawSetting';
 
+/**
+ * 查询全部充值/提现相关后台配置项（2027-01-01 新增，用户提供真实抓包确认）。
+ * 接口：/api/RechargeWithdrawSetting/Get，payload 为空对象。
+ * 返回值是一个以 settingKey 小驼峰命名的对象集合(如 isNeedWithdrawAmountCode)，每项
+ * 形如 {settingKey, settingName, value1, value2}；"1"=开启/是，"0"=关闭/否。
+ * @param {string} adminToken
+ * @param {boolean} [forceTenant=false] - 同 updateRechargeWithdrawSetting 的 forceTenant
+ * @returns {object|null}
+ */
+export function getRechargeWithdrawSetting(adminToken, forceTenant = false) {
+    const res = sendRequest({}, '/api/RechargeWithdrawSetting/Get', TAG, false, adminToken, forceTenant);
+    const ok = res && res.msgCode === 0 && res.data;
+    check(res, { [`[${TAG}] 查询配置应成功`]: () => ok });
+    if (!ok) {
+        console.error(`[${TAG}] ❌ 查询配置失败: ${JSON.stringify(res)}`);
+        return null;
+    }
+    return res.data;
+}
+
+/**
+ * 查"提现是否需要打码量"(IsNeedWithdrawAmountCode)开关的当前真实状态。
+ * @returns {string|null} '1'=开启 '0'=关闭 null=查不到该配置项
+ */
+export function getWithdrawAmountCodeRequiredState(adminToken, forceTenant = false) {
+    const setting = getRechargeWithdrawSetting(adminToken, forceTenant);
+    const item = setting && setting.isNeedWithdrawAmountCode;
+    return item ? item.value1 : null;
+}
+
+/**
+ * 把"提现是否需要打码量"(IsNeedWithdrawAmountCode)开关设成 desiredOn 指定的状态，已经是
+ * 目标状态则不发起写请求。2027-01-01 新增：原来只有"确保开启"(服务TC05打码量场景)，
+ * 这次新增"超限额/超每日次数"场景(TC05b)需要反过来"确保关闭"，否则打码量规则会和
+ * 限额/次数规则互相干扰，验证不出到底是哪条规则在拦截。
+ *
+ * previousValue 是改动前查到的真实状态('1'/'0'/null)——TC05和TC05b对这个开关要求的
+ * 目标状态互相相反，都只应该"测完把开关恢复成自己进来前看到的样子"，不能想当然恢复成
+ * 某个固定值，否则两条用例互跑会互相践踏对方依赖的前提条件。
+ * @returns {{ok: boolean, wasAlreadyDesired: boolean, previousValue: string|null}}
+ */
+export function setWithdrawAmountCodeRequired(adminToken, desiredOn, forceTenant = false) {
+    const previousValue = getWithdrawAmountCodeRequiredState(adminToken, forceTenant);
+    if (previousValue === null) {
+        console.error(`[${TAG}] ❌ 查不到 isNeedWithdrawAmountCode 配置项`);
+        return { ok: false, wasAlreadyDesired: false, previousValue: null };
+    }
+    const desiredValue = desiredOn ? '1' : '0';
+    if (previousValue === desiredValue) {
+        console.log(`[${TAG}] ✅ 打码量开关本来就是${desiredOn ? '开启' : '关闭'}状态(value1=${previousValue})`);
+        return { ok: true, wasAlreadyDesired: true, previousValue };
+    }
+    const updated = updateRechargeWithdrawSetting(adminToken, 'IsNeedWithdrawAmountCode', desiredOn, forceTenant);
+    return { ok: updated, wasAlreadyDesired: false, previousValue };
+}
+
+/**
+ * 确保"提现是否需要打码量"开关处于开启状态(TC05打码量不足场景的前置条件保障)，未开启
+ * 则主动开启。保留旧函数名+旧返回字段名(wasAlreadyOn)做向后兼容，内部委托给上面新增的
+ * 通用函数 setWithdrawAmountCodeRequired。
+ * @returns {{ok: boolean, wasAlreadyOn: boolean}}
+ */
+export function ensureWithdrawAmountCodeRequired(adminToken, forceTenant = false) {
+    const result = setWithdrawAmountCodeRequired(adminToken, true, forceTenant);
+    return { ok: result.ok, wasAlreadyOn: result.wasAlreadyDesired };
+}
+
 // 2026-12-23 命名/质量改造：本文件是后台配置开关的API封装（库函数，非独立脚本），被
 // usdtWithdrawLimitVerify.js/walletUniquenessVerify.js/bindCountLimitVerify.js 等多个
 // 验证脚本依赖。这里补的是"配置写入接口调用成功"基础健康检查，不是业务判定——配置是否

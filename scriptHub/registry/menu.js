@@ -103,6 +103,7 @@ module.exports = [
             { key: 'ifsc', title: 'IFSC银行校验' },
             { key: 'pullBlacklist', title: '拉单黑名单' },
             { key: 'arupi', title: 'ARUPI钱包交易所' },
+            { key: 'testAccountWithdraw', title: '测试账号模拟提现' },
         ],
     },
     {

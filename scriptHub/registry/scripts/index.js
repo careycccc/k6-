@@ -64,6 +64,9 @@ const memberExportScripts = require('./memberExport');
 // ---- 2026-12-09 新增：财务管理新增 arupi(外部钱包交易所) ----
 const arupiScripts = require('./arupi');
 
+// ---- 2027-01-01 新增：财务管理·测试账号提现模拟出款(saas-dev#1，55条独立用例) ----
+const testAccountWithdrawScripts = require('./testAccountWithdraw');
+
 const ALL_SCRIPTS = [
     ...memberScripts,
     ...signinScripts,
@@ -109,6 +112,7 @@ const ALL_SCRIPTS = [
     ...fbAdScripts,
     ...memberExportScripts,
     ...arupiScripts,
+    ...testAccountWithdrawScripts,
 ];
 
 // 启动期自检：id 必须唯一，menu 必须是 [一级key, 二级key]，否则直接报错，
