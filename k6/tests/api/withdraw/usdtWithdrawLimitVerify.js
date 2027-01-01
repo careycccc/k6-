@@ -166,9 +166,24 @@ function getCategoryId(basicInfo, withdrawType) {
  * 两个渠道都是 100 会报 msgCode=10023 "Cannot less then min withdraw amount"，
  * 200 可以成功，所以回退值不能再用常见示例脚本里的100，要用200。
  */
+/**
+ * ⚠️ 2027-01-01 修复：原先读的字段名是 basicInfo.withdrawAmountList，真实字段名是
+ * fixedWithdrawAmountList，导致一直走200兜底分支未真正从配置选值。
+ *
+ * 本文件特殊之处——补 minAmount 过滤时不能只按单一渠道算：场景A/C/D里挑出来的这笔
+ * amount 会先用于 BankCard 提现(攒成功次数/占位待审核订单)，再用同一个 amount 去
+ * 试 USDT 提现，是跨两个渠道复用的同一个值，所以过滤下限要取 USDT 和 BankCard 两个
+ * 渠道 minAmount 的较大值，否则选出一个只够其中一个渠道用的金额，另一个渠道提交时
+ * 会被拒(参考TC43/TC05b实测踩坑：msgCode=10023 "Cannot less then min withdraw amount")。
+ */
 function pickWithdrawAmount(basicInfo, balance) {
-    const list = (basicInfo && basicInfo.withdrawAmountList) || [];
-    const valid = list.filter((n) => n <= balance).sort((a, b) => a - b);
+    const categories = (basicInfo && basicInfo.withdrawCategoryList) || [];
+    const minAmount = Math.max(
+        (categories.find((c) => c.withdrawType === 'USDT') || {}).minAmount || 0,
+        (categories.find((c) => c.withdrawType === 'BankCard') || {}).minAmount || 0,
+    );
+    const list = (basicInfo && basicInfo.fixedWithdrawAmountList) || [];
+    const valid = list.filter((n) => n <= balance && n >= minAmount).sort((a, b) => a - b);
     return valid.length > 0 ? valid[0] : 200;
 }
 

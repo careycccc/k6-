@@ -111,9 +111,18 @@ function getCategoryId(basicInfo, withdrawType) {
     return hit ? hit.id : null;
 }
 
-function pickWithdrawAmount(basicInfo, balance) {
-    const list = (basicInfo && basicInfo.withdrawAmountList) || [];
-    const valid = list.filter((n) => n <= balance).sort((a, b) => a - b);
+/**
+ * ⚠️ 2027-01-01 修复：原先读的字段名是 basicInfo.withdrawAmountList，真实字段名是
+ * fixedWithdrawAmountList，导致一直走200兜底分支未真正从配置选值；同时补上
+ * minAmount 过滤(参考TC43/TC05b实测踩坑：档位里的值不保证都≥该渠道minAmount，
+ * 选到小于它的档位会被后端拒绝 msgCode=10023)。详见同目录
+ * testAccountWithdrawHelpers.js 里对应函数的修复说明。
+ */
+function pickWithdrawAmount(basicInfo, balance, withdrawType = WITHDRAW_TYPE) {
+    const category = ((basicInfo && basicInfo.withdrawCategoryList) || []).find((c) => c.withdrawType === withdrawType);
+    const minAmount = category ? category.minAmount : 0;
+    const list = (basicInfo && basicInfo.fixedWithdrawAmountList) || [];
+    const valid = list.filter((n) => n <= balance && n >= minAmount).sort((a, b) => a - b);
     return valid.length > 0 ? valid[0] : 200;
 }
 
